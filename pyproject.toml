@@ -40,6 +40,9 @@ dependencies = [
     "matplotlib>=3.8.0",
     "pydantic>=2.5.0",
     "pyyaml>=6.0",
+    "dcm2niix>=1.0.20260416",
+    "statsmodels>=0.15.0",
+    "scipy>=1.18.1",
 ]
 
 [project.optional-dependencies]
