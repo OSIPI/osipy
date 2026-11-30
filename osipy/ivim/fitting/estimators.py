@@ -355,7 +355,7 @@ def _fit_ivim_vectorized(
     )
 
     # Use shared fitter — returns dict[str, ParameterMap]
-    fitter = fitter or LevenbergMarquardtFitter()
+    fitter = fitter or LevenbergMarquardtFitter(max_iterations=params.max_iterations, tolerance=params.tolerance )
     param_maps = fitter.fit_image(
         model=bound_model,
         data=signal_4d,
