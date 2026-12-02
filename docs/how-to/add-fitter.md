@@ -1,7 +1,7 @@
 # How to add a fitter
 
 A fitter is a class that inherits `BaseFitter` and is registered in the `FITTERS` registry (`osipy/common/fitting/registry.py`).
-The built-in fitters are `lm` and `bayesian`.
+The built-in fitters are `lm`, `wls` and `bayesian`.
 
 This page gives only the steps that are specific to a fitter.
 The file location, the options, the config, the option checks and the tests are in [Rules for every component](../contributing.md#rules-for-every-component).

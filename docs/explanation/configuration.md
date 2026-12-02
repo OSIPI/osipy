@@ -127,7 +127,7 @@ print(field_choice.default)             # the default config of the field
 ```
 
 ```text
-['bayesian', 'lm']
+['bayesian', 'lm', 'wls']
 {'lm': <class 'osipy.common.fitting.least_squares.LMFitterConfig'>, 'bayesian': <class 'osipy.common.fitting.bayesian.BayesianFitterConfig'>}
 method='lm' max_iterations=100 tolerance=1e-06 r2_threshold=0.5
 ```

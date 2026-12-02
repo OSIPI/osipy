@@ -1,12 +1,16 @@
-"""Levenberg-Marquardt model fitting for osipy.
+"""Least squares model fitting for osipy.
 
-This module provides non-linear least squares optimization using
-xp-compatible operations. Works on any ``FittableModel``: the fitter
-never knows about modality-specific context (time, AIF, b-values).
+This module provides two vectorized fitters using xp-compatible
+operations. Both work on any ``FittableModel``: a fitter never knows
+about modality-specific context (time, AIF, b-values).
 
-NO scipy dependency: uses custom vectorized Levenberg-Marquardt
-implementation that processes all voxels in parallel via batch
-operations. Works identically on CPU (NumPy) and GPU (CuPy).
+- ``LevenbergMarquardtFitter``: non-linear least squares.
+- ``WeightedLeastSquaresFitter``: linear weighted least squares, optionally
+  iteratively reweighted, for models that are linear in their parameters.
+
+NO scipy dependency: uses custom vectorized implementations that process
+all voxels in parallel via batch operations. Works identically on CPU
+(NumPy) and GPU (CuPy).
 
 References
 ----------
@@ -31,10 +35,13 @@ from pydantic import Field
 from osipy.common.backend.array_module import get_array_module, ignore_fp_errors
 from osipy.common.backend.config import get_backend
 from osipy.common.config import MethodConfig
+from osipy.common.exceptions import DataValidationError, FittingError
 from osipy.common.fitting.base import BaseFitter
 from osipy.common.fitting.registry import FITTERS
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy as np
     from numpy.typing import NDArray
 
@@ -58,6 +65,28 @@ class LMFitterConfig(MethodConfig):
             "change of the last accepted step and the relative cost reduction "
             "that a Gauss-Newton step predicts are both below this value."
         ),
+    )
+    r2_threshold: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Minimum R-squared value for a valid fit.",
+    )
+
+
+class WLSFitterConfig(MethodConfig):
+    """Configuration of the weighted least squares fitter (``"wls"``)."""
+
+    method: Literal["wls"] = "wls"
+    max_iterations: int = Field(
+        default=50,
+        ge=0,
+        description="Maximum number of reweighted solves after the first solve.",
+    )
+    tolerance: float = Field(
+        default=1e-6,
+        ge=0.0,
+        description="Convergence tolerance for the relative parameter change.",
     )
     r2_threshold: float = Field(
         default=0.5,
@@ -153,6 +182,373 @@ class LevenbergMarquardtFitter(BaseFitter):
             self.tolerance,
             xp,
         )
+
+
+@FITTERS.register("wls", config=WLSFitterConfig)
+class WeightedLeastSquaresFitter(BaseFitter):
+    """Vectorized linear weighted least squares fitter.
+
+    Fits models that are linear in their parameters, ``y = X @ beta + c``,
+    by solving ``(X^T W X) beta = X^T W (y - c)`` for all voxels
+    simultaneously. ``X`` and ``c`` are obtained from the model, so no
+    initial guess is needed.
+
+    Without a ``weight_function`` this is a single ordinary least squares
+    solve. With one, that solution is used as a starting point, after which
+    the weights are recomputed from the predicted values and the system is
+    solved again (iteratively reweighted least squares).
+
+    Bounds are applied by clipping the final solution. A clipped solution is
+    not the constrained optimum, as the other parameters are not refitted.
+
+    R-squared is weighted with the weights of the final solve, and describes
+    the fit to the data as passed in (e.g. to log-transformed values).
+
+    Parameters
+    ----------
+    weight_function : Callable | None
+        Called as ``weight_function(predicted, xp)``, where ``predicted``
+        has shape ``(n_observations, n_voxels)``. Must return non-negative
+        weights of that shape, or ``(n_observations, 1)`` to use the same
+        weights for all voxels. The number of voxels shrinks as voxels
+        converge, so per-voxel weights must be derived from ``predicted``.
+        If None, all observations are weighted equally.
+    max_iterations : int
+        Maximum number of reweighted solves after the initial unweighted one.
+    tolerance : float
+        Convergence tolerance for the relative parameter change, with each
+        parameter scaled by its effect on the prediction. Use 0 to always
+        run ``max_iterations`` reweighted solves.
+    chunk_size : int | None
+        Number of voxels per processing chunk for memory management.
+        Defaults to ``get_backend().default_batch_size``.
+    r2_threshold : float
+        Minimum R-squared value for a valid fit.
+
+    Examples
+    --------
+    >>> from osipy.common.fitting.least_squares import WeightedLeastSquaresFitter
+    >>> fitter = WeightedLeastSquaresFitter(
+    ...     weight_function=lambda predicted, xp: xp.exp(2 * predicted)
+    ... )
+    >>> result = fitter.fit_image(linear_model, data_4d, mask=brain_mask)
+    """
+
+    fitting_method_name = "weighted_least_squares"
+    name = "Weighted least squares"
+    reference = "No literature reference"
+
+    def __init__(
+        self,
+        weight_function: Callable[[Any, Any], Any] | None = None,
+        max_iterations: int = 50,
+        tolerance: float = 1e-6,
+        chunk_size: int | None = None,
+        r2_threshold: float = 0.5,
+    ) -> None:
+        self.weight_function = weight_function
+        self.max_iterations = max_iterations
+        self.tolerance = tolerance
+        self.chunk_size = (
+            chunk_size if chunk_size is not None else get_backend().default_batch_size
+        )
+        self.r2_threshold = r2_threshold
+
+    # ------------------------------------------------------------------
+    # Core batch WLS algorithm
+    # ------------------------------------------------------------------
+
+    def fit_batch(
+        self,
+        model: FittableModel,
+        observed_batch: NDArray[np.floating[Any]],
+        bounds_override: dict[str, tuple[float, float]] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+        """Fit a batch of voxels using linear weighted least squares.
+
+        Parameters
+        ----------
+        model : FittableModel
+            Model with independent variables bound. Must be linear in its
+            parameters.
+        observed_batch : NDArray
+            Observed data, shape ``(n_observations, n_voxels)``.
+        bounds_override : dict, optional
+            Per-parameter bound overrides.
+
+        Returns
+        -------
+        params : NDArray
+            Fitted parameters, shape ``(n_params, n_voxels)``. Zero for
+            voxels that could not be solved (non-finite data or a singular
+            system).
+        r2 : NDArray
+            R-squared values, shape ``(n_voxels,)``.
+        converged : NDArray
+            Convergence flags, shape ``(n_voxels,)``. Without a
+            ``weight_function``, True for every voxel that could be solved.
+
+        Raises
+        ------
+        FittingError
+            If the model is not linear in its parameters.
+        DataValidationError
+            If the weight function returns negative or wrongly shaped weights.
+        """
+        xp = get_array_module(observed_batch)
+
+        _n_obs, n_voxels = observed_batch.shape
+        bounds = self._merge_bounds(model.get_bounds(), bounds_override)
+
+        lower_bounds, upper_bounds = _bound_arrays(
+            model.parameters, bounds, observed_batch.dtype, xp
+        )
+
+        design, offset = self._linear_terms(model, n_voxels, observed_batch.dtype, xp)
+
+        # Blank out voxels with non-finite values; their system becomes
+        # singular, so they are reported as unsolved.
+        target = observed_batch - offset
+        finite = xp.all(xp.isfinite(target), axis=0) & xp.all(
+            xp.isfinite(design), axis=(0, 1)
+        )
+        target = xp.where(finite, target, 0.0)
+        design = xp.where(finite, design, 0.0)
+
+        # --- Initial unweighted solve ---
+        weights = xp.ones_like(target)
+        params, solved, _scale = self._solve_weighted(design, target, weights, xp)
+        params = xp.where(solved, params, 0.0)
+
+        if self.weight_function is None:
+            converged = solved
+        else:
+            converged = xp.zeros(n_voxels, dtype=bool)
+            # active_idx maps working-set columns back to the full batch
+            active_idx = xp.nonzero(solved)[0]
+
+            for _iteration in range(self.max_iterations):
+                if active_idx.shape[0] == 0:
+                    break
+
+                # --- Reweight and solve (active voxels only) ---
+                act_design = design[:, :, active_idx]
+                act_params = params[:, active_idx]
+                predicted = offset[:, active_idx] + xp.einsum(
+                    "ptn,pn->tn", act_design, act_params
+                )
+                act_weights = self._compute_weights(predicted, xp)
+                new_params, ok, scale = self._solve_weighted(
+                    act_design, target[:, active_idx], act_weights, xp
+                )
+
+                # --- Convergence check ---
+                step = xp.max(xp.abs(scale * (new_params - act_params)), axis=0)
+                size = xp.max(xp.abs(scale * new_params), axis=0)
+                change = step / (size + xp.finfo(observed_batch.dtype).tiny)
+                newly_converged = ok & (change < self.tolerance)
+
+                # Voxels that could not be solved keep their previous result
+                accepted = active_idx[ok]
+                params[:, accepted] = new_params[:, ok]
+                weights[:, accepted] = act_weights[:, ok]
+                converged[active_idx] = newly_converged
+
+                active_idx = active_idx[ok & ~newly_converged]
+
+        params = xp.where(solved, xp.clip(params, lower_bounds, upper_bounds), 0.0)
+
+        # Compute final weighted R-squared values
+        pred_final = offset + xp.einsum("ptn,pn->tn", design, params)
+        observed = xp.where(solved, observed_batch, 0.0)
+        pred_final = xp.where(solved, pred_final, 0.0)
+        weight_sum = xp.sum(weights, axis=0)
+        mean = xp.sum(weights * observed, axis=0) / xp.where(
+            weight_sum > 0, weight_sum, 1.0
+        )
+        ss_res = xp.sum(weights * (observed - pred_final) ** 2, axis=0)
+        ss_tot = xp.sum(weights * (observed - mean) ** 2, axis=0)
+        valid = solved & (ss_tot > 1e-10)
+        r2 = xp.where(valid, 1.0 - ss_res / xp.where(valid, ss_tot, 1.0), 0.0)
+
+        return params, r2, converged
+
+    # ------------------------------------------------------------------
+    # Batch helpers
+    # ------------------------------------------------------------------
+
+    def _linear_terms(
+        self,
+        model: FittableModel,
+        n_voxels: int,
+        dtype: Any,
+        xp: Any,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
+        """Extract the design matrix and offset of a linear model.
+
+        Parameters
+        ----------
+        model : FittableModel
+            Model that is linear in its parameters.
+        n_voxels : int
+            Number of voxels in the batch.
+        dtype : dtype
+            Working data type.
+        xp : module
+            Array module.
+
+        Returns
+        -------
+        design : NDArray
+            Design matrix, shape ``(n_params, n_obs, n_voxels)``.
+        offset : NDArray
+            Prediction with all parameters zero, shape ``(n_obs, n_voxels)``.
+
+        Raises
+        ------
+        FittingError
+            If the model is not linear in its parameters.
+        """
+        n_params = len(model.parameters)
+        zeros = xp.zeros((n_params, n_voxels), dtype=dtype)
+        offset = model.predict_array_batch(zeros, xp)
+
+        # For a linear model the Jacobian is the design matrix
+        design = model.compute_jacobian_batch(zeros, offset, xp)
+        if design is None:
+            # Unit steps are exact for a linear model
+            columns = []
+            for p in range(n_params):
+                unit = zeros.copy()
+                unit[p, :] = 1.0
+                columns.append(model.predict_array_batch(unit, xp) - offset)
+            design = xp.stack(columns)
+
+        # Models may promote to float64; keep the precision of the data
+        offset = offset.astype(dtype)
+        design = design.astype(dtype)
+
+        # Check linearity at a point away from those used above
+        probe = xp.zeros_like(zeros)
+        for p in range(n_params):
+            probe[p, :] = (-1.0) ** p * (p + 2)
+        quiet = (
+            xp.errstate(over="ignore", invalid="ignore")
+            if hasattr(xp, "errstate")
+            else contextlib.nullcontext()
+        )
+        with quiet:
+            actual = model.predict_array_batch(probe, xp)
+        expected = offset + xp.einsum("ptn,pn->tn", design, probe)
+        magnitude = xp.abs(offset) + xp.einsum(
+            "ptn,pn->tn", xp.abs(design), xp.abs(probe)
+        )
+        rtol = xp.finfo(dtype).eps ** 0.5
+        if not bool(xp.all(xp.abs(actual - expected) <= rtol * magnitude)):
+            msg = (
+                f"Model '{model.name}' is not linear in its parameters; "
+                "use a non-linear fitter such as 'lm'."
+            )
+            raise FittingError(msg)
+
+        return design, offset
+
+    def _compute_weights(
+        self,
+        predicted: NDArray[Any],
+        xp: Any,
+    ) -> NDArray[Any]:
+        """Evaluate the weight function and normalize the weights per voxel.
+
+        Parameters
+        ----------
+        predicted : NDArray
+            Predicted values, shape ``(n_obs, n_voxels)``.
+        xp : module
+            Array module.
+
+        Returns
+        -------
+        NDArray
+            Weights scaled to a maximum of 1 per voxel, shape
+            ``(n_obs, n_voxels)``. All zero for voxels with non-finite weights.
+
+        Raises
+        ------
+        DataValidationError
+            If the weights are negative or wrongly shaped.
+        """
+        if self.weight_function is None:
+            return xp.ones_like(predicted)
+        weights = xp.asarray(self.weight_function(predicted, xp), dtype=predicted.dtype)
+        n_obs, n_voxels = predicted.shape
+        if weights.shape not in ((n_obs, n_voxels), (n_obs, 1)):
+            msg = (
+                f"Weights must have shape {(n_obs, n_voxels)} or {(n_obs, 1)}, "
+                f"got {weights.shape}"
+            )
+            raise DataValidationError(msg)
+        if xp.any(weights < 0):
+            msg = "Weights must be non-negative"
+            raise DataValidationError(msg)
+
+        weights = xp.broadcast_to(weights, predicted.shape)
+        weights = xp.where(xp.all(xp.isfinite(weights), axis=0), weights, 0.0)
+        largest = xp.max(weights, axis=0)
+        return weights / xp.where(largest > 0, largest, 1.0)
+
+    def _solve_weighted(
+        self,
+        design: NDArray[Any],
+        target: NDArray[Any],
+        weights: NDArray[Any],
+        xp: Any,
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+        """Solve the weighted normal equations for all voxels.
+
+        Columns are scaled to unit norm before solving, which keeps
+        parameters of very different magnitudes numerically stable.
+
+        Parameters
+        ----------
+        design : NDArray
+            Design matrix, shape ``(n_params, n_obs, n_voxels)``.
+        target : NDArray
+            Observed data minus the model offset, shape ``(n_obs, n_voxels)``.
+        weights : NDArray
+            Weights, shape ``(n_obs, n_voxels)``.
+        xp : module
+            Array module.
+
+        Returns
+        -------
+        solution : NDArray
+            Parameters, shape ``(n_params, n_voxels)``.
+        ok : NDArray
+            False where the system is singular, shape ``(n_voxels,)``.
+        scale : NDArray
+            Weighted column norms, shape ``(n_params, n_voxels)``.
+        """
+        n_params = design.shape[0]
+        normal = xp.einsum("ptn,tn,qtn->pqn", design, weights, design)
+        rhs = xp.einsum("ptn,tn,tn->pn", design, weights, target)
+
+        diag_idx = xp.arange(n_params)
+        scale = xp.sqrt(normal[diag_idx, diag_idx, :])
+        ok = xp.all(scale > 0, axis=0)
+        scale = xp.where(scale > 0, scale, 1.0)
+        normal = normal / (scale[:, None, :] * scale[None, :, :])
+        rhs = rhs / scale
+
+        # With unit diagonal the determinant lies in [0, 1]; near 0 means the
+        # columns are (numerically) linearly dependent.
+        det = xp.linalg.det(normal.transpose((2, 0, 1)))
+        ok = ok & (det > 100 * xp.finfo(design.dtype).eps)
+
+        solution = solve_normal_equations(normal, rhs, xp, skip=~ok) / scale
+        ok = ok & xp.all(xp.isfinite(solution), axis=0)
+
+        return solution, ok, scale
 
 
 def levenberg_marquardt_loop(
@@ -503,6 +899,7 @@ def solve_normal_equations(
     jtj: NDArray[Any],
     jtr: NDArray[Any],
     xp: Any,
+    skip: NDArray[Any] | None = None,
 ) -> NDArray[Any]:
     """Solve ``JtJ @ delta = Jtr`` for all voxels.
 
@@ -517,6 +914,11 @@ def solve_normal_equations(
         J^T @ residuals, shape ``(n_params, n_voxels)``.
     xp : module
         Array module (numpy or cupy).
+    skip : NDArray | None
+        Boolean mask of voxels to leave out, shape ``(n_voxels,)``. Their
+        update is 0. For 4 or more parameters they are not in the batched
+        solve, thus a singular system in one of them cannot make the solve
+        of the other voxels fail.
 
     Returns
     -------
@@ -574,9 +976,12 @@ def solve_normal_equations(
         # Vectorized batched solve for 4+ parameter models.
         # Transpose from (n_params, n_params, n_voxels) to
         # (n_voxels, n_params, n_params) for batched linalg.solve.
-        jtj_batch = jtj.transpose((2, 0, 1))
-        # (n_voxels, n_params, 1): batched solve requires 3-D RHS
-        jtr_batch = jtr.T[:, :, None]
+        if skip is not None and bool(xp.all(skip)):
+            return delta
+        active = slice(None) if skip is None else ~skip
+        jtj_batch = jtj[:, :, active].transpose((2, 0, 1))
+        # (n_active, n_params, 1): batched solve requires 3-D RHS
+        jtr_batch = jtr[:, active].T[:, :, None]
 
         # Add small regularization to diagonal for numerical
         # stability (handles near-singular matrices).
@@ -584,7 +989,7 @@ def solve_normal_equations(
         jtj_batch = jtj_batch + reg
 
         try:
-            delta[:] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
+            delta[:, active] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
         except xp.linalg.LinAlgError:
             # If batched solve fails, increase regularization
             # and retry once.
@@ -592,8 +997,10 @@ def solve_normal_equations(
             jtj_batch = jtj_batch + reg_large
             # If the retry also fails, delta stays zero for all voxels.
             with contextlib.suppress(xp.linalg.LinAlgError):
-                delta[:] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
+                delta[:, active] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
 
+    if skip is not None:
+        delta[:, skip] = 0.0
     return delta
 
 

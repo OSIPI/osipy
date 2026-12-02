@@ -770,7 +770,7 @@ class TestDCEFittingYAML:
             )
 
     def test_dump_defaults_lists_only_the_shared_fitters(self) -> None:
-        """Each fitter line of the DCE template offers ``bayesian | lm`` only."""
+        """Each fitter line of the DCE template offers the shared fitters only."""
         fitter_lines = [
             line
             for line in dump_defaults("dce").splitlines()
@@ -778,7 +778,7 @@ class TestDCEFittingYAML:
         ]
         assert len(fitter_lines) == 2
         for line in fitter_lines:
-            assert line.split("#")[1].strip() == "bayesian | lm"
+            assert line.split("#")[1].strip() == "bayesian | lm | wls"
 
     def test_fitter_options_are_per_fitter(self) -> None:
         """An option of one fitter is rejected for a different fitter."""
