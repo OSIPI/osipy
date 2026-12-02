@@ -1,8 +1,8 @@
 """Model fitting infrastructure for osipy.
 
 This module provides the abstract base class for fitters and
-concrete implementations for Levenberg-Marquardt (least squares)
-and Bayesian (MAP) fitting.
+concrete implementations for Levenberg-Marquardt (non-linear least
+squares), linear weighted least squares, and Bayesian (MAP) fitting.
 
 ``FITTERS`` is the registry of the fitters for parametric signal models
 (``lm``, ``bayesian``). The DSC deconvolution methods are in a registry of
@@ -18,6 +18,7 @@ from osipy.common.fitting.bayesian import BayesianFitter, BayesianFitterConfig
 from osipy.common.fitting.least_squares import (
     LevenbergMarquardtFitter,
     LMFitterConfig,
+    WeightedLeastSquaresFitter
 )
 from osipy.common.fitting.registry import FITTERS
 from osipy.common.fitting.stats import fitting_statistics
@@ -33,6 +34,7 @@ __all__ = [
     "BayesianFitterConfig",
     "LMFitterConfig",
     "LevenbergMarquardtFitter",
+    "WeightedLeastSquaresFitter",
     "create_empty_maps",
     "create_parameter_maps",
     "fitting_statistics",
