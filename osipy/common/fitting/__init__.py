@@ -3,6 +3,8 @@
 This module provides the abstract base class for fitters and
 concrete implementations for Levenberg-Marquardt (non-linear least
 squares), linear weighted least squares, and Bayesian (MAP) fitting.
+concrete implementations for Levenberg-Marquardt (non-linear least
+squares), linear weighted least squares, and Bayesian (MAP) fitting.
 
 ``FITTERS`` is the registry of the fitters for parametric signal models
 (``lm``, ``wls``, ``bayesian``). The DSC deconvolution methods are in a registry of

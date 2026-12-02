@@ -1,14 +1,14 @@
 """Least squares model fitting for osipy.
 
-This module provides non-linear least squares optimization using
-xp-compatible operations. Works on any ``FittableModel``: the fitter
-never knows about modality-specific context (time, AIF, b-values).
+This module provides two vectorized fitters using xp-compatible
+operations. They work on any ``FittableModel`` — a fitter never knows
+about modality-specific context (time, AIF, b-values).
 
 - ``LevenbergMarquardtFitter``: non-linear least squares.
 - ``WeightedLeastSquaresFitter``: linear weighted least squares, optionally
   iteratively reweighted, for models that are linear in their parameters.
 
-NO scipy dependency: uses custom vectorized implementations that process
+NO scipy dependency - uses custom vectorized implementations that process
 all voxels in parallel via batch operations. Works identically on CPU
 (NumPy) and GPU (CuPy).
 
