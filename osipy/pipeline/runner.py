@@ -115,7 +115,7 @@ def _run_dce_analysis(
     from osipy.pipeline.dce_pipeline import DCEPipeline, DCEPipelineConfig
 
     # Extract configuration options
-    model = kwargs.pop("model", "extended_tofts")
+    model = kwargs.pop("model", "tofts")
     aif_source = kwargs.pop("aif_source", "population")
 
     config = DCEPipelineConfig(

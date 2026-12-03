@@ -30,8 +30,8 @@ from osipy.dce.config import (
     DCE_MODEL_CONFIGS,
     POPULATION_AIF_CONFIGS,
     T1_METHOD_CONFIGS,
-    ExtendedToftsConfig,
     SPGRConcentrationConfig,
+    ToftsConfig,
     VFAConfig,
 )
 from osipy.dsc.deconvolution.config import DECONVOLVER_CONFIGS, OSVDConfig
@@ -229,7 +229,7 @@ class DCEPipelineYAML(BaseModel):
     """DCE pipeline settings from YAML."""
 
     model: _DCEModelConfig = Field(
-        default_factory=ExtendedToftsConfig,
+        default_factory=ToftsConfig,
         description="pharmacokinetic model + parameters",
     )
     t1_mapping_method: _T1MethodConfig = Field(

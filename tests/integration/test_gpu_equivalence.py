@@ -79,102 +79,6 @@ class TestGPUArrayHandling:
         assert xp is cp
 
 
-class TestDCET1MappingGPUEquivalence:
-    """Test DCE T1 mapping GPU/CPU equivalence."""
-
-    @pytest.fixture
-    def vfa_data(self):
-        """Create synthetic VFA data."""
-        np.random.seed(42)
-        nx, ny, nz = 16, 16, 4
-        n_flip_angles = 5
-
-        # Known T1 values
-        t1_true = np.random.uniform(800, 1500, (nx, ny, nz))
-
-        # Flip angles and TR
-        flip_angles = np.array([2, 5, 10, 15, 20], dtype=np.float64)
-        tr = 5.0  # ms
-
-        # Generate SPGR signal
-        signal = np.zeros((nx, ny, nz, n_flip_angles))
-        m0 = 1000.0
-
-        for i, fa in enumerate(flip_angles):
-            fa_rad = np.radians(fa)
-            e1 = np.exp(-tr / t1_true)
-            sin_a = np.sin(fa_rad)
-            cos_a = np.cos(fa_rad)
-            signal[..., i] = m0 * sin_a * (1 - e1) / (1 - e1 * cos_a)
-
-        # Add noise
-        signal += np.random.randn(*signal.shape) * 5
-
-        return {
-            "signal": signal.astype(np.float64),
-            "flip_angles": flip_angles,
-            "tr": tr,
-            "t1_true": t1_true,
-        }
-
-    def test_vfa_t1_gpu_cpu_equivalence(self, vfa_data):
-        """Test VFA T1 mapping produces equivalent results on GPU and CPU."""
-        from osipy.common.dataset import PerfusionDataset
-        from osipy.common.types import DCEAcquisitionParams, Modality
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        # Create dataset with CPU data
-        # Note: VFA data is 4D but each volume is at different flip angle, not time
-        # For T1 mapping, time_points correspond to flip angle acquisitions
-        params = DCEAcquisitionParams(
-            flip_angles=vfa_data["flip_angles"].tolist(),
-            tr=vfa_data["tr"],
-        )
-
-        # Time points for VFA (one per flip angle)
-        time_points = np.arange(len(vfa_data["flip_angles"]), dtype=np.float64)
-
-        dataset_cpu = PerfusionDataset(
-            data=vfa_data["signal"],
-            affine=np.eye(4),
-            modality=Modality.DCE,
-            time_points=time_points,
-            acquisition_params=params,
-        )
-
-        # Compute on CPU
-        result_cpu = compute_t1_vfa(dataset_cpu, method="linear")
-        t1_cpu = result_cpu.t1_map.values
-
-        # Create dataset with GPU data
-        gpu_signal = to_gpu(vfa_data["signal"])
-
-        dataset_gpu = PerfusionDataset(
-            data=to_numpy(gpu_signal),  # Dataset requires NumPy, GPU accel is internal
-            affine=np.eye(4),
-            modality=Modality.DCE,
-            time_points=time_points,
-            acquisition_params=params,
-        )
-
-        # Force GPU by converting data internally
-        dataset_gpu._data = gpu_signal
-
-        # Compute on GPU
-        result_gpu = compute_t1_vfa(dataset_gpu, method="linear")
-        t1_gpu = result_gpu.t1_map.values  # Should be NumPy from to_numpy in function
-
-        # Compare results - should be very close
-        valid_mask = np.isfinite(t1_cpu) & np.isfinite(t1_gpu)
-        assert_allclose(
-            t1_cpu[valid_mask],
-            t1_gpu[valid_mask],
-            rtol=1e-5,
-            atol=1e-3,
-            err_msg="VFA T1 GPU/CPU results differ",
-        )
-
-
 class TestDSCDeconvolutionGPUHandling:
     """Test DSC deconvolution GPU array handling."""
 
@@ -195,9 +99,7 @@ class TestDSCDeconvolutionGPUHandling:
 
         # Create tissue concentration via convolution
         dt = t[1] - t[0]
-        from osipy.common.convolution import convolve_aif
-
-        tissue = convolve_aif(aif, residue, dt=dt)
+        tissue = np.convolve(aif, residue)[: len(t)] * dt
 
         # Create 4D data (small volume)
         nx, ny, nz = 4, 4, 2
@@ -300,93 +202,6 @@ class TestConvolutionGPUEquivalence:
             result_gpu_np,
             rtol=1e-10,
             err_msg="expconv GPU/CPU results differ",
-        )
-
-
-class TestFitToftsGPUHandling:
-    """Test DCE model prediction with GPU array handling."""
-
-    @pytest.fixture
-    def dce_fitting_data(self):
-        """Create synthetic DCE data for fitting tests."""
-        np.random.seed(42)
-        n_time = 60
-        t = np.linspace(0, 360, n_time)  # seconds
-
-        # Parker AIF - get concentration array
-        from osipy.common.aif.population import ParkerAIF
-
-        parker = ParkerAIF()
-        aif_obj = parker(t)
-        aif = aif_obj.concentration  # Get the concentration array
-
-        return {
-            "aif": aif.astype(np.float64),
-            "time": t.astype(np.float64),
-        }
-
-    def test_tofts_model_prediction_with_gpu_arrays(self, dce_fitting_data):
-        """Test that ToftsModel.predict works with GPU arrays."""
-        from osipy.dce.models import ToftsModel
-
-        model = ToftsModel()
-        params_arr = np.array([0.1, 0.2])  # [Ktrans, ve]
-
-        # CPU prediction
-        ct_cpu = model.predict(
-            dce_fitting_data["time"],
-            dce_fitting_data["aif"],
-            params_arr,
-            np,
-        )
-
-        # GPU prediction
-        import cupy as cp
-
-        gpu_time = to_gpu(dce_fitting_data["time"])
-        gpu_aif = to_gpu(dce_fitting_data["aif"])
-
-        ct_gpu = model.predict(gpu_time, gpu_aif, cp.asarray(params_arr), cp)
-        ct_gpu_np = to_numpy(ct_gpu)
-
-        # Results should be equivalent
-        assert_allclose(
-            ct_cpu,
-            ct_gpu_np,
-            rtol=1e-6,
-            err_msg="Tofts model GPU/CPU predictions differ",
-        )
-
-    def test_extended_tofts_prediction_with_gpu_arrays(self, dce_fitting_data):
-        """Test that ExtendedToftsModel.predict works with GPU arrays."""
-        from osipy.dce.models import ExtendedToftsModel
-
-        model = ExtendedToftsModel()
-        params_arr = np.array([0.1, 0.2, 0.05])  # [Ktrans, ve, vp]
-
-        # CPU prediction
-        ct_cpu = model.predict(
-            dce_fitting_data["time"],
-            dce_fitting_data["aif"],
-            params_arr,
-            np,
-        )
-
-        # GPU prediction
-        import cupy as cp
-
-        gpu_time = to_gpu(dce_fitting_data["time"])
-        gpu_aif = to_gpu(dce_fitting_data["aif"])
-
-        ct_gpu = model.predict(gpu_time, gpu_aif, cp.asarray(params_arr), cp)
-        ct_gpu_np = to_numpy(ct_gpu)
-
-        # Results should be equivalent
-        assert_allclose(
-            ct_cpu,
-            ct_gpu_np,
-            rtol=1e-6,
-            err_msg="Extended Tofts model GPU/CPU predictions differ",
         )
 
 

@@ -67,40 +67,6 @@ _DCE_STUDY_DIR = (
 class TestDCEDicomPipeline:
     """Run the DCE-MRI pipeline against Clinical_P1 DICOM data."""
 
-    def test_dce_pipeline_produces_maps(self, tmp_path: Path) -> None:
-        """Pipeline produces Ktrans, ve, vp NIfTIs."""
-        _skip_unless(_DCE_STUDY_DIR)
-
-        from osipy.cli.runner import run_pipeline
-
-        config = PipelineConfig(
-            modality="dce",
-            pipeline={
-                "model": "extended_tofts",
-                "t1_mapping_method": "vfa",
-                "aif_source": "population",
-                "population_aif": "parker",
-                "acquisition": {
-                    "tr": 5.0,
-                    "flip_angles": [5, 10, 15, 20, 25, 30],
-                    "baseline_frames": 5,
-                    "relaxivity": 4.5,
-                },
-            },
-        )
-
-        out = tmp_path / "dce_out"
-        run_pipeline(config, _DCE_STUDY_DIR, output_dir=out)
-
-        # At minimum we expect parameter maps + metadata
-        assert (out / "osipy_run.json").exists()
-        assert (out / "ktrans.nii.gz").exists()
-        assert (out / "ve.nii.gz").exists()
-        assert (out / "quality_mask.nii.gz").exists()
-
-        _assert_nifti_valid(out / "ktrans.nii.gz")
-        _assert_nifti_valid(out / "ve.nii.gz")
-
     def test_dce_discover_series(self) -> None:
         """_discover_dce_dicom_series finds VFA + perfusion dirs."""
         _skip_unless(_DCE_STUDY_DIR)

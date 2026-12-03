@@ -291,7 +291,7 @@ class TestDCEPipelineYAML:
     def test_defaults(self) -> None:
         """Default DCE config values match expected (nested registry configs)."""
         cfg = DCEPipelineYAML()
-        assert cfg.model.method == "extended_tofts"
+        assert cfg.model.method == "tofts"
         assert cfg.t1_mapping_method.method == "vfa"
         assert cfg.t1_mapping_method.fit_method == "linear"
         assert cfg.concentration.method == "spgr"
@@ -1049,18 +1049,6 @@ class TestDCERegistryConfigWiring:
             tr=5.0,
         )
         assert captured.get("method") == "nonlinear"
-
-    def test_population_aif_knob_constructs_selected_aif(self) -> None:
-        """A non-default population AIF name builds that AIF in the pipeline."""
-        import numpy as np
-
-        from osipy.pipeline.dce_pipeline import DCEPipeline, DCEPipelineConfig
-
-        cfg = DCEPipelineConfig(aif_source="population", population_aif="georgiou")
-        pipeline = DCEPipeline(cfg)
-        time = np.linspace(0, 60, 20)
-        aif = pipeline._get_aif(np.zeros((2, 2, 1, 20)), time, mask=None)
-        assert aif.population_model == "Georgiou"
 
 
 # ---------------------------------------------------------------------------

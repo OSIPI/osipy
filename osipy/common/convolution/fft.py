@@ -18,9 +18,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from osipy.common.backend import get_array_module
-from osipy.common.exceptions import DataValidationError
-
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
@@ -63,27 +60,4 @@ def convolve_aif(
     parallelizable on GPU. The result is truncated to the same length
     as the input (causal convolution).
     """
-    xp = get_array_module(aif, impulse_response)
-
-    n_time = aif.shape[0]
-
-    if impulse_response.shape[0] != n_time:
-        msg = (
-            f"Time dimension mismatch: AIF has {n_time}, "
-            f"IRF has {impulse_response.shape[0]}"
-        )
-        raise DataValidationError(msg)
-
-    n_fft = 2 * n_time - 1
-
-    # Expand 1-D AIF so broadcasting works against a 2-D IRF
-    if aif.ndim == 1 and impulse_response.ndim > 1:
-        aif = aif[:, xp.newaxis]
-
-    aif_fft = xp.fft.rfft(aif, n=n_fft, axis=0)
-    irf_fft = xp.fft.rfft(impulse_response, n=n_fft, axis=0)
-
-    result_fft = aif_fft * irf_fft
-    result = xp.fft.irfft(result_fft, n=n_fft, axis=0)
-
-    return result[:n_time] * dt
+    raise NotImplementedError

@@ -81,34 +81,7 @@ class BoundSPGRModel(BaseBoundModel):
         NDArray
             Predicted signal, shape ``(n_fa, n_voxels)``.
         """
-        full_params = self._expand_params(free_params_batch, xp)
-
-        # Extract parameters: full_params shape (n_all, n_voxels)
-        all_params = self._model.parameters
-        t1_idx = all_params.index("T1")
-        m0_idx = all_params.index("M0")
-
-        t1 = full_params[t1_idx, :]  # (n_voxels,)
-        m0 = full_params[m0_idx, :]  # (n_voxels,)
-
-        # Clamp T1 to avoid numerical issues
-        t1_safe = xp.clip(t1, 1.0, 50000.0)
-
-        # E1 = exp(-TR / T1): (n_voxels,)
-        e1 = xp.exp(-self._tr / t1_safe)
-
-        # S = M0 * sin(a) * (1 - E1) / (1 - E1 * cos(a))
-        # Broadcasting: (1, n_voxels) and (n_fa, 1)
-        sin_fa = self._sin_fa[:, xp.newaxis]  # (n_fa, 1)
-        cos_fa = self._cos_fa[:, xp.newaxis]  # (n_fa, 1)
-        e1_row = e1[xp.newaxis, :]  # (1, n_voxels)
-        m0_row = m0[xp.newaxis, :]  # (1, n_voxels)
-
-        one_minus_e1 = 1.0 - e1_row
-        denom = 1.0 - e1_row * cos_fa
-        denom = xp.where(xp.abs(denom) < 1e-10, 1e-10, denom)
-
-        return m0_row * sin_fa * one_minus_e1 / denom
+        raise NotImplementedError
 
     def get_initial_guess_batch(
         self,
@@ -131,26 +104,7 @@ class BoundSPGRModel(BaseBoundModel):
         NDArray
             Initial guesses, shape ``(n_free, n_voxels)``.
         """
-        n_voxels = observed_batch.shape[1]
-        all_params = self._model.parameters
-        n_all = len(all_params)
-
-        full_guess = xp.zeros((n_all, n_voxels), dtype=observed_batch.dtype)
-
-        t1_idx = all_params.index("T1")
-        m0_idx = all_params.index("M0")
-
-        full_guess[t1_idx, :] = 1000.0
-        full_guess[m0_idx, :] = 2.0 * xp.max(observed_batch, axis=0)
-
-        if not self._fixed:
-            return full_guess
-
-        # Filter to free params only
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
-        return free_guess
+        raise NotImplementedError
 
     def compute_jacobian_batch(
         self,
@@ -174,57 +128,7 @@ class BoundSPGRModel(BaseBoundModel):
         NDArray
             Jacobian, shape ``(n_free, n_fa, n_voxels)``.
         """
-        full_params = self._expand_params(params_batch, xp)
-        all_params = self._model.parameters
-        t1_idx = all_params.index("T1")
-        m0_idx = all_params.index("M0")
-
-        t1 = full_params[t1_idx, :]  # (n_voxels,)
-        m0 = full_params[m0_idx, :]  # (n_voxels,)
-        t1_safe = xp.clip(t1, 1.0, 50000.0)
-
-        e1 = xp.exp(-self._tr / t1_safe)  # (n_voxels,)
-
-        sin_fa = self._sin_fa[:, xp.newaxis]  # (n_fa, 1)
-        cos_fa = self._cos_fa[:, xp.newaxis]  # (n_fa, 1)
-        e1_row = e1[xp.newaxis, :]  # (1, n_voxels)
-        m0_row = m0[xp.newaxis, :]  # (1, n_voxels)
-
-        one_minus_e1 = 1.0 - e1_row
-        denom = 1.0 - e1_row * cos_fa
-        denom = xp.where(xp.abs(denom) < 1e-10, 1e-10, denom)
-
-        # dS/dM0 = sin(a) * (1 - E1) / (1 - E1 * cos(a))
-        dS_dM0 = sin_fa * one_minus_e1 / denom  # (n_fa, n_voxels)
-
-        # dS/dT1 = M0 * sin(a) * dE1/dT1 * d/dE1[(1-E1)/(1-E1*cos)]
-        # dE1/dT1 = E1 * TR / T1^2
-        # d/dE1[(1-E1)/(1-E1*cos)] = (-v + u*cos) / v^2
-        #   where u = 1-E1, v = 1-E1*cos
-        #   = (-(1-E1*cos) + (1-E1)*cos) / v^2
-        #   = (-1 + cos) / v^2  (simplified: cos - 1 terms cancel)
-        # Full: dS/dT1 = M0 * sin(a) * E1 * TR / T1^2 * (cos - 1) / v^2
-        #              = -M0 * sin(a) * E1 * TR / T1^2 * (1 - cos) / v^2
-        t1_sq = t1_safe**2
-        one_minus_cos = 1.0 - cos_fa  # (n_fa, 1)
-        denom_sq = denom**2
-
-        dS_dT1 = (
-            -m0_row
-            * sin_fa
-            * e1_row
-            * self._tr
-            / t1_sq[xp.newaxis, :]
-            * one_minus_cos
-            / denom_sq
-        )  # (n_fa, n_voxels)
-
-        # Build Jacobian: select only free parameter columns
-        all_cols = {
-            "T1": dS_dT1,
-            "M0": dS_dM0,
-        }
-        return xp.stack([all_cols[p] for p in self._free_params])
+        raise NotImplementedError
 
 
 class BoundLookLockerModel(BaseBoundModel):

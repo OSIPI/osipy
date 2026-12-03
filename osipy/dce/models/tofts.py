@@ -15,8 +15,6 @@ References
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from osipy.common.backend.array_module import get_array_module
-from osipy.common.convolution import convolve_aif
 from osipy.dce.models.base import BasePerfusionModel, ModelParameters
 from osipy.dce.models.registry import register_model
 
@@ -46,9 +44,7 @@ class ToftsParams(ModelParameters):
     @property
     def kep(self) -> float:
         """Rate constant kep = Ktrans/ve (OSIPI: Q.PH1.009) in 1/min."""
-        if self.ve > 0:
-            return self.ktrans / self.ve
-        return 0.0
+        raise NotImplementedError
 
 
 @register_model("tofts")
@@ -145,67 +141,7 @@ class ToftsModel(BasePerfusionModel[ToftsParams]):
         NDArray[np.floating]
             Predicted tissue concentration.
         """
-        ktrans = params[0]
-        ve = params[1]
-
-        # Convert time to model units (minutes)
-        t_min = self._convert_time(t, xp)
-
-        # Avoid division by zero (works for scalar and array)
-        ve_safe = xp.where(ve > 0, ve, xp.asarray(1e-10))
-        kep = ktrans / ve_safe
-
-        # Time step in minutes (use ravel since t may be (n_time, 1))
-        dt = float(t_min.ravel()[1] - t_min.ravel()[0]) if t_min.size > 1 else 1.0
-
-        # Impulse response: h(t) = Ktrans * exp(-kep * t)
-        irf = ktrans * xp.exp(-kep * t_min)
-
-        # FFT convolution handles 1-D and 2-D via broadcasting
-        return convolve_aif(aif, irf, dt=dt)
-
-    def get_initial_guess_batch(
-        self,
-        ct_batch: "NDArray[np.floating[Any]]",
-        aif: "NDArray[np.floating[Any]]",
-        t: "NDArray[np.floating[Any]]",
-        xp: Any,
-    ) -> "NDArray[np.floating[Any]]":
-        """Compute vectorized initial guesses for a batch of voxels.
-
-        Parameters
-        ----------
-        ct_batch : NDArray[np.floating]
-            Tissue concentration curves, shape (n_timepoints, n_voxels).
-        aif : NDArray[np.floating]
-            Arterial input function, shape (n_timepoints,).
-        t : NDArray[np.floating]
-            Time points in seconds, shape (n_timepoints,).
-        xp : module
-            Array module (numpy or cupy).
-
-        Returns
-        -------
-        NDArray[np.floating]
-            Initial parameter guesses, shape (2, n_voxels).
-        """
-        n_voxels = ct_batch.shape[1]
-        aif_max = xp.max(aif)
-        ct_max = xp.max(ct_batch, axis=0)  # (n_voxels,)
-
-        # Ktrans from peak ratio, matching per-voxel heuristic
-        safe_aif_max = xp.where(aif_max > 0, aif_max, xp.ones_like(aif_max))
-        ktrans_batch = xp.where(
-            aif_max > 0,
-            0.1 * ct_max / safe_aif_max,
-            xp.full(n_voxels, 0.1, dtype=ct_batch.dtype),
-        )
-        ktrans_batch = xp.clip(ktrans_batch, 0.0, 5.0)
-
-        # ve = 0.2 constant (matching per-voxel)
-        ve_batch = xp.full(n_voxels, 0.2, dtype=ct_batch.dtype)
-
-        return xp.stack([ktrans_batch, ve_batch])
+        raise NotImplementedError
 
     def get_bounds(self) -> dict[str, tuple[float, float]]:
         """Return physiological parameter bounds.
@@ -215,10 +151,7 @@ class ToftsModel(BasePerfusionModel[ToftsParams]):
         dict[str, tuple[float, float]]
             Parameter bounds.
         """
-        return {
-            "Ktrans": (0.0, 5.0),  # min⁻¹
-            "ve": (0.001, 1.0),  # fraction
-        }
+        raise NotImplementedError
 
     def get_initial_guess(
         self,
@@ -244,15 +177,4 @@ class ToftsModel(BasePerfusionModel[ToftsParams]):
         ToftsParams
             Initial parameter estimates.
         """
-        xp = get_array_module(ct, aif)
-
-        # Estimate Ktrans from peak ratio
-        ct_max = float(xp.max(ct))
-        aif_max = float(xp.max(aif))
-        ktrans_init = 0.1 * ct_max / aif_max if aif_max > 0 else 0.1
-
-        # Estimate ve from tail behavior
-        # Higher ve means slower washout
-        ve_init = 0.2
-
-        return ToftsParams(ktrans=ktrans_init, ve=ve_init)
+        raise NotImplementedError

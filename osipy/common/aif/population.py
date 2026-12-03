@@ -35,14 +35,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from osipy.common.aif.base import ArterialInputFunction, BaseAIF
-from osipy.common.backend.array_module import get_array_module
 from osipy.common.exceptions import AIFError
-from osipy.common.types import AIFType
 
 if TYPE_CHECKING:
+    import numpy as np
     from numpy.typing import NDArray
 
 
@@ -184,40 +181,7 @@ class ParkerAIF(BaseAIF):
         ArterialInputFunction
             Generated AIF with concentration values.
         """
-        xp = get_array_module(t)
-
-        # Convert time to minutes (Parker AIF uses minutes)
-        t_min = t / 60.0
-
-        p = self.params
-
-        # First Gaussian (bolus peak)
-        gaussian1 = (
-            p.a1
-            / (p.sigma1 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.t1) ** 2) / (2 * p.sigma1**2))
-        )
-
-        # Second Gaussian (recirculation)
-        gaussian2 = (
-            p.a2
-            / (p.sigma2 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.t2) ** 2) / (2 * p.sigma2**2))
-        )
-
-        # Modified exponential (sigmoid modulated clearance)
-        sigmoid = 1.0 / (1.0 + xp.exp(-p.s * (t_min - p.tau)))
-        exponential = p.alpha * xp.exp(-p.beta * t_min) * sigmoid
-
-        # Total blood plasma concentration
-        cb = gaussian1 + gaussian2 + exponential
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="Parker",
-        )
+        raise NotImplementedError
 
 
 @dataclass
@@ -326,38 +290,7 @@ class GeorgiouAIF(BaseAIF):
         ArterialInputFunction
             Generated AIF with concentration values.
         """
-        xp = get_array_module(t)
-
-        # Convert to minutes
-        t_min = t / 60.0
-
-        p = self.params
-
-        # First Gaussian
-        gaussian1 = (
-            p.a1
-            / (p.sigma1 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.m1) ** 2) / (2 * p.sigma1**2))
-        )
-
-        # Second Gaussian
-        gaussian2 = (
-            p.a2
-            / (p.sigma2 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.m2) ** 2) / (2 * p.sigma2**2))
-        )
-
-        # Exponential decay (only for t > 0)
-        exponential = xp.where(t_min > 0, p.alpha * xp.exp(-p.beta * t_min), 0.0)
-
-        cb = gaussian1 + gaussian2 + exponential
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="Georgiou",
-        )
+        raise NotImplementedError
 
 
 @dataclass
@@ -458,25 +391,7 @@ class FritzHansenAIF(BaseAIF):
         ArterialInputFunction
             Generated AIF with concentration values.
         """
-        xp = get_array_module(t)
-
-        # Convert to minutes
-        t_min = t / 60.0
-
-        p = self.params
-
-        # Bi-exponential decay
-        cb = p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min)
-
-        # Ensure non-negative values
-        cb = xp.maximum(cb, 0.0)
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="Fritz-Hansen",
-        )
+        raise NotImplementedError
 
 
 @dataclass
@@ -579,25 +494,7 @@ class WeinmannAIF(BaseAIF):
         ArterialInputFunction
             Generated AIF with concentration values.
         """
-        xp = get_array_module(t)
-
-        # Convert to minutes
-        t_min = t / 60.0
-
-        p = self.params
-
-        # Bi-exponential decay scaled by dose
-        cb = p.dose * (p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min))
-
-        # Ensure non-negative values
-        cb = xp.maximum(cb, 0.0)
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="Weinmann",
-        )
+        raise NotImplementedError
 
 
 @dataclass
@@ -704,39 +601,7 @@ class McGrathAIF(BaseAIF):
         ArterialInputFunction
             Generated AIF with concentration values.
         """
-        xp = get_array_module(t)
-
-        # Convert to minutes (McGrath AIF uses minutes internally)
-        t_min = t / 60.0
-
-        p = self.params
-
-        # Gamma-variate: A * (t/tau)^alpha * exp(-(t - tau)/tau) for t > 0
-        # Avoid division by zero and negative values
-        safe_t = xp.maximum(t_min, 0.0)
-
-        gamma_variate = xp.where(
-            t_min > 0,
-            p.a_gv * (safe_t / p.tau) ** p.alpha * xp.exp(-(safe_t - p.tau) / p.tau),
-            0.0,
-        )
-
-        # Exponential washout
-        exponential = xp.where(
-            t_min > 0,
-            p.a_exp * xp.exp(-p.beta * safe_t),
-            0.0,
-        )
-
-        cb = gamma_variate + exponential
-        cb = xp.maximum(cb, 0.0)
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="McGrath",
-        )
+        raise NotImplementedError
 
 
 import logging
@@ -865,5 +730,4 @@ def parker_aif_curve(
     NDArray[np.floating]
         AIF concentration values (mM).
     """
-    aif = ParkerAIF(params)
-    return aif.get_concentration(t)
+    raise NotImplementedError

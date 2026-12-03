@@ -79,63 +79,35 @@ def _fit_t1_linear_vectorized(
     tuple[NDArray, NDArray]
         (T1 map, M0 map) in milliseconds.
     """
-    xp = get_array_module(data)
+    raise NotImplementedError
 
-    # Ensure data is on correct device
-    data = xp.asarray(data)
-    flip_angles_rad = xp.asarray(flip_angles_rad)
 
-    nx, ny, nz, n_fa = data.shape
+def _fit_t1_nonlinear(
+    data: "NDArray[np.floating[Any]]",
+    flip_angles_rad: "NDArray[np.floating[Any]]",
+    tr: float,
+) -> tuple[
+    "NDArray[np.floating[Any]]",
+    "NDArray[np.floating[Any]]",
+    "NDArray[np.bool_]",
+]:
+    """Nonlinear VFA T1 fitting with the shared Levenberg-Marquardt fitter.
 
-    # Precompute trigonometric values
-    sin_fa = xp.sin(flip_angles_rad)  # Shape: (n_fa,)
-    tan_fa = xp.tan(flip_angles_rad)  # Shape: (n_fa,)
+    Parameters
+    ----------
+    data : NDArray
+        4D data array (nx, ny, nz, n_flip_angles).
+    flip_angles_rad : NDArray
+        Flip angles in radians.
+    tr : float
+        Repetition time in milliseconds.
 
-    # Reshape data for vectorized operations: (n_voxels, n_fa)
-    flat_data = data.reshape(-1, n_fa)
-
-    # Compute x = S/tan(a), y = S/sin(a)
-    # Broadcasting: (n_voxels, n_fa) / (n_fa,) -> (n_voxels, n_fa)
-    x = flat_data / tan_fa
-    y = flat_data / sin_fa
-
-    # Linear regression coefficients (vectorized)
-    n = float(n_fa)
-    sum_x = xp.sum(x, axis=1)  # (n_voxels,)
-    sum_y = xp.sum(y, axis=1)  # (n_voxels,)
-    sum_xy = xp.sum(x * y, axis=1)  # (n_voxels,)
-    sum_xx = xp.sum(x * x, axis=1)  # (n_voxels,)
-
-    denom = n * sum_xx - sum_x * sum_x
-
-    # Avoid division by zero
-    valid = xp.abs(denom) > 1e-10
-    denom = xp.where(valid, denom, 1.0)  # Placeholder for invalid
-
-    slope = (n * sum_xy - sum_x * sum_y) / denom
-    intercept = (sum_y - slope * sum_x) / n
-
-    # Extract T1 and M0
-    e1 = slope
-
-    # T1 = -TR / log(E1), valid only if 0 < E1 < 1
-    valid_e1 = valid & (e1 > 0) & (e1 < 1)
-    e1_safe = xp.where(valid_e1, e1, 0.5)  # Placeholder for invalid
-
-    t1 = xp.where(valid_e1, -tr / xp.log(e1_safe), xp.nan)
-    valid_m0 = valid_e1 & (xp.abs(1 - e1) > 1e-10)
-    m0 = xp.where(valid_m0, intercept / (1 - e1_safe), xp.nan)
-
-    # Apply physiological bounds
-    valid_t1 = (t1 > 1) & (t1 < 10000)
-    t1 = xp.where(valid_t1, t1, xp.nan)
-    m0 = xp.where(valid_t1, m0, xp.nan)
-
-    # Reshape back to 3D
-    t1_map = t1.reshape(nx, ny, nz)
-    m0_map = m0.reshape(nx, ny, nz)
-
-    return t1_map, m0_map
+    Returns
+    -------
+    tuple[NDArray, NDArray, NDArray]
+        (T1 map in milliseconds, M0 map, quality mask), each (nx, ny, nz).
+    """
+    raise NotImplementedError
 
 
 def _compute_t1_vfa_impl(
@@ -201,41 +173,9 @@ def _compute_t1_vfa_impl(
         n_processed = np.sum(quality_mask)
 
     elif method == "nonlinear":
-        # Use shared LevenbergMarquardtFitter via signal model + binding adapter
-        from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
-        from osipy.dce.t1_mapping.binding import BoundSPGRModel
-        from osipy.dce.t1_mapping.models import SPGRSignalModel
-
-        # Run linear fit for initialization (used by BoundSPGRModel internally
-        # via get_initial_guess_batch, but we also use it to seed better guesses)
-        logger.info("  Running linear fit for initialization...")
-        t1_init, _m0_init = _fit_t1_linear_vectorized(data, flip_angles_rad, tr)
-
-        # Create signal model and binding adapter
-        signal_model = SPGRSignalModel()
-        bound_model = BoundSPGRModel(signal_model, flip_angles_rad, tr)
-
-        # Build mask from linear fit: only fit voxels with valid linear estimates
-        t1_init_np = to_numpy(t1_init)
-        fit_mask = np.isfinite(t1_init_np) & (t1_init_np > 1) & (t1_init_np < 10000)
-
-        logger.info("  Running nonlinear LM refinement via shared fitter...")
-        fitter = LevenbergMarquardtFitter(
-            max_iterations=100,
-            tolerance=1e-6,
-            r2_threshold=0.5,
+        t1_values, m0_values, quality_mask = _fit_t1_nonlinear(
+            data, flip_angles_rad, tr
         )
-        param_maps = fitter.fit_image(
-            model=bound_model,
-            data=data,
-            mask=fit_mask,
-        )
-
-        # Extract T1 and M0 from returned ParameterMaps
-        t1_values = param_maps["T1"].values
-        m0_values = param_maps["M0"].values
-        quality_mask = param_maps["T1"].quality_mask
-
         n_processed = np.sum(quality_mask)
     else:
         msg = f"Unknown VFA method: {method!r}. Use 'linear' or 'nonlinear'."

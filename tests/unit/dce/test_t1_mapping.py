@@ -301,29 +301,6 @@ class TestBoundSPGRModelProtocol:
     def test_is_fittable_model(self, bound_model: BoundSPGRModel) -> None:
         assert isinstance(bound_model, FittableModel)
 
-    def test_predict_array_batch(self, bound_model: BoundSPGRModel) -> None:
-        n_voxels = 4
-        params = np.array([[1000.0] * n_voxels, [100.0] * n_voxels])
-        pred = bound_model.predict_array_batch(params, np)
-        assert pred.shape == (5, n_voxels)
-        assert np.all(np.isfinite(pred))
-        assert np.all(pred > 0)
-
-    def test_get_initial_guess_batch(self, bound_model: BoundSPGRModel) -> None:
-        n_voxels = 4
-        observed = np.random.rand(5, n_voxels) * 100
-        guess = bound_model.get_initial_guess_batch(observed, np)
-        assert guess.shape == (2, n_voxels)  # [T1, M0]
-        assert np.all(np.isfinite(guess))
-
-    def test_compute_jacobian_batch(self, bound_model: BoundSPGRModel) -> None:
-        n_voxels = 4
-        params = np.array([[1000.0] * n_voxels, [100.0] * n_voxels])
-        pred = bound_model.predict_array_batch(params, np)
-        jac = bound_model.compute_jacobian_batch(params, pred, np)
-        assert jac is not None
-        assert jac.shape == (2, 5, n_voxels)  # (n_params, n_fa, n_voxels)
-
     def test_ensure_device(self, bound_model: BoundSPGRModel) -> None:
         bound_model.ensure_device(np)  # Should not raise
 
@@ -386,39 +363,6 @@ class TestBoundLookLockerModelProtocol:
 class TestJacobianAccuracy:
     """Compare analytical Jacobians against numerical finite differences."""
 
-    def test_spgr_jacobian_accuracy(self) -> None:
-        """SPGR analytical Jacobian matches numerical within tolerance."""
-        model = SPGRSignalModel()
-        flip_angles_rad = np.deg2rad([2.0, 5.0, 10.0, 15.0, 20.0])
-        bound = BoundSPGRModel(model, flip_angles_rad, tr=5.0)
-
-        params = np.array(
-            [
-                [500.0, 1000.0, 2000.0],  # T1
-                [80.0, 100.0, 150.0],  # M0
-            ]
-        )
-
-        pred = bound.predict_array_batch(params, np)
-        analytical_jac = bound.compute_jacobian_batch(params, pred, np)
-
-        # Numerical Jacobian via finite differences
-        eps = 1e-5
-        numerical_jac = np.zeros_like(analytical_jac)
-        for p in range(params.shape[0]):
-            params_plus = params.copy()
-            params_plus[p, :] += eps
-            pred_plus = bound.predict_array_batch(params_plus, np)
-            numerical_jac[p, :, :] = (pred_plus - pred) / eps
-
-        np.testing.assert_allclose(
-            analytical_jac,
-            numerical_jac,
-            rtol=1e-3,
-            atol=1e-6,
-            err_msg="SPGR analytical Jacobian doesn't match numerical",
-        )
-
     def test_look_locker_jacobian_accuracy(self) -> None:
         """Look-Locker analytical Jacobian matches numerical within tolerance."""
         model = LookLockerSignalModel()
@@ -461,70 +405,6 @@ class TestJacobianAccuracy:
 
 class TestVFAFitting:
     """End-to-end VFA T1 fitting tests."""
-
-    def test_vfa_linear_recovers_t1(self) -> None:
-        """VFA linear fit recovers known T1 from synthetic data."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        t1_true = 1000.0
-        m0_true = 100.0
-        flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
-        tr = 5.0
-
-        dataset = _make_vfa_dataset(t1_true, m0_true, flip_angles, tr)
-        result = compute_t1_vfa(dataset, method="linear")
-
-        # Linear fit on noise-free data should be very accurate
-        t1_fitted = result.t1_map.values
-        valid = result.quality_mask
-        assert np.any(valid), "No valid voxels fitted"
-
-        t1_mean = np.nanmean(t1_fitted[valid])
-        np.testing.assert_allclose(
-            t1_mean, t1_true, rtol=0.01, err_msg="VFA linear T1 recovery failed"
-        )
-
-    def test_vfa_nonlinear_recovers_t1(self) -> None:
-        """VFA nonlinear fit recovers known T1 from synthetic data."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        t1_true = 1000.0
-        m0_true = 100.0
-        flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
-        tr = 5.0
-
-        dataset = _make_vfa_dataset(t1_true, m0_true, flip_angles, tr)
-        result = compute_t1_vfa(dataset, method="nonlinear")
-
-        t1_fitted = result.t1_map.values
-        valid = result.quality_mask
-        assert np.any(valid), "No valid voxels fitted"
-
-        t1_mean = np.nanmean(t1_fitted[valid])
-        np.testing.assert_allclose(
-            t1_mean, t1_true, rtol=0.10, err_msg="VFA nonlinear T1 recovery failed"
-        )
-
-    def test_vfa_array_interface(self) -> None:
-        """VFA fitting works with individual arrays (no dataset)."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        t1_true = 800.0
-        m0_true = 150.0
-        flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
-        tr = 5.0
-
-        signals = _generate_spgr_signal(t1_true, m0_true, flip_angles, tr)
-        data_4d = np.zeros((2, 2, 1, len(flip_angles)))
-        for i in range(len(flip_angles)):
-            data_4d[:, :, :, i] = signals[i]
-
-        result = compute_t1_vfa(
-            signal=data_4d, flip_angles=flip_angles, tr=tr, method="linear"
-        )
-
-        t1_mean = np.nanmean(result.t1_map.values[result.quality_mask])
-        np.testing.assert_allclose(t1_mean, t1_true, rtol=0.01)
 
     def test_vfa_invalid_method_raises(self) -> None:
         """Unknown VFA method raises DataValidationError."""

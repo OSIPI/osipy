@@ -465,7 +465,7 @@ class TestCollectDCEConfig:
         now nested registry configs."""
         inputs = _make_input_fn(
             [
-                "",  # model: extended_tofts
+                "",  # model: tofts
                 "",  # has T1 data: yes (default)
                 "",  # T1 method: vfa
                 "",  # VFA fit_method: linear
@@ -478,7 +478,7 @@ class TestCollectDCEConfig:
         )
         with patch("builtins.input", side_effect=inputs):
             cfg = _collect_dce_config()
-        assert cfg["model"] == {"method": "extended_tofts"}
+        assert cfg["model"] == {"method": "tofts"}
         assert cfg["t1_mapping_method"] == {"method": "vfa", "fit_method": "linear"}
         assert cfg["concentration"] == {"method": "spgr"}
         assert cfg["aif_source"] == "population"
@@ -491,7 +491,7 @@ class TestCollectDCEConfig:
         """No T1 data: prompts for t1_assumed, skips T1 method."""
         inputs = _make_input_fn(
             [
-                "",  # model: extended_tofts
+                "",  # model: tofts
                 "n",  # has T1 data: no
                 "",  # t1_assumed: 1400.0
                 "",  # concentration model: spgr
@@ -529,7 +529,7 @@ class TestCollectDCEConfig:
         """The VFA nonlinear fit_method is collectable as a knob."""
         inputs = _make_input_fn(
             [
-                "",  # model: extended_tofts
+                "",  # model: tofts
                 "",  # has T1 data: yes
                 "vfa",  # T1 method
                 "nonlinear",  # VFA fit_method
@@ -773,7 +773,7 @@ class TestRunWizard:
             [
                 "1",  # modality: dce
                 # -- pipeline (collected first) --
-                "",  # model: extended_tofts
+                "",  # model: tofts
                 "",  # has T1 data: yes
                 "",  # T1 method: vfa
                 "",  # VFA fit_method: linear
@@ -800,7 +800,7 @@ class TestRunWizard:
         assert out_file.exists()
         parsed = yaml.safe_load(out_file.read_text())
         assert parsed["modality"] == "dce"
-        assert parsed["pipeline"]["model"]["method"] == "extended_tofts"
+        assert parsed["pipeline"]["model"]["method"] == "tofts"
         assert parsed["pipeline"]["acquisition"]["baseline_frames"] == 5
 
     def test_full_ivim_wizard(self, tmp_path: Path) -> None:

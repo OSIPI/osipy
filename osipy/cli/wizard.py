@@ -320,7 +320,7 @@ def _collect_dce_config() -> dict[str, Any]:
 
     # Pharmacokinetic model (+ any params it exposes).
     cfg["model"] = _collect_method_config(
-        "Pharmacokinetic model:", DCE_MODEL_CONFIGS, default="extended_tofts"
+        "Pharmacokinetic model:", DCE_MODEL_CONFIGS, default="tofts"
     )
 
     # T1 data availability determines whether we do T1 mapping or use

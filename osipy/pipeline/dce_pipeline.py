@@ -110,7 +110,7 @@ class DCEPipelineConfig:
     """
 
     t1_mapping_method: str | MethodConfig = "vfa"
-    model: str | MethodConfig = "extended_tofts"
+    model: str | MethodConfig = "tofts"
     aif_source: str = "population"
     population_aif: str | MethodConfig = "parker"
     acquisition_params: DCEAcquisitionParams | None = None

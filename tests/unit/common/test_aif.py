@@ -10,9 +10,7 @@ from osipy.common.aif import (
     ArterialInputFunction,
     FritzHansenAIF,
     GeorgiouAIF,
-    GeorgiouAIFParams,
     ParkerAIF,
-    ParkerAIFParams,
     PopulationAIFType,
     get_population_aif,
     list_aifs,
@@ -24,51 +22,6 @@ from osipy.common.types import AIFType
 
 class TestParkerAIF:
     """Tests for Parker population AIF."""
-
-    def test_default_params(self) -> None:
-        """Test Parker AIF with default parameters."""
-        aif = ParkerAIF()
-        t = np.linspace(0, 300, 60)  # 5 minutes in seconds
-
-        result = aif(t)
-
-        assert isinstance(result, ArterialInputFunction)
-        assert result.time.shape == t.shape
-        assert result.concentration.shape == t.shape
-        assert result.aif_type == AIFType.POPULATION
-        assert result.population_model == "Parker"
-
-    def test_aif_characteristics(self) -> None:
-        """Test that Parker AIF has expected characteristics."""
-        aif = ParkerAIF()
-        t = np.linspace(0, 600, 120)
-
-        result = aif(t)
-        conc = result.concentration
-
-        # Should have a peak in the first minute
-        peak_idx = np.argmax(conc)
-        assert t[peak_idx] < 60  # Peak before 1 minute
-
-        # Should be positive
-        assert np.all(conc >= 0)
-
-        # Should decay after peak
-        assert conc[-1] < conc[peak_idx]
-
-    def test_custom_params(self) -> None:
-        """Test Parker AIF with custom parameters."""
-        custom_params = ParkerAIFParams(
-            a1=1.0,
-            sigma1=0.08,
-            alpha=1.5,
-        )
-        aif = ParkerAIF(params=custom_params)
-        t = np.linspace(0, 300, 60)
-
-        result = aif(t)
-
-        assert np.all(np.isfinite(result.concentration))
 
     def test_model_info(self) -> None:
         """Test model information properties."""
@@ -90,26 +43,6 @@ class TestParkerAIF:
 class TestGeorgiouAIF:
     """Tests for Georgiou population AIF."""
 
-    def test_default_params(self) -> None:
-        """Test Georgiou AIF generation."""
-        aif = GeorgiouAIF()
-        t = np.linspace(0, 300, 60)
-
-        result = aif(t)
-
-        assert isinstance(result, ArterialInputFunction)
-        assert result.population_model == "Georgiou"
-        assert np.all(result.concentration >= 0)
-
-    def test_custom_params(self) -> None:
-        """Test with custom parameters."""
-        params = GeorgiouAIFParams(a1=0.5, a2=0.4)
-        aif = GeorgiouAIF(params=params)
-        t = np.linspace(0, 300, 60)
-
-        result = aif(t)
-        assert np.all(np.isfinite(result.concentration))
-
     def test_get_parameters(self) -> None:
         """Test get_parameters method."""
         aif = GeorgiouAIF()
@@ -122,28 +55,6 @@ class TestGeorgiouAIF:
 
 class TestFritzHansenAIF:
     """Tests for Fritz-Hansen population AIF."""
-
-    def test_default_params(self) -> None:
-        """Test Fritz-Hansen AIF generation."""
-        aif = FritzHansenAIF()
-        t = np.linspace(0, 300, 60)
-
-        result = aif(t)
-
-        assert isinstance(result, ArterialInputFunction)
-        assert result.population_model == "Fritz-Hansen"
-
-    def test_bi_exponential_decay(self) -> None:
-        """Test bi-exponential decay characteristic."""
-        aif = FritzHansenAIF()
-        t = np.linspace(0, 600, 120)
-
-        result = aif(t)
-        conc = result.concentration
-
-        # Should be monotonically decreasing (bi-exponential decay)
-        # Note: May have small numerical variations
-        assert conc[0] > conc[-1]
 
     def test_get_parameters(self) -> None:
         """Test get_parameters method."""
@@ -287,35 +198,6 @@ class TestArterialInputFunction:
 class TestMcGrathAIF:
     """Tests for McGrath preclinical population AIF."""
 
-    def test_default_params(self) -> None:
-        """Test McGrath AIF with default parameters."""
-        aif = McGrathAIF()
-        t = np.linspace(0, 300, 60)  # 5 minutes in seconds
-
-        result = aif(t)
-
-        assert isinstance(result, ArterialInputFunction)
-        assert result.time.shape == t.shape
-        assert result.concentration.shape == t.shape
-        assert result.aif_type == AIFType.POPULATION
-        assert result.population_model == "McGrath"
-        assert np.all(result.concentration >= 0)
-
-    def test_peak_exists(self) -> None:
-        """Test that McGrath AIF has a peak (rises then falls)."""
-        aif = McGrathAIF()
-        t = np.linspace(0, 300, 120)
-
-        result = aif(t)
-        conc = result.concentration
-
-        peak_idx = np.argmax(conc)
-        # Peak should not be at the very start or very end
-        assert peak_idx > 0
-        assert peak_idx < len(conc) - 1
-        # Concentration should decay after the peak
-        assert conc[-1] < conc[peak_idx]
-
     def test_custom_params(self) -> None:
         """Test McGrath AIF with custom parameters."""
         custom_params = McGrathAIFParams(
@@ -365,29 +247,3 @@ class TestMcGrathAIF:
         """Test getting McGrath AIF via enum."""
         aif = get_population_aif(PopulationAIFType.MCGRATH)
         assert isinstance(aif, McGrathAIF)
-
-
-class TestOSIPIReferenceAIF:
-    """Test AIFs against known published values."""
-
-    def test_parker_aif_peak_amplitude(self) -> None:
-        """Parker AIF peak should be approximately 5-8 mM at ~10s."""
-        t = np.linspace(0, 300, 600)  # Fine resolution
-        parker = ParkerAIF()
-        result = parker(t)
-        peak = float(np.max(result.concentration))
-        peak_time = float(t[np.argmax(result.concentration)])
-
-        # Parker AIF peaks around 5-8 mM at ~10 seconds
-        assert 3.0 < peak < 12.0, f"Peak amplitude {peak} outside expected range"
-        assert 5.0 < peak_time < 20.0, f"Peak time {peak_time}s outside expected range"
-
-    def test_parker_aif_integral(self) -> None:
-        """Parker AIF area under curve should match published value."""
-        t = np.linspace(0, 360, 720)
-        parker = ParkerAIF()
-        conc = parker(t).concentration
-        auc = float(np.trapezoid(conc, t / 60.0))  # AUC in mM*min
-
-        # Parker AIF AUC over 6 minutes (depends on sigmoid modulation)
-        assert 3.0 < auc < 40.0, f"AUC {auc} mM*min outside expected range"

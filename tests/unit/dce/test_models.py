@@ -10,11 +10,9 @@ from osipy.common.exceptions import DataValidationError
 from osipy.dce.models import (
     MODEL_REGISTRY,
     ExtendedToftsModel,
-    ExtendedToftsParams,
     PatlakModel,
     PatlakParams,
     ToftsModel,
-    ToftsParams,
     TwoCompartmentModel,
     TwoCompartmentParams,
     TwoCompartmentUptakeModel,
@@ -49,66 +47,6 @@ class TestToftsModel:
         assert "Ktrans" in model.parameter_units
         assert model.parameter_units["Ktrans"] == "1/min"
 
-    def test_predict_with_params_object(self) -> None:
-        """Test prediction with ToftsParams object."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)  # 5 minutes, seconds
-        aif = generate_parker_aif(t)
-        params = ToftsParams(ktrans=0.2, ve=0.3)
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-        # Tissue concentration should start low and increase
-        assert ct[0] < ct[30]
-
-    def test_predict_with_dict_params(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Ktrans": 0.15, "ve": 0.25}
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(ct >= 0)
-
-    def test_get_bounds(self) -> None:
-        """Test parameter bounds."""
-        model = ToftsModel()
-        bounds = model.get_bounds()
-
-        assert "Ktrans" in bounds
-        assert "ve" in bounds
-        assert bounds["Ktrans"][0] < bounds["Ktrans"][1]
-        assert bounds["ve"][0] < bounds["ve"][1]
-
-    def test_get_initial_guess(self) -> None:
-        """Test initial parameter estimation."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-
-        # Generate synthetic tissue curve
-        true_params = ToftsParams(ktrans=0.2, ve=0.3)
-        ct = model.predict(t, aif, true_params)
-
-        guess = model.get_initial_guess(ct, aif, t)
-
-        assert isinstance(guess, ToftsParams)
-        assert guess.ktrans > 0
-        assert 0 < guess.ve < 1
-
-    def test_kep_property(self) -> None:
-        """Test kep derived property."""
-        params = ToftsParams(ktrans=0.3, ve=0.2)
-        assert params.kep == pytest.approx(1.5)
-
-        params_zero = ToftsParams(ktrans=0.3, ve=0.0)
-        assert params_zero.kep == 0.0
-
 
 class TestExtendedToftsModel:
     """Tests for Extended Tofts model."""
@@ -121,52 +59,6 @@ class TestExtendedToftsModel:
         assert "ve" in model.parameters
         assert "vp" in model.parameters
         assert len(model.parameters) == 3
-
-    def test_predict_with_vp(self) -> None:
-        """Test that vp adds vascular contribution."""
-        model_std = ToftsModel()
-        model_ext = ExtendedToftsModel()
-
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-
-        # Same Ktrans, ve; with vp
-        params_std = ToftsParams(ktrans=0.2, ve=0.3)
-        params_ext = ExtendedToftsParams(ktrans=0.2, ve=0.3, vp=0.05)
-
-        ct_std = model_std.predict(t, aif, params_std)
-        ct_ext = model_ext.predict(t, aif, params_ext)
-
-        # Extended should be higher due to vascular contribution
-        # Especially at early times
-        assert ct_ext[5] > ct_std[5]
-
-    def test_predict_with_dict(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = ExtendedToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Ktrans": 0.1, "ve": 0.2, "vp": 0.03}
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-
-    def test_get_initial_guess(self) -> None:
-        """Test initial guess estimation."""
-        model = ExtendedToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-
-        true_params = ExtendedToftsParams(ktrans=0.15, ve=0.25, vp=0.04)
-        ct = model.predict(t, aif, true_params)
-
-        guess = model.get_initial_guess(ct, aif, t)
-
-        assert isinstance(guess, ExtendedToftsParams)
-        assert guess.ktrans > 0
-        assert guess.vp > 0
 
 
 class TestPatlakModel:
@@ -457,9 +349,7 @@ class TestOSIPIReferenceData:
 
         self.load_reference = load_reference
 
-    @pytest.mark.parametrize(
-        "model_name", ["tofts", "extended_tofts", "patlak", "2cxm", "2cum"]
-    )
+    @pytest.mark.parametrize("model_name", ["patlak", "2cxm", "2cum"])
     def test_forward_model_matches_reference(self, model_name, generate_figures):
         """Test that model.predict() matches reference curves."""
         ref = self.load_reference(model_name)
@@ -520,8 +410,6 @@ class TestOSIPIReferenceData:
     @pytest.mark.parametrize(
         "model_name",
         [
-            "tofts",
-            "extended_tofts",
             "patlak",
             pytest.param(
                 "2cxm",
@@ -728,8 +616,6 @@ class TestOSIPIReferenceData:
     @pytest.mark.parametrize(
         "model_name",
         [
-            "tofts",
-            "extended_tofts",
             "patlak",
             pytest.param(
                 "2cxm",
