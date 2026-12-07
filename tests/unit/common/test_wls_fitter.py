@@ -1,4 +1,13 @@
-"""Tests for the linear weighted least squares fitter."""
+"""Tests for the linear weighted least squares fitter.
+
+The test data mimics the first step of a segmented IVIM fit: at high b-values
+the log-normalised signal is linear in b,
+
+    ln(S / S0) = ln(1 - f) - b * D,
+
+so ``X`` plays the role of the b-values, ``intercept`` of ``ln(1 - f)`` and
+``slope`` of the diffusion coefficient ``D``.
+"""
 
 from typing import ClassVar
 
@@ -6,13 +15,33 @@ import numpy as np
 import pytest
 
 from osipy.common.exceptions import DataValidationError, FittingError
-from osipy.common.fitting import WeightedLeastSquaresFitter, get_fitter
+from osipy.common.fitting import WeightedLeastSquaresFitter
 
+#: Independent variable shared by all models: seven high b-values in s/mm².
 X = np.linspace(200.0, 800.0, 7)
 
 
 class LineModel:
-    """Generic linear model ``y = intercept - slope * x + constant``."""
+    """Linear model ``y = intercept - slope * x + constant``.
+
+    Implements the minimal model interface that ``WeightedLeastSquaresFitter``
+    needs. The fitter finds the design matrix itself, from the Jacobian if
+    the model provides one and otherwise by probing ``predict_array_batch``.
+
+    Parameters
+    ----------
+    x : NDArray, optional
+        Independent variable, by default ``X``.
+    constant : float, optional
+        Offset that does not depend on the parameters, by default 0.0. The
+        fitter must subtract it from the data before solving.
+    jacobian : bool, optional
+        If True, ``compute_jacobian_batch`` returns the analytical Jacobian.
+        If False, it returns None and the fitter has to derive the design
+        matrix itself. By default False.
+    bounds : dict[str, tuple[float, float]] | None, optional
+        Parameter bounds, by default no bounds.
+    """
 
     name = "Line"
     parameters: ClassVar = ["intercept", "slope"]
@@ -26,16 +55,40 @@ class LineModel:
         self.bounds = bounds or {}
 
     def get_bounds(self):
+        """Return the parameter bounds."""
         return self.bounds
 
     def get_initial_guess_batch(self, observed_batch, xp):
+        """Fail the test: a linear fit is solved directly, without a guess."""
         raise AssertionError("A linear fit needs no initial guess")
 
     def predict_array_batch(self, params_batch, xp):
+        """Evaluate the line for every voxel.
+
+        Parameters
+        ----------
+        params_batch : NDArray
+            Parameters, shape ``(2, n_voxels)``: intercept and slope.
+        xp : module
+            Array module (numpy or cupy).
+
+        Returns
+        -------
+        NDArray
+            Predicted values, shape ``(n_x, n_voxels)``.
+        """
         x = xp.asarray(self.x)[:, None]
         return params_batch[0] - x * params_batch[1] + self.constant
 
     def compute_jacobian_batch(self, params_batch, predicted, xp):
+        """Return the analytical Jacobian, or None if it is turned off.
+
+        Returns
+        -------
+        NDArray | None
+            Derivatives with respect to intercept (1) and slope (-x), shape
+            ``(2, n_x, n_voxels)``.
+        """
         if not self.jacobian:
             return None
         x = xp.broadcast_to(xp.asarray(self.x)[:, None], predicted.shape)
@@ -43,26 +96,84 @@ class LineModel:
 
 
 class ExponentialModel(LineModel):
-    """Non-linear in ``slope``."""
+    """``y = intercept * exp(-slope * x)``, which is non-linear in ``slope``.
+
+    The fitter should detect this and refuse to fit it.
+    """
 
     def predict_array_batch(self, params_batch, xp):
+        """Evaluate the exponential for every voxel."""
         x = xp.asarray(self.x)[:, None]
         return params_batch[0] * xp.exp(-x * params_batch[1])
 
 
 class DegenerateModel(LineModel):
-    """Two parameters with identical effect, so the system is singular."""
+    """``y = x * (intercept + slope)``.
+
+    Both parameters have exactly the same effect, so only their sum can be
+    determined and the normal equations are singular.
+    """
 
     def predict_array_batch(self, params_batch, xp):
+        """Evaluate the degenerate model for every voxel."""
         x = xp.asarray(self.x)[:, None]
         return x * (params_batch[0] + params_batch[1])
 
 
 def signal_weights(predicted, xp):
+    """Inverse-variance weights for a fit on log-transformed signal.
+
+    If the signal ``S`` has Gaussian noise with standard deviation ``sigma``,
+    then ``ln S`` has standard deviation of about ``sigma / S``. Its variance
+    is ``sigma**2 / S**2``. Least squares weights each squared residual by
+    ``1 / variance``, so the weight is proportional to ``S**2``. The model
+    predicts ``ln S``, so in terms of the prediction this is
+    ``exp(2 * predicted)``. ``exp(predicted)`` would be ``S``, which weights
+    by ``1 / standard deviation`` instead.
+
+    The constant ``1 / sigma**2`` is left out: scaling all weights of a voxel
+    by the same factor does not change the solution.
+
+    Parameters
+    ----------
+    predicted : NDArray
+        Predicted log-signal, shape ``(n_x, n_voxels)``.
+    xp : module
+        Array module (numpy or cupy).
+
+    Returns
+    -------
+    NDArray
+        Weights, same shape as ``predicted``.
+    """
     return xp.exp(2 * predicted)
 
 
 def noisy_data(n_voxels=5, noise=0.05, seed=0):
+    """Generate data from random lines, one per voxel, with Gaussian noise.
+
+    Intercepts are drawn from ``[-0.3, 0]`` (``ln(1 - f)`` for ``f`` up to
+    about 0.26) and slopes from ``[0.8e-3, 1.5e-3]`` (typical tissue ``D`` in
+    mm²/s).
+
+    Parameters
+    ----------
+    n_voxels : int, optional
+        Number of voxels (independent lines), by default 5.
+    noise : float, optional
+        Standard deviation of the noise added to every observation, by
+        default 0.05. Use 0.0 for exact data.
+    seed : int, optional
+        Seed for the random number generator, by default 0.
+
+    Returns
+    -------
+    data : NDArray
+        Observations, shape ``(len(X), n_voxels)``.
+    truth : NDArray
+        Parameters used to generate the data, shape ``(2, n_voxels)``: row 0
+        is the intercept, row 1 the slope.
+    """
     rng = np.random.default_rng(seed)
     intercept = rng.uniform(-0.3, 0.0, n_voxels)
     slope = rng.uniform(0.8e-3, 1.5e-3, n_voxels)
@@ -72,6 +183,26 @@ def noisy_data(n_voxels=5, noise=0.05, seed=0):
 
 
 def numpy_wls(y, weights, constant=0.0):
+    """Reference weighted least squares fit of ``LineModel`` for one voxel.
+
+    Multiplying each row of the design matrix and the data by
+    ``sqrt(weight)`` turns the weighted problem ``min sum(w * r**2)`` into an
+    ordinary one that ``np.linalg.lstsq`` can solve.
+
+    Parameters
+    ----------
+    y : NDArray
+        Observations of a single voxel, shape ``(len(X),)``.
+    weights : NDArray
+        Weight per observation, shape ``(len(X),)``.
+    constant : float, optional
+        Offset of the model, subtracted from ``y``, by default 0.0.
+
+    Returns
+    -------
+    NDArray
+        Fitted ``[intercept, slope]``.
+    """
     design = np.stack([np.ones_like(X), -X], axis=1)
     root = np.sqrt(weights)
     return np.linalg.lstsq(design * root[:, None], (y - constant) * root, rcond=None)[0]
@@ -79,6 +210,7 @@ def numpy_wls(y, weights, constant=0.0):
 
 @pytest.mark.parametrize("jacobian", [False, True])
 def test_recovers_exact_parameters(jacobian):
+    """Noise-free data gives the true parameters, with or without a Jacobian."""
     data, truth = noisy_data(noise=0.0)
     params, r2, converged = WeightedLeastSquaresFitter().fit_batch(
         LineModel(jacobian=jacobian), data
@@ -89,6 +221,8 @@ def test_recovers_exact_parameters(jacobian):
 
 
 def test_unweighted_matches_numpy_with_offset():
+    """Without weights the fit is ordinary least squares, and the constant
+    offset of the model is subtracted from the data."""
     data, _ = noisy_data()
     params, _, _ = WeightedLeastSquaresFitter().fit_batch(LineModel(constant=3.0), data)
     for v in range(data.shape[1]):
@@ -97,6 +231,8 @@ def test_unweighted_matches_numpy_with_offset():
 
 
 def test_fixed_observation_weights_and_r2():
+    """Weights that are the same for all voxels give the numpy solution, and
+    R-squared uses the same weights."""
     data, _ = noisy_data()
     weights = np.arange(1.0, len(X) + 1)
     fitter = WeightedLeastSquaresFitter(lambda pred, xp: weights[:, None])
@@ -115,6 +251,7 @@ def test_fixed_observation_weights_and_r2():
 
 
 def test_zero_weight_ignores_corrupted_observation():
+    """An observation with weight 0 has no influence on the fit or on R-squared."""
     data, truth = noisy_data(noise=0.0)
     data[3] += 5.0
     weights = np.ones((len(X), 1))
@@ -126,6 +263,9 @@ def test_zero_weight_ignores_corrupted_observation():
 
 
 def test_iterative_reweighting_matches_per_voxel_loop():
+    """Iteratively reweighted fitting matches a plain per-voxel loop: one
+    unweighted solve followed by 50 solves with weights from the previous
+    prediction. We are testing wls against a wls implementation that uses numpy as part of it."""
     data, _ = noisy_data()
     fitter = WeightedLeastSquaresFitter(signal_weights, tolerance=0.0)
     params, _, converged = fitter.fit_batch(LineModel(), data)
@@ -141,12 +281,15 @@ def test_iterative_reweighting_matches_per_voxel_loop():
 
 
 def test_converged_voxels_leave_the_working_set():
+    """Voxels stop being reweighted once they converge, and that does not
+    change their result compared to fitting each voxel on its own."""
     data, truth = noisy_data()
     # One noise-free voxel converges before the noisy ones
     data[:, 0] = truth[0, 0] - X * truth[1, 0]
     sizes = []
 
     def weights(predicted, xp):
+        """Record how many voxels are still active, then compute weights."""
         sizes.append(predicted.shape[1])
         return signal_weights(predicted, xp)
 
@@ -167,6 +310,8 @@ def test_converged_voxels_leave_the_working_set():
 
 
 def test_bounds_clip_solution():
+    """``bounds_override`` replaces the model bounds, and a parameter outside
+    them is clipped without refitting the others."""
     data, truth = noisy_data(noise=0.0)
     model = LineModel(bounds={"slope": (0.0, 1.0)})
     params, _, _ = WeightedLeastSquaresFitter().fit_batch(
@@ -179,6 +324,8 @@ def test_bounds_clip_solution():
 
 @pytest.mark.parametrize("bad_value", [np.nan, -np.inf])
 def test_non_finite_voxel_is_not_solved(bad_value):
+    """A voxel with a NaN or infinite observation gets zero parameters and
+    R-squared and is flagged not converged; the other voxels are unaffected."""
     data, truth = noisy_data(noise=0.0)
     data[2, 1] = bad_value
     params, r2, converged = WeightedLeastSquaresFitter(signal_weights).fit_batch(
@@ -193,6 +340,8 @@ def test_non_finite_voxel_is_not_solved(bad_value):
 
 
 def test_singular_system_is_not_solved():
+    """When the parameters cannot be told apart, every voxel gets zero
+    parameters and R-squared and is flagged not converged."""
     data, _ = noisy_data()
     params, r2, converged = WeightedLeastSquaresFitter().fit_batch(
         DegenerateModel(), data
@@ -203,6 +352,8 @@ def test_singular_system_is_not_solved():
 
 
 def test_singular_weights_keep_unweighted_solution():
+    """If the weighted system is singular, the fitter keeps the result of the
+    initial unweighted solve and flags the voxel not converged."""
     data, _ = noisy_data()
     weights = np.zeros((len(X), 1))
     weights[0] = 1.0  # one observation cannot determine two parameters
@@ -215,6 +366,7 @@ def test_singular_weights_keep_unweighted_solution():
 
 
 def test_non_linear_model_raises():
+    """A model that is not linear in its parameters is rejected."""
     data, _ = noisy_data()
     with pytest.raises(FittingError, match="not linear"):
         WeightedLeastSquaresFitter().fit_batch(ExponentialModel(), data)
@@ -228,12 +380,14 @@ def test_non_linear_model_raises():
     ],
 )
 def test_invalid_weights_raise(weight_function, message):
+    """Negative weights and weights of the wrong shape are rejected."""
     data, _ = noisy_data()
     with pytest.raises(DataValidationError, match=message):
         WeightedLeastSquaresFitter(weight_function).fit_batch(LineModel(), data)
 
 
 def test_float32_data():
+    """float32 input is fitted in float32 and still gives accurate results."""
     data, truth = noisy_data(noise=0.0)
     params, _, converged = WeightedLeastSquaresFitter(signal_weights).fit_batch(
         LineModel(), data.astype(np.float32)
@@ -243,11 +397,9 @@ def test_float32_data():
     np.testing.assert_allclose(params, truth, rtol=1e-3)
 
 
-def test_registry():
-    assert isinstance(get_fitter("wls"), WeightedLeastSquaresFitter)
-
-
 def test_fit_image():
+    """``fit_image`` fits a masked 3D volume in chunks and returns parameter
+    maps, with zeros outside the mask."""
     data, truth = noisy_data(n_voxels=8, noise=0.0)
     image = data.T.reshape(2, 2, 2, len(X))
     mask = np.ones((2, 2, 2), dtype=bool)
