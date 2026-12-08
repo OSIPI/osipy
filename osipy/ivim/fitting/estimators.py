@@ -316,7 +316,8 @@ def _fit_ivim_vectorized(
     progress_callback : Callable, optional
         Progress callback.
     fitter : BaseFitter | None, optional
-        Fitter instance. Defaults to ``LevenbergMarquardtFitter()``.
+        Fitter instance. Defaults to
+        ``LevenbergMarquardtFitter(max_iterations=params.max_iterations, tolerance=params.tolerance)``.
 
     Returns
     -------
