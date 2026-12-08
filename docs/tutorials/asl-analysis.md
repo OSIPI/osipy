@@ -40,7 +40,7 @@ For theory details, see [Understanding ASL Physics](../explanation/asl-physics.m
     m0_dataset = osipy.load_nifti("m0_calibration.nii.gz")
 
     print(f"ASL data shape: {asl_dataset.shape}")  # (x, y, z, volumes)
-    print(f"M0 data shape: {m0_dataset.shape}")    # (x, y, z) or (x, y, z, 1)
+    print(f"M0 data shape: {m0_dataset.shape}")  # (x, y, z) or (x, y, z, 1)
 
     # Determine number of label/control pairs
     # Access .data for the raw numpy array
@@ -96,11 +96,11 @@ For theory details, see [Understanding ASL Physics](../explanation/asl-physics.m
     # Configure pCASL (pseudo-continuous ASL) quantification parameters
     quant_params = ASLQuantificationParams(
         labeling_scheme=LabelingScheme.PCASL,
-        label_duration=1800.0,        # ms
-        pld=1800.0,                   # ms
+        label_duration=1800.0,  # ms
+        pld=1800.0,  # ms
         labeling_efficiency=0.85,
-        t1_blood=1650.0,              # ms at 3T
-        partition_coefficient=0.9,    # λ (ml/g)
+        t1_blood=1650.0,  # ms at 3T
+        partition_coefficient=0.9,  # λ (ml/g)
     )
 
     print(f"Labeling type: {quant_params.labeling_scheme.value}")
@@ -131,8 +131,8 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     # M0 should have long TR (>5s) for full relaxation
     m0_params = M0CalibrationParams(
         method="voxelwise",
-        t1_tissue=1330.0,       # T1 of gray matter (ms)
-        tr_m0=6000.0,           # TR of M0 scan (ms)
+        t1_tissue=1330.0,  # T1 of gray matter (ms)
+        tr_m0=6000.0,  # TR of M0 scan (ms)
     )
 
     # apply_m0_calibration takes (asl_data, m0_image, params) and returns a tuple
@@ -146,7 +146,9 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     m0_threshold = np.percentile(m0_corrected[m0_corrected > 0], 10)
     brain_mask = m0_corrected > m0_threshold
 
-    print(f"M0 range: {m0_corrected[brain_mask].min():.0f} - {m0_corrected[brain_mask].max():.0f}")
+    print(
+        f"M0 range: {m0_corrected[brain_mask].min():.0f} - {m0_corrected[brain_mask].max():.0f}"
+    )
     print(f"Brain voxels: {brain_mask.sum()}")
     ```
 
@@ -262,41 +264,43 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     fig, axes = plt.subplots(2, 3, figsize=(12, 8))
 
     # Row 1: Input data
-    im0 = axes[0, 0].imshow(mean_control[:, :, slice_idx], cmap='gray')
-    axes[0, 0].set_title('Mean Control')
+    im0 = axes[0, 0].imshow(mean_control[:, :, slice_idx], cmap="gray")
+    axes[0, 0].set_title("Mean Control")
     plt.colorbar(im0, ax=axes[0, 0])
 
-    im1 = axes[0, 1].imshow(delta_m[:, :, slice_idx], cmap='bwr', vmin=-50, vmax=50)
-    axes[0, 1].set_title('ΔM (a.u.)')
+    im1 = axes[0, 1].imshow(delta_m[:, :, slice_idx], cmap="bwr", vmin=-50, vmax=50)
+    axes[0, 1].set_title("ΔM (a.u.)")
     plt.colorbar(im1, ax=axes[0, 1])
 
-    im2 = axes[0, 2].imshow(m0_corrected[:, :, slice_idx], cmap='gray')
-    axes[0, 2].set_title('M0')
+    im2 = axes[0, 2].imshow(m0_corrected[:, :, slice_idx], cmap="gray")
+    axes[0, 2].set_title("M0")
     plt.colorbar(im2, ax=axes[0, 2])
 
     # Row 2: Results
-    im3 = axes[1, 0].imshow(cbf_map[:, :, slice_idx], cmap='hot', vmin=0, vmax=100)
-    axes[1, 0].set_title('CBF (ml/100g/min)')
+    im3 = axes[1, 0].imshow(cbf_map[:, :, slice_idx], cmap="hot", vmin=0, vmax=100)
+    axes[1, 0].set_title("CBF (ml/100g/min)")
     plt.colorbar(im3, ax=axes[1, 0])
 
-    im4 = axes[1, 1].imshow(brain_mask[:, :, slice_idx], cmap='binary')
-    axes[1, 1].set_title('Brain Mask')
+    im4 = axes[1, 1].imshow(brain_mask[:, :, slice_idx], cmap="binary")
+    axes[1, 1].set_title("Brain Mask")
     plt.colorbar(im4, ax=axes[1, 1])
 
     # Histogram
-    axes[1, 2].hist(valid_cbf, bins=50, color='steelblue', edgecolor='white')
-    axes[1, 2].axvline(valid_cbf.mean(), color='red', linestyle='--', label=f'Mean: {valid_cbf.mean():.1f}')
-    axes[1, 2].set_xlabel('CBF (ml/100g/min)')
-    axes[1, 2].set_ylabel('Voxel Count')
-    axes[1, 2].set_title('CBF Distribution')
+    axes[1, 2].hist(valid_cbf, bins=50, color="steelblue", edgecolor="white")
+    axes[1, 2].axvline(
+        valid_cbf.mean(), color="red", linestyle="--", label=f"Mean: {valid_cbf.mean():.1f}"
+    )
+    axes[1, 2].set_xlabel("CBF (ml/100g/min)")
+    axes[1, 2].set_ylabel("Voxel Count")
+    axes[1, 2].set_title("CBF Distribution")
     axes[1, 2].legend()
 
     for ax in axes.flat[:5]:
-        ax.axis('off')
-    axes[1, 2].axis('on')
+        ax.axis("off")
+    axes[1, 2].axis("on")
 
     plt.tight_layout()
-    plt.savefig('asl_cbf_results.png', dpi=300, bbox_inches='tight')
+    plt.savefig("asl_cbf_results.png", dpi=300, bbox_inches="tight")
     plt.show()
     ```
 
@@ -310,21 +314,21 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     n_cols = 6
     n_rows = (n_slices + n_cols - 1) // n_cols
 
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(2*n_cols, 2*n_rows))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(2 * n_cols, 2 * n_rows))
     axes = axes.flatten()
 
     for i in range(n_slices):
-        axes[i].imshow(cbf_map[:, :, i], cmap='hot', vmin=0, vmax=100)
-        axes[i].axis('off')
-        axes[i].set_title(f'z={i}', fontsize=8)
+        axes[i].imshow(cbf_map[:, :, i], cmap="hot", vmin=0, vmax=100)
+        axes[i].axis("off")
+        axes[i].set_title(f"z={i}", fontsize=8)
 
     # Hide unused axes
     for i in range(n_slices, len(axes)):
-        axes[i].axis('off')
+        axes[i].axis("off")
 
-    fig.suptitle('CBF Maps (ml/100g/min)', y=1.02)
+    fig.suptitle("CBF Maps (ml/100g/min)", y=1.02)
     plt.tight_layout()
-    plt.savefig('asl_cbf_montage.png', dpi=200)
+    plt.savefig("asl_cbf_montage.png", dpi=200)
     plt.show()
     ```
 
@@ -379,10 +383,10 @@ Save results in BIDS format:
     # 3. Configure quantification parameters
     quant_params = ASLQuantificationParams(
         labeling_scheme=LabelingScheme.PCASL,
-        label_duration=1800.0,      # ms
-        pld=1800.0,                 # ms
+        label_duration=1800.0,  # ms
+        pld=1800.0,  # ms
         labeling_efficiency=0.85,
-        t1_blood=1650.0,            # ms at 3T
+        t1_blood=1650.0,  # ms at 3T
         partition_coefficient=0.9,
     )
 

@@ -144,11 +144,13 @@ The backend layer provides GPU/CPU abstraction:
     ```python
     # osipy/common/backend/array_module.py
 
+
     def get_array_module(*arrays):
         """Return numpy or cupy based on input arrays."""
         for arr in arrays:
-            if hasattr(arr, '__cuda_array_interface__'):
+            if hasattr(arr, "__cuda_array_interface__"):
                 import cupy
+
                 return cupy
         return numpy
     ```
@@ -230,14 +232,24 @@ Used by DCE for arterial input function selection and detection. Not used by DSC
     ```python
     # Population AIFs (all extend BaseAIF)
     class ParkerAIF(BaseAIF): ...
+
+
     class GeorgiouAIF(BaseAIF): ...
+
+
     class FritzHansenAIF(BaseAIF): ...
+
+
     class WeinmannAIF(BaseAIF): ...
+
+
     class McGrathAIF(BaseAIF): ...  # Preclinical
+
 
     # Automatic detection
     def detect_aif(dataset, params=None, roi_mask=None, method=None):
         """Automatically detect AIF from data."""
+
 
     # Arterial delay
     def shift_aif(aif, time, delay):
@@ -254,6 +266,7 @@ Used by DCE pharmacokinetic models for convolving the AIF with tissue response f
     # Discrete AIF convolution with a tissue residue/response function
     def convolve_aif(aif, residue, dt):
         """Convolve the AIF with a model kernel."""
+
 
     # Recursive exponential convolution (Flouri et al. 2016)
     def expconv(time_constant, time, input_function):
@@ -277,16 +290,22 @@ The most coupled modality — uses shared Fitting (LM optimizer), AIF (populatio
     def compute_t1_map(dataset, method="vfa"):
         """Compute T1 map from VFA or Look-Locker data."""
 
+
     # Signal conversion
-    def signal_to_concentration(signal, t1_map, acquisition_params, t1_blood=1440.0, method="spgr"):
+    def signal_to_concentration(
+        signal, t1_map, acquisition_params, t1_blood=1440.0, method="spgr"
+    ):
         """Convert DCE signal to Gd concentration."""
+
 
     # Models
     class ToftsModel(BasePerfusionModel):
         """Standard Tofts pharmacokinetic model."""
 
+
     class ExtendedToftsModel(BasePerfusionModel):
         """Extended Tofts with plasma term."""
+
 
     # Fitting
     def fit_model(model_name, concentration, aif, time):
@@ -311,17 +330,21 @@ Gamma-variate fitting for recirculation removal uses the shared `LevenbergMarqua
     def signal_to_delta_r2(signal, te, baseline_end):
         """Convert DSC signal to ΔR2*."""
 
+
     # Deconvolution (legacy path)
     def get_deconvolver(method):
         """Get a deconvolver by name (e.g., 'oSVD', 'cSVD')."""
+
 
     # Deconvolution (signal model path)
     class DSCConvolutionModel(BaseSignalModel):
         """Forward model C(t) = CBF * AIF ⊛ R(t)."""
 
+
     # Leakage correction
-    def correct_leakage(signal, delta_r2, method='bsw'):
+    def correct_leakage(signal, delta_r2, method="bsw"):
         """BSW or bidirectional leakage correction."""
+
 
     # Parameters
     def compute_perfusion_maps(concentration, aif, time):
@@ -337,6 +360,7 @@ End-to-end workflows that orchestrate the modality modules:
     ```python
     # osipy/pipeline/runner.py
 
+
     def run_analysis(data, modality, **kwargs):
         """Unified analysis entry point.
 
@@ -344,10 +368,10 @@ End-to-end workflows that orchestrate the modality modules:
         based on modality.
         """
         pipelines = {
-            'dce': DCEPipeline,
-            'dsc': DSCPipeline,
-            'asl': ASLPipeline,
-            'ivim': IVIMPipeline,
+            "dce": DCEPipeline,
+            "dsc": DSCPipeline,
+            "asl": ASLPipeline,
+            "ivim": IVIMPipeline,
         }
         pipeline = pipelines[modality](**kwargs)
         return pipeline.run()
@@ -408,20 +432,23 @@ graph LR
     # PerfusionDataset: Input data container
     @dataclass
     class PerfusionDataset:
-        data: NDArray           # 3D or 4D image data
-        affine: NDArray         # Spatial transformation
-        time_points: NDArray    # Time array (for 4D)
-        modality: Modality      # DCE, DSC, ASL, IVIM
-        acquisition_params: AcquisitionParams  # Typed dataclass (e.g., DCEAcquisitionParams)
+        data: NDArray  # 3D or 4D image data
+        affine: NDArray  # Spatial transformation
+        time_points: NDArray  # Time array (for 4D)
+        modality: Modality  # DCE, DSC, ASL, IVIM
+        acquisition_params: (
+            AcquisitionParams  # Typed dataclass (e.g., DCEAcquisitionParams)
+        )
+
 
     # ParameterMap: Output parameter container
     @dataclass
     class ParameterMap:
-        values: NDArray         # 3D parameter values
-        name: str               # CAPLEX name (e.g., "Ktrans")
-        units: str              # Standard units
-        quality_mask: NDArray   # Valid voxel mask
-        provenance: dict        # Analysis metadata
+        values: NDArray  # 3D parameter values
+        name: str  # CAPLEX name (e.g., "Ktrans")
+        units: str  # Standard units
+        quality_mask: NDArray  # Valid voxel mask
+        provenance: dict  # Analysis metadata
     ```
 
 ## Class Hierarchy
@@ -548,21 +575,20 @@ tests/
     ```python
     # conftest.py
 
+
     @pytest.fixture
     def dce_dro():
         """Synthetic DCE-MRI data with known ground truth."""
         return generate_dce_synthetic(
-            shape=(32, 32, 8, 50),
-            ktrans_true=0.1,
-            ve_true=0.2,
-            vp_true=0.02
+            shape=(32, 32, 8, 50), ktrans_true=0.1, ve_true=0.2, vp_true=0.02
         )
 
-    @pytest.fixture(params=['numpy', 'cupy'])
+
+    @pytest.fixture(params=["numpy", "cupy"])
     def xp(request):
         """Parametrize tests for both backends."""
-        if request.param == 'cupy':
-            pytest.importorskip('cupy')
+        if request.param == "cupy":
+            pytest.importorskip("cupy")
         return request.param
     ```
 

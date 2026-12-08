@@ -36,8 +36,8 @@ valid_voxels = (quality_mask > 0).sum()
 failed_voxels = total_voxels - valid_voxels
 
 print(f"Total voxels: {total_voxels}")
-print(f"Valid fits: {valid_voxels} ({100*valid_voxels/total_voxels:.1f}%)")
-print(f"Failed fits: {failed_voxels} ({100*failed_voxels/total_voxels:.1f}%)")
+print(f"Valid fits: {valid_voxels} ({100 * valid_voxels / total_voxels:.1f}%)")
+print(f"Failed fits: {failed_voxels} ({100 * failed_voxels / total_voxels:.1f}%)")
 
 # R² distribution
 valid_r2 = r_squared[quality_mask > 0]
@@ -111,14 +111,18 @@ import matplotlib.pyplot as plt
 
 # Compare AIF and tissue timing
 fig, ax = plt.subplots()
-ax.plot(time, aif.concentration, 'r-', label='AIF')
+ax.plot(time, aif.concentration, "r-", label="AIF")
 
 # Sample tissue curve
 sample_curve = concentration[32, 32, 16, :]
-ax.plot(time, sample_curve / sample_curve.max() * aif.concentration.max(),
-        'b-', label='Tissue (scaled)')
+ax.plot(
+    time,
+    sample_curve / sample_curve.max() * aif.concentration.max(),
+    "b-",
+    label="Tissue (scaled)",
+)
 
-ax.set_xlabel('Time (s)')
+ax.set_xlabel("Time (s)")
 ax.legend()
 plt.show()
 ```
@@ -128,14 +132,19 @@ Option 1 -- automatic delay fitting (recommended):
 ```python
 # Let osipy estimate per-voxel arterial delay automatically
 result = osipy.fit_model(
-    "extended_tofts", concentration, aif, time,
-    fit_delay=True  # Adds a "delay" parameter to the fit
+    "extended_tofts",
+    concentration,
+    aif,
+    time,
+    fit_delay=True,  # Adds a "delay" parameter to the fit
 )
 
 # Check estimated delays
 delay = result.parameter_maps["delay"].values
-print(f"Estimated delay range: {delay[result.quality_mask > 0].min():.1f} - "
-      f"{delay[result.quality_mask > 0].max():.1f} s")
+print(
+    f"Estimated delay range: {delay[result.quality_mask > 0].min():.1f} - "
+    f"{delay[result.quality_mask > 0].max():.1f} s"
+)
 ```
 
 Option 2 -- manual AIF shift with the `shift_aif` utility:
@@ -175,7 +184,7 @@ print(f"R² improvement with Extended Tofts: {r2_diff.mean():.4f}")
 Check whether parameters cluster at their bounds:
 
 ```python
-ktrans = result.parameter_maps['Ktrans'].values
+ktrans = result.parameter_maps["Ktrans"].values
 valid = quality_mask > 0
 
 # Check for boundary clustering
@@ -191,12 +200,15 @@ Adjust bounds if physiologically justified:
 ```python
 # Adjust bounds if physiologically justified
 result = osipy.fit_model(
-    "extended_tofts", concentration, aif, time,
+    "extended_tofts",
+    concentration,
+    aif,
+    time,
     bounds_override={
-        'Ktrans': (0.0001, 2.0),  # Wider range
-        've': (0.01, 0.99),
-        'vp': (0.001, 0.5)
-    }
+        "Ktrans": (0.0001, 2.0),  # Wider range
+        "ve": (0.01, 0.99),
+        "vp": (0.001, 0.5),
+    },
 )
 ```
 
@@ -231,6 +243,7 @@ Plot failed vs successful fits:
 import matplotlib.pyplot as plt
 import numpy as np
 
+
 def visualize_fitting_failures(result, concentration, time, aif, slice_idx=None):
     """Visualize fitting success and failures."""
     if slice_idx is None:
@@ -239,49 +252,50 @@ def visualize_fitting_failures(result, concentration, time, aif, slice_idx=None)
     r_squared = result.r_squared_map[:, :, slice_idx]
     fig, axes = plt.subplots(2, 3, figsize=(12, 8))
     # Success/failure map
-    axes[0, 0].imshow(quality, cmap='RdYlGn')
-    axes[0, 0].set_title(f'Quality Mask\n(Green=valid)')
+    axes[0, 0].imshow(quality, cmap="RdYlGn")
+    axes[0, 0].set_title(f"Quality Mask\n(Green=valid)")
     # R² map
-    im = axes[0, 1].imshow(r_squared, cmap='viridis', vmin=0, vmax=1)
-    axes[0, 1].set_title('R² Map')
+    im = axes[0, 1].imshow(r_squared, cmap="viridis", vmin=0, vmax=1)
+    axes[0, 1].set_title("R² Map")
     plt.colorbar(im, ax=axes[0, 1])
     # R² histogram
     valid_r2 = result.r_squared_map[result.quality_mask > 0]
-    axes[0, 2].hist(valid_r2, bins=50, color='steelblue')
-    axes[0, 2].axvline(0.5, color='r', linestyle='--', label='Threshold')
-    axes[0, 2].set_xlabel('R²')
-    axes[0, 2].set_title('R² Distribution')
+    axes[0, 2].hist(valid_r2, bins=50, color="steelblue")
+    axes[0, 2].axvline(0.5, color="r", linestyle="--", label="Threshold")
+    axes[0, 2].set_xlabel("R²")
+    axes[0, 2].set_title("R² Distribution")
     axes[0, 2].legend()
     # Sample successful fit
     success_idx = np.where(quality > 0)
     if len(success_idx[0]) > 0:
         x, y = success_idx[0][0], success_idx[1][0]
-        axes[1, 0].plot(time, concentration[x, y, slice_idx, :], 'ko', label='Data')
-        axes[1, 0].set_title(f'Successful Fit\nR²={r_squared[x,y]:.3f}')
+        axes[1, 0].plot(time, concentration[x, y, slice_idx, :], "ko", label="Data")
+        axes[1, 0].set_title(f"Successful Fit\nR²={r_squared[x, y]:.3f}")
         axes[1, 0].legend()
     # Sample failed fit
     fail_idx = np.where(quality == 0)
     if len(fail_idx[0]) > 0:
         x, y = fail_idx[0][0], fail_idx[1][0]
-        axes[1, 1].plot(time, concentration[x, y, slice_idx, :], 'ko', label='Data')
-        axes[1, 1].set_title(f'Failed Fit\nR²={r_squared[x,y]:.3f}')
+        axes[1, 1].plot(time, concentration[x, y, slice_idx, :], "ko", label="Data")
+        axes[1, 1].set_title(f"Failed Fit\nR²={r_squared[x, y]:.3f}")
         axes[1, 1].legend()
     # Failure reasons
-    axes[1, 2].axis('off')
+    axes[1, 2].axis("off")
     n_total = quality.size
     n_valid = (quality > 0).sum()
     n_low_r2 = (r_squared < 0.5).sum() - (quality == 0).sum()
     text = f"""Fitting Summary:
     Total voxels: {n_total}
-    Valid fits: {n_valid} ({100*n_valid/n_total:.1f}%)
+    Valid fits: {n_valid} ({100 * n_valid / n_total:.1f}%)
     Low R² (<0.5): {n_low_r2}
     """
-    axes[1, 2].text(0.1, 0.5, text, fontsize=12, family='monospace')
+    axes[1, 2].text(0.1, 0.5, text, fontsize=12, family="monospace")
     plt.tight_layout()
     return fig
 
+
 fig = visualize_fitting_failures(result, concentration, time, aif)
-plt.savefig('fitting_diagnostics.png', dpi=150)
+plt.savefig("fitting_diagnostics.png", dpi=150)
 ```
 
 ## Retry Strategies
@@ -300,13 +314,13 @@ def fit_with_fallback(concentration, aif, time, mask):
     if failed.sum() > 0:
         print(f"Retrying {failed.sum()} voxels with Standard Tofts")
         # Retry with simpler model
-        result_simple = osipy.fit_model("tofts", concentration, aif, time,
-                                        mask=failed)
+        result_simple = osipy.fit_model("tofts", concentration, aif, time, mask=failed)
         # Merge results
         # Note: Merging DCEFitResult objects requires manual attribute updates.
         # This is a simplified example—in practice, you would need to update
         # result.parameter_maps, result.quality_mask, and result.r_squared_map.
     return result
+
 
 result = fit_with_fallback(concentration, aif, time, mask)
 ```
@@ -323,15 +337,16 @@ def fit_with_multiple_bounds(concentration, aif, time):
     # Try different bounds_override configurations
     bounds_configs = [
         # Default-like tight bounds
-        {'Ktrans': (0.0001, 1.0), 've': (0.01, 0.99), 'vp': (0.001, 0.1)},
+        {"Ktrans": (0.0001, 1.0), "ve": (0.01, 0.99), "vp": (0.001, 0.1)},
         # Wider bounds for high-permeability tissue
-        {'Ktrans': (0.0001, 2.0), 've': (0.01, 0.99), 'vp': (0.001, 0.5)},
+        {"Ktrans": (0.0001, 2.0), "ve": (0.01, 0.99), "vp": (0.001, 0.5)},
         # Narrow bounds for low-permeability tissue
-        {'Ktrans': (0.0001, 0.1), 've': (0.1, 0.8), 'vp': (0.001, 0.05)},
+        {"Ktrans": (0.0001, 0.1), "ve": (0.1, 0.8), "vp": (0.001, 0.05)},
     ]
     for bounds in bounds_configs:
-        result = osipy.fit_model("extended_tofts", concentration, aif, time,
-                                bounds_override=bounds)
+        result = osipy.fit_model(
+            "extended_tofts", concentration, aif, time, bounds_override=bounds
+        )
         mean_r2 = result.r_squared_map[result.quality_mask > 0].mean()
         if mean_r2 > best_r2:
             best_r2 = mean_r2

@@ -43,6 +43,7 @@ Check if GPU is available:
     # Detailed GPU info
     if osipy.is_gpu_available():
         import cupy as cp
+
         device = cp.cuda.Device()
         print(f"GPU: {device.compute_capability}")
         print(f"Memory: {device.mem_info[1] / 1e9:.1f} GB")
@@ -91,7 +92,7 @@ For manual control, use CuPy arrays:
     print(f"Result type: {type(result.parameter_maps['Ktrans'].values)}")  # cupy.ndarray
 
     # Move back to CPU when needed
-    ktrans_cpu = osipy.to_numpy(result.parameter_maps['Ktrans'].values)
+    ktrans_cpu = osipy.to_numpy(result.parameter_maps["Ktrans"].values)
     ```
 
 ## Memory Management
@@ -122,6 +123,7 @@ For datasets larger than GPU memory, process in chunks:
     import numpy as np
     import osipy
 
+
     def fit_chunked(concentration, aif, time, chunk_size=10000):
         """Fit model in chunks to manage GPU memory."""
         # Reshape to (n_voxels, n_timepoints)
@@ -131,10 +133,10 @@ For datasets larger than GPU memory, process in chunks:
 
         # Initialize results
         results = {
-            'Ktrans': np.zeros(n_voxels),
-            've': np.zeros(n_voxels),
-            'vp': np.zeros(n_voxels),
-            'r_squared': np.zeros(n_voxels),
+            "Ktrans": np.zeros(n_voxels),
+            "ve": np.zeros(n_voxels),
+            "vp": np.zeros(n_voxels),
+            "r_squared": np.zeros(n_voxels),
         }
 
         # Process in chunks
@@ -146,20 +148,24 @@ For datasets larger than GPU memory, process in chunks:
             chunk_result = osipy.fit_model(
                 "extended_tofts",
                 chunk[..., np.newaxis, np.newaxis, :].transpose(1, 2, 0, 3),
-                aif, time
+                aif,
+                time,
             )
 
             # Store results
-            results['Ktrans'][start:end] = chunk_result.parameter_maps['Ktrans'].values.flatten()
-            results['ve'][start:end] = chunk_result.parameter_maps['ve'].values.flatten()
-            results['vp'][start:end] = chunk_result.parameter_maps['vp'].values.flatten()
-            results['r_squared'][start:end] = chunk_result.r_squared_map.flatten()
+            results["Ktrans"][start:end] = chunk_result.parameter_maps[
+                "Ktrans"
+            ].values.flatten()
+            results["ve"][start:end] = chunk_result.parameter_maps["ve"].values.flatten()
+            results["vp"][start:end] = chunk_result.parameter_maps["vp"].values.flatten()
+            results["r_squared"][start:end] = chunk_result.r_squared_map.flatten()
 
         # Reshape back to 3D
         for key in results:
             results[key] = results[key].reshape(shape[:-1])
 
         return results
+
 
     # Use for large datasets
     result = fit_chunked(concentration, aif, time)
@@ -176,9 +182,9 @@ Configure GPU behavior:
 
     # Configure GPU settings
     config = osipy.GPUConfig(
-        device_id=0,                # GPU device to use
-        force_cpu=False,            # Don't force CPU
-        memory_limit_fraction=0.9   # Use up to 90% of available GPU memory
+        device_id=0,  # GPU device to use
+        force_cpu=False,  # Don't force CPU
+        memory_limit_fraction=0.9,  # Use up to 90% of available GPU memory
     )
 
     osipy.set_backend(config)
@@ -248,6 +254,7 @@ Use specific GPU devices:
     ```python
     # Free memory and retry
     import cupy as cp
+
     cp.get_default_memory_pool().free_all_blocks()
 
     # Or process in smaller chunks
@@ -321,8 +328,8 @@ or when GPU memory is insufficient.
     osipy.set_backend(osipy.GPUConfig(force_cpu=False))
     result_gpu = osipy.fit_model("extended_tofts", concentration, aif, time)
 
-    ktrans_cpu = osipy.to_numpy(result_cpu.parameter_maps['Ktrans'].values)
-    ktrans_gpu = osipy.to_numpy(result_gpu.parameter_maps['Ktrans'].values)
+    ktrans_cpu = osipy.to_numpy(result_cpu.parameter_maps["Ktrans"].values)
+    ktrans_gpu = osipy.to_numpy(result_gpu.parameter_maps["Ktrans"].values)
     print(f"Max difference: {np.abs(ktrans_cpu - ktrans_gpu).max()}")
     ```
 

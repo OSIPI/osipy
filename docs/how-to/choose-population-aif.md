@@ -54,13 +54,13 @@ import matplotlib.pyplot as plt
 
 fig, ax = plt.subplots(figsize=(10, 5))
 
-ax.plot(time, parker.concentration, 'r-', linewidth=2, label='Parker')
-ax.plot(time, georgiou.concentration, 'b-', linewidth=2, label='Georgiou')
-ax.plot(time, fritz_hansen.concentration, 'g-', linewidth=2, label='Fritz-Hansen')
+ax.plot(time, parker.concentration, "r-", linewidth=2, label="Parker")
+ax.plot(time, georgiou.concentration, "b-", linewidth=2, label="Georgiou")
+ax.plot(time, fritz_hansen.concentration, "g-", linewidth=2, label="Fritz-Hansen")
 
-ax.set_xlabel('Time (s)')
-ax.set_ylabel('Concentration (mM)')
-ax.set_title('Population AIF Comparison')
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("Concentration (mM)")
+ax.set_title("Population AIF Comparison")
 ax.legend()
 ax.grid(True, alpha=0.3)
 plt.show()
@@ -151,6 +151,7 @@ Account for blood hematocrit:
 ```python
 from osipy.common.types import AIFType
 
+
 def adjust_aif_hematocrit(aif, hct=0.45):
     """Adjust AIF for hematocrit.
 
@@ -169,6 +170,7 @@ def adjust_aif_hematocrit(aif, hct=0.45):
         aif_type=AIFType.MEASURED,
     )
 
+
 # For patient with Hct = 0.35
 aif_adjusted = adjust_aif_hematocrit(parker, hct=0.35)
 ```
@@ -182,18 +184,14 @@ import osipy
 
 # Try different AIFs
 aifs = {
-    'Parker': osipy.ParkerAIF()(time),
-    'Georgiou': osipy.GeorgiouAIF()(time),
+    "Parker": osipy.ParkerAIF()(time),
+    "Georgiou": osipy.GeorgiouAIF()(time),
 }
 
 results = {}
 for name, aif in aifs.items():
     result = osipy.fit_model(
-        "extended_tofts",
-        concentration=concentration,
-        aif=aif,
-        time=time,
-        mask=mask
+        "extended_tofts", concentration=concentration, aif=aif, time=time, mask=mask
     )
     results[name] = result
 
@@ -249,8 +247,11 @@ Alternatively, use `fit_delay=True` to estimate the delay automatically during m
 
 ```python
 result = osipy.fit_model(
-    "extended_tofts", concentration, aif, time,
-    fit_delay=True  # Estimates per-voxel delay
+    "extended_tofts",
+    concentration,
+    aif,
+    time,
+    fit_delay=True,  # Estimates per-voxel delay
 )
 delay_map = result.parameter_maps["delay"].values  # seconds
 ```

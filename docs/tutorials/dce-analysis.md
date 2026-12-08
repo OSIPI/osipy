@@ -72,9 +72,8 @@ Accurate T1 mapping is essential for converting signal to concentration:
 ```python
 # Set acquisition parameters on VFA dataset so compute_t1_map has what it needs
 from osipy.dce import DCEAcquisitionParams
-vfa_data.acquisition_params = DCEAcquisitionParams(
-    tr=tr, flip_angles=flip_angles
-)
+
+vfa_data.acquisition_params = DCEAcquisitionParams(tr=tr, flip_angles=flip_angles)
 
 # Compute T1 map using Variable Flip Angle method
 t1_result = osipy.compute_t1_map(vfa_data, method="vfa")
@@ -84,7 +83,9 @@ t1_values = t1_result.t1_map.values
 t1_quality = t1_result.quality_mask
 
 print(f"T1 map shape: {t1_values.shape}")
-print(f"T1 range: {t1_values[t1_quality > 0].min():.0f} - {t1_values[t1_quality > 0].max():.0f} ms")
+print(
+    f"T1 range: {t1_values[t1_quality > 0].min():.0f} - {t1_values[t1_quality > 0].max():.0f} ms"
+)
 ```
 
 !!! tip "T1 Quality Check"
@@ -123,14 +124,14 @@ from osipy.dce import DCEAcquisitionParams
 
 # Define acquisition parameters
 acq_params = DCEAcquisitionParams(
-    tr=5.0,            # ms
-    te=2.0,            # ms
+    tr=5.0,  # ms
+    te=2.0,  # ms
     flip_angles=[15],  # degrees (DCE flip angle)
     baseline_frames=5,
-    relaxivity=4.5,    # mM^-1 s^-1 — Gd-DTPA in water at 3T
-                       # (Sasaki 2005, PMID 16462135: R1_3T_water=4.50).
-                       # In vivo plasma r1 at 3T is lower; override for
-                       # agent-specific in-vivo accuracy.
+    relaxivity=4.5,  # mM^-1 s^-1 — Gd-DTPA in water at 3T
+    # (Sasaki 2005, PMID 16462135: R1_3T_water=4.50).
+    # In vivo plasma r1 at 3T is lower; override for
+    # agent-specific in-vivo accuracy.
 )
 
 # Convert signal to concentration
@@ -173,7 +174,9 @@ aif = osipy.ParkerAIF()(time)
 # Alternative: Georgiou AIF (different shape)
 # aif = osipy.GeorgiouAIF()(time)
 
-print(f"AIF peak: {aif.concentration.max():.2f} mM at {time[aif.concentration.argmax()]:.1f} s")
+print(
+    f"AIF peak: {aif.concentration.max():.2f} mM at {time[aif.concentration.argmax()]:.1f} s"
+)
 ```
 
 ### Option B: Measured AIF
@@ -202,11 +205,7 @@ See [How to Use a Custom AIF](../how-to/use-custom-aif.md) for detailed instruct
 ```python
 # Fit Extended Tofts model
 result = osipy.fit_model(
-    "extended_tofts",
-    concentration=concentration,
-    aif=aif,
-    time=time,
-    mask=mask
+    "extended_tofts", concentration=concentration, aif=aif, time=time, mask=mask
 )
 
 # Extract parameter maps (result is a DCEFitResult object)
@@ -232,11 +231,7 @@ See [Understanding Pharmacokinetic Models](../explanation/pharmacokinetic-models
 ```python
 # Compare with Standard Tofts
 result_standard = osipy.fit_model(
-    "tofts",
-    concentration=concentration,
-    aif=aif,
-    time=time,
-    mask=mask
+    "tofts", concentration=concentration, aif=aif, time=time, mask=mask
 )
 
 print(f"\nStandard Tofts R²: {result_standard.r_squared_map[valid].mean():.4f}")
@@ -256,37 +251,37 @@ slice_idx = dce_dataset.shape[2] // 2
 fig, axes = plt.subplots(2, 3, figsize=(12, 8))
 
 # Row 1: Parameter maps
-im0 = axes[0, 0].imshow(ktrans[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.5)
-axes[0, 0].set_title('Ktrans (min⁻¹)')
+im0 = axes[0, 0].imshow(ktrans[:, :, slice_idx], cmap="hot", vmin=0, vmax=0.5)
+axes[0, 0].set_title("Ktrans (min⁻¹)")
 plt.colorbar(im0, ax=axes[0, 0])
 
-im1 = axes[0, 1].imshow(ve[:, :, slice_idx], cmap='viridis', vmin=0, vmax=1)
-axes[0, 1].set_title('ve')
+im1 = axes[0, 1].imshow(ve[:, :, slice_idx], cmap="viridis", vmin=0, vmax=1)
+axes[0, 1].set_title("ve")
 plt.colorbar(im1, ax=axes[0, 1])
 
-im2 = axes[0, 2].imshow(vp[:, :, slice_idx], cmap='plasma', vmin=0, vmax=0.2)
-axes[0, 2].set_title('vp')
+im2 = axes[0, 2].imshow(vp[:, :, slice_idx], cmap="plasma", vmin=0, vmax=0.2)
+axes[0, 2].set_title("vp")
 plt.colorbar(im2, ax=axes[0, 2])
 
 # Row 2: Quality metrics
-im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0, vmax=1)
-axes[1, 0].set_title('R²')
+im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap="gray", vmin=0, vmax=1)
+axes[1, 0].set_title("R²")
 plt.colorbar(im3, ax=axes[1, 0])
 
-im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap='binary')
-axes[1, 1].set_title('Quality Mask')
+im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap="binary")
+axes[1, 1].set_title("Quality Mask")
 plt.colorbar(im4, ax=axes[1, 1])
 
 # Anatomy reference
-im5 = axes[1, 2].imshow(mean_signal[:, :, slice_idx], cmap='gray')
-axes[1, 2].set_title('Mean Signal')
+im5 = axes[1, 2].imshow(mean_signal[:, :, slice_idx], cmap="gray")
+axes[1, 2].set_title("Mean Signal")
 plt.colorbar(im5, ax=axes[1, 2])
 
 for ax in axes.flat:
-    ax.axis('off')
+    ax.axis("off")
 
 plt.tight_layout()
-plt.savefig('dce_parameter_maps.png', dpi=300, bbox_inches='tight')
+plt.savefig("dce_parameter_maps.png", dpi=300, bbox_inches="tight")
 plt.show()
 ```
 
@@ -297,22 +292,26 @@ plt.show()
 fig, ax = plt.subplots(figsize=(10, 5))
 
 # AIF
-ax.plot(time, aif.concentration, 'r-', linewidth=2, label='AIF')
+ax.plot(time, aif.concentration, "r-", linewidth=2, label="AIF")
 
 # Sample tissue voxels
 sample_indices = np.where(valid)
 n_samples = min(5, len(sample_indices[0]))
 for i in range(n_samples):
-    x, y, z = sample_indices[0][i*10], sample_indices[1][i*10], sample_indices[2][i*10]
-    ax.plot(time, concentration[x, y, z, :], alpha=0.5, label=f'Voxel {i+1}')
+    x, y, z = (
+        sample_indices[0][i * 10],
+        sample_indices[1][i * 10],
+        sample_indices[2][i * 10],
+    )
+    ax.plot(time, concentration[x, y, z, :], alpha=0.5, label=f"Voxel {i + 1}")
 
-ax.set_xlabel('Time (s)')
-ax.set_ylabel('Concentration (mM)')
-ax.set_title('DCE-MRI Concentration Time Curves')
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("Concentration (mM)")
+ax.set_title("DCE-MRI Concentration Time Curves")
 ax.legend()
 ax.grid(True, alpha=0.3)
 
-plt.savefig('dce_time_curves.png', dpi=150)
+plt.savefig("dce_time_curves.png", dpi=150)
 plt.show()
 ```
 

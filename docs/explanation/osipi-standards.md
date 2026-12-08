@@ -39,8 +39,8 @@ CAPLEX (Contrast Agent based Perfusion Lexicon) standardizes parameter names:
 
     # Standard names:
     ktrans = result.parameter_maps["Ktrans"]  # Not "Ktr", "k_trans", "ktrans"
-    ve = result.parameter_maps["ve"]          # Not "EES", "v_e", "Ve"
-    vp = result.parameter_maps["vp"]          # Not "plasma_fraction", "v_p"
+    ve = result.parameter_maps["ve"]  # Not "EES", "v_e", "Ve"
+    vp = result.parameter_maps["vp"]  # Not "plasma_fraction", "v_p"
     ```
 
 ### Standard Parameters
@@ -66,11 +66,11 @@ CAPLEX (Contrast Agent based Perfusion Lexicon) standardizes parameter names:
 
     # ParameterMap includes OSIPI-compliant metadata
     ktrans_map = ParameterMap(
-        name="Ktrans",          # CAPLEX name
-        symbol="Ktrans",        # ASCII symbol
-        units="1/min",          # Standard units
+        name="Ktrans",  # CAPLEX name
+        symbol="Ktrans",  # ASCII symbol
+        units="1/min",  # Standard units
         values=ktrans_array,
-        affine=np.eye(4),       # NIfTI affine
+        affine=np.eye(4),  # NIfTI affine
         quality_mask=quality_mask,
     )
     ```

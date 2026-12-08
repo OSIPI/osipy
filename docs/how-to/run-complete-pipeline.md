@@ -92,8 +92,11 @@ For data where the bolus arrives at different times across tissue, use `fit_dela
 
 ```python
 result = osipy.fit_model(
-    "extended_tofts", concentration, aif, time,
-    fit_delay=True  # Estimates per-voxel delay
+    "extended_tofts",
+    concentration,
+    aif,
+    time,
+    fit_delay=True,  # Estimates per-voxel delay
 )
 
 # Delay map in seconds
@@ -166,10 +169,10 @@ config = ASLPipelineConfig(
     # Defaults match ISMRM consensus for healthy adults <70y
     # (Alsop et al. 2015, doi:10.1002/mrm.25197, PMC4190138, Table 1).
     # For older adults or clinical populations, use pld=2000.0.
-    label_duration=1800.0,          # ms
-    pld=1800.0,                     # ms
-    t1_blood=1650.0,                # ms at 3T (Lu 2004 PMID 15334591)
-    labeling_efficiency=0.85,       # pCASL (Alsop Table 3)
+    label_duration=1800.0,  # ms
+    pld=1800.0,  # ms
+    t1_blood=1650.0,  # ms at 3T (Lu 2004 PMID 15334591)
+    labeling_efficiency=0.85,  # pCASL (Alsop Table 3)
 )
 
 pipeline = ASLPipeline(config)
@@ -214,7 +217,7 @@ fit = result.fit_result
 D = fit.d_map.values
 f = fit.f_map.values
 valid = fit.quality_mask > 0
-print(f"D mean: {D[valid].mean()*1e3:.3f} x10^-3 mm²/s")
+print(f"D mean: {D[valid].mean() * 1e3:.3f} x10^-3 mm²/s")
 print(f"f mean: {f[valid].mean():.3f}")
 ```
 
@@ -291,12 +294,14 @@ quality = fit.quality_mask
 # Save custom summary
 import pandas as pd
 
-summary = pd.DataFrame({
-    'Ktrans_mean': [ktrans[quality].mean()],
-    'Ktrans_std': [ktrans[quality].std()],
-    'valid_voxels': [quality.sum()],
-})
-summary.to_csv('summary.csv', index=False)
+summary = pd.DataFrame(
+    {
+        "Ktrans_mean": [ktrans[quality].mean()],
+        "Ktrans_std": [ktrans[quality].std()],
+        "valid_voxels": [quality.sum()],
+    }
+)
+summary.to_csv("summary.csv", index=False)
 ```
 
 ## Pipeline Customization
@@ -312,6 +317,7 @@ class CustomDCEPipeline(osipy.DCEPipeline):
         # Add custom filtering
         mask = mask & (self.t1_map > 500) & (self.t1_map < 3000)
         return mask
+
     def select_aif(self):
         """Use custom AIF."""
         # Load pre-computed AIF

@@ -236,9 +236,10 @@ osipy/
 ```python
 from osipy.common.backend.array_module import get_array_module
 
+
 def my_numerical_function(data, aif):
     xp = get_array_module(data, aif)  # Returns numpy or cupy
-    result = xp.exp(-data / time)     # Same code, CPU or GPU
+    result = xp.exp(-data / time)  # Same code, CPU or GPU
     return result
 ```
 
@@ -498,14 +499,30 @@ Options:
 ### Error Handling
 
 ```python
-class OsipyError(Exception): ...              # Base
-class DataValidationError(OsipyError): ...    # Invalid input shapes/types/registry lookups
-class FittingError(OsipyError): ...           # Model fitting failures
-class MetadataError(OsipyError): ...          # Missing acquisition parameters
-class AIFError(OsipyError): ...               # AIF-related errors
-class IOError(OsipyError): ...                # File I/O errors
-class ValidationError(OsipyError): ...        # DRO/reference validation failures
-class MissingParametersError(OsipyError): ... # Required parameters not provided
+class OsipyError(Exception): ...  # Base
+
+
+class DataValidationError(
+    OsipyError
+): ...  # Invalid input shapes/types/registry lookups
+
+
+class FittingError(OsipyError): ...  # Model fitting failures
+
+
+class MetadataError(OsipyError): ...  # Missing acquisition parameters
+
+
+class AIFError(OsipyError): ...  # AIF-related errors
+
+
+class IOError(OsipyError): ...  # File I/O errors
+
+
+class ValidationError(OsipyError): ...  # DRO/reference validation failures
+
+
+class MissingParametersError(OsipyError): ...  # Required parameters not provided
 ```
 
 Functions raise exceptions for structural errors. Individual voxel fitting failures are captured in quality masks, not raised as exceptions.
