@@ -93,19 +93,25 @@ Thus the ADC (apparent diffusion coefficient) at high b ≈ D, but perfusion con
 
 ### Segmented Fitting
 
-The textbook segmented method has two steps:
+osipy's segmented fit follows the OSIPI TF2.4 reference implementation:
 
 1. Fit D from the high b-values only (b > 200 s/mm²):
 
-    $$
-    \ln(S/S_0) = -b \cdot D + \ln(1-f)
-    $$
+   Using b ≥ 200 s/mm², fit with iterative weighted least squares on the log signal:
+   $$
+   \ln(S/S_0) = -b \cdot D + \ln(1-f)
+   $$
 
-2. Hold D constant, and fit f and D* to all b-values:
+2. **Step 2**: Compute f from the intercept
 
-    $$
-    S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
-    $$
+   The intercept of the step 1 line, compared with the measured b=0 signal, gives f.
+
+3. **Step 3**: Fix D and f, fit D*.
+
+   Using all b-values with D and f fixed:
+   $$
+   S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
+   $$
 
 The `"segmented"` method of osipy uses the two segments to compute the initial estimates. A log-linear fit of the b-values at or above `b_threshold` gives D and f, and the b-values below `b_threshold` give D*. Then the method fits all parameters to all b-values. The `"full"` method does the same fit from different initial estimates.
 
