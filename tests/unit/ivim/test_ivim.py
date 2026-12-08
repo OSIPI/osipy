@@ -220,7 +220,7 @@ class TestSegmentedWLS:
         )
         signal = np.broadcast_to(signal_1d, (3, 3, len(b_values))).copy()
 
-        result = fit_ivim(signal, b_values, method=FittingMethod.SEGMENTED_WLS)
+        result = fit_ivim(signal, b_values, method=FittingMethod.SEGMENTED)
 
         assert np.allclose(result.d_map.values, 1.0e-3, rtol=0.05)
         # the segmented method underestimates f slightly (residual perfusion at b >= 200)
@@ -252,7 +252,7 @@ class TestSegmentedWLS:
         result = fit_ivim(
             signal[:, :, :],
             b_values,
-            method=FittingMethod.SEGMENTED_WLS,
+            method=FittingMethod.SEGMENTED,
             params=IVIMFitParams(
                 bounds={"D": (0.0001, 0.004), "D*": (0.001, 0.01), "f": (0.0, 0.7)}
             ),

@@ -468,7 +468,7 @@ class TestIVIMPipelineRegistryConfig:
         sig, b = self._synthetic_biexp(seed=5)
         guess = {"D": 2.0e-3, "f": 0.3}
         cfg = IVIMPipelineConfig(
-            fitting_method=FittingMethod.SEGMENTED,
+            fitting_method=FittingMethod.FULL,
             initial_guess=guess,
         )
 

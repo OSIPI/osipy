@@ -49,10 +49,9 @@ logger = logging.getLogger(__name__)
 class FittingMethod(Enum):
     """IVIM fitting methods."""
 
-    SEGMENTED = "segmented"  # Two-step fitting
+    SEGMENTED = "segmented"  # TF2.4 reference: iterative WLS for D, then D*
     FULL = "full"  # Full bi-exponential
     BAYESIAN = "bayesian"  # Bayesian estimation
-    SEGMENTED_WLS = "segmented_wls"  # TF2.4 reference: iterative WLS for D
 
 
 @dataclass
@@ -439,16 +438,6 @@ from osipy.ivim.fitting.registry import register_ivim_fitter
 
 @register_ivim_fitter("segmented")
 def _ivim_segmented(
-    signal, b_values, mask, params, use_gpu, progress_callback=None
-) -> dict[str, ParameterMap]:
-    """Segmented IVIM fitting strategy."""
-    return _fit_ivim_vectorized(
-        signal, b_values, mask, params, use_gpu, progress_callback
-    )
-
-
-@register_ivim_fitter("segmented_wls")
-def _ivim_segmented_wls(
     signal, b_values, mask, params, use_gpu, progress_callback=None
 ) -> dict[str, ParameterMap]:
     """Segmented IVIM fitting with iterative WLS (OSIPI TF2.4 reference)."""

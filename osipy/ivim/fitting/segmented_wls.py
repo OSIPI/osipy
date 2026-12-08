@@ -1,5 +1,5 @@
 """
-Code to calculate IVIM maps
+Code to calculate IVIM maps.
 
 Segmented fitting approach
 First fit D using a WLLS
@@ -9,9 +9,7 @@ First fit D using a WLLS
 import logging
 
 import numpy as np
-import scipy
 import statsmodels.api as sm
-from pygments.util import get_int_opt
 
 from osipy.common.backend.array_module import get_array_module, to_numpy
 from osipy.common.fitting import LevenbergMarquardtFitter
@@ -23,11 +21,31 @@ logger = logging.getLogger(__name__)
 
 
 def ivim_biexp(bvalues, D, f, Dp, S0=1):
-    return (S0 * (f * np.exp(-bvalues * Dp) + (1 - f) * np.exp(-bvalues * D)))
+    """IVIM biexponential model definition.
+
+    Parameters
+    ----------
+    bvalues : _type_
+        _description_
+    D : _type_
+        _description_
+    f : _type_
+        _description_
+    Dp : _type_
+        _description_
+    S0 : int, optional
+        _description_, by default 1
+
+    Returns
+    -------
+    _type_
+        _description_
+    """
+    return S0 * (f * np.exp(-bvalues * Dp) + (1 - f) * np.exp(-bvalues * D))
 
 
 def fit_segmented_IVIM_wrapper(
-        signal, b_values, mask=None, params=None, use_gpu=False, progress_callback=None
+    signal, b_values, mask=None, params=None, use_gpu=False, progress_callback=None
 ):
     """Fit IVIM per voxel with the TF2.4 segmented WLS reference algorithm.
 
@@ -35,10 +53,14 @@ def fit_segmented_IVIM_wrapper(
     ``dict[str, ParameterMap]`` (S0, D, D*, f, r_squared) as the other fitters.
     ``use_gpu`` is ignored: the reference implementation is CPU only.
     """
-    xp = get_array_module(signal)
+    xp = get_array_module(signal)  # noqa: F841
     signal = np.asarray(to_numpy(signal), dtype=np.float64)
     b_values = np.asarray(to_numpy(b_values), dtype=np.float64)
-    mask = np.asarray(to_numpy(mask), dtype=bool) if mask is not None else np.ones(signal.shape[:-1], dtype=bool)
+    mask = (
+        np.asarray(to_numpy(mask), dtype=bool)
+        if mask is not None
+        else np.ones(signal.shape[:-1], dtype=bool)
+    )
 
     # Normalise to (nx, ny, nz, n_b) / (nx, ny, nz), as the other fitters do.
     if signal.ndim == 3:
@@ -89,12 +111,16 @@ def fit_segmented_IVIM_wrapper(
         converged,
         voxel_indices,
         shape,
-        fitting_method="segmented_wls",
+        fitting_method="segmented",
     )
 
 
-def segmented_IVIM_fit(bvalues: np.ndarray, dw_data: np.ndarray, b_cutoff=200,
-                       bounds=([0.0001, 0.0, 0.001], [0.004, 0.7, 0.01])) -> tuple[float, float, float]:
+def segmented_IVIM_fit(
+    bvalues: np.ndarray,
+    dw_data: np.ndarray,
+    b_cutoff=200,
+    bounds=([0.0001, 0.0, 0.001], [0.004, 0.7, 0.01]),
+) -> tuple[float, float, float]:
     """Fit a bi-exponential IVIM model on a single voxel using a segmented approach.
 
     The diffusion coefficient ``D`` is first estimated from measurements at
@@ -130,7 +156,9 @@ def segmented_IVIM_fit(bvalues: np.ndarray, dw_data: np.ndarray, b_cutoff=200,
     """
     bvalues_D = bvalues[bvalues >= b_cutoff]
     dw_data_D = dw_data[bvalues >= b_cutoff]
-    dw_data_D = np.clip(dw_data_D, 1e-6, None)  # ensure we do not get 0 or negative values that cause nans/infs
+    dw_data_D = np.clip(
+        dw_data_D, 1e-6, None
+    )  # ensure we do not get 0 or negative values that cause nans/infs
     log_data_D = np.log(dw_data_D)
 
     # Step 1: Fit D and b0_intercept using iterative WLS.
@@ -157,8 +185,11 @@ def segmented_IVIM_fit(bvalues: np.ndarray, dw_data: np.ndarray, b_cutoff=200,
     # TODO: LevenbergMarquardtFitter should be used on the entire image at once, not per voxel.
     # TODO: Apply specified bounds (it needs to be a dict)
     fitter = LevenbergMarquardtFitter()
-    param_maps, r2, converged = fitter.fit_batch(bound_model, dw_data[:, np.newaxis],
-                                                 bounds_override={"D*": (bounds[0][2], bounds[1][2])})
+    param_maps, _r2, _converged = fitter.fit_batch(
+        bound_model,
+        dw_data[:, np.newaxis],
+        bounds_override={"D*": (bounds[0][2], bounds[1][2])},
+    )
 
     # Dp = scipy.optimize.least_squares(
     #     fun=lambda Dp: ivim_biexp(bvalues, D, f, Dp[0]) - dw_data,
@@ -173,11 +204,13 @@ def segmented_IVIM_fit(bvalues: np.ndarray, dw_data: np.ndarray, b_cutoff=200,
 
 def d_fit_iterative_wls(bvalues_D, log_signal, max_iter=50):
     """
-    Function to calculate D using an iterative wlls on the log(signal)
-    weights for the wlls are initialized from the predicted signal of a lls as described in
-    http://dx.doi.org/10.1016/j.neuroimage.2013.05.028 equation (7)
+    Function to calculate D using an iterative wlls on the log(signal).
 
-    Parameters:
+    Weights for the wlls are initialized from the predicted signal of a lls as described in
+    http://dx.doi.org/10.1016/j.neuroimage.2013.05.028 equation (7).
+
+    Parameters
+    ----------
     log_signal: the log() of the signal above the threshold for segmented fitting
 
     bvalues_D: all bvalues above the threshold for fitting D
@@ -192,7 +225,7 @@ def d_fit_iterative_wls(bvalues_D, log_signal, max_iter=50):
     init_weights = np.exp(2 * bvals @ beta_lls)
     weights = init_weights
 
-    for i in range(max_iter):
+    for i in range(max_iter):  # noqa: B007
         # Weighted linear regression
         model = sm.WLS(log_signal, bvals, weights=weights)
         results = model.fit()

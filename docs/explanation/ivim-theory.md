@@ -115,18 +115,22 @@ This is why:
 
 ### Segmented Fitting
 
-A practical fitting approach:
+osipy's segmented fit follows the OSIPI TF2.4 reference implementation:
 
 1. **Step 1**: Fit D from high b-values only
 
-   Using b > 200 s/mm²:
+   Using b ≥ 200 s/mm², fit with iterative weighted least squares on the log signal:
    $$
    \ln(S/S_0) = -b \cdot D + \ln(1-f)
    $$
 
-2. **Step 2**: Fix D, fit f and D* from low b-values
+2. **Step 2**: Compute f from the intercept
 
-   Using all b-values with D fixed:
+   The intercept of the step 1 line, compared with the measured b=0 signal, gives f.
+
+3. **Step 3**: Fix D and f, fit D*
+
+   Using all b-values with D and f fixed:
    $$
    S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
    $$
