@@ -1,5 +1,7 @@
 """Unit tests for IVIM module."""
 
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 
@@ -12,6 +14,7 @@ from osipy.ivim import (
     IVIMSimplifiedModel,
     fit_ivim,
 )
+from osipy.ivim.fitting import estimators
 
 
 def generate_ivim_signal(
@@ -170,6 +173,22 @@ class TestFitIVIM:
         # Access quality_mask with proper indexing (now 3D)
         if result.quality_mask[0, 0, 0]:
             assert result.r_squared[0, 0] > 0.9
+
+    def test_parameters_reach_fitters(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test that max_iterations and tolerance are passed to the LM fitter."""
+        # wraps= records the constructor call but still builds a real fitter
+        spy = MagicMock(wraps=estimators.LevenbergMarquardtFitter)
+        monkeypatch.setattr(estimators, "LevenbergMarquardtFitter", spy)
+
+        b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])
+        signal = generate_ivim_signal(b_values).reshape(1, 1, -1)
+        mask = np.ones((1, 1), dtype=bool)
+        # Non-default values, so a fitter built with defaults fails the test
+        params = IVIMFitParams(max_iterations=7, tolerance=1e-3)
+
+        estimators._fit_ivim_vectorized(signal, b_values, mask, params, use_gpu=False)
+
+        spy.assert_called_once_with(max_iterations=7, tolerance=1e-3)
 
 
 class TestIVIMParams:
