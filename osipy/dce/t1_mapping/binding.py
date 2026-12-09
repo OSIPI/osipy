@@ -427,7 +427,7 @@ class BoundHIFIModel(BaseBoundModel):
         S = M0 * sin(beta) * (1 - E) / (1 - E * cos(beta))
 
     IR-SPGR (ideal inversion, ideal spoiling). During the readout train the
-    longitudinal magnetization relaxes towards ``M0* = M0 * (1 - E) /
+    longitudinal magnetization relaxes toward ``M0* = M0 * (1 - E) /
     (1 - E * cos(beta))`` with rate ``1 / T1* = 1 / T1 - ln(cos(beta)) / TR``.
     Requiring the magnetization to repeat from one inversion to the next
     (inversion, delay ``ti``, ``n_readout`` excitations, delay
@@ -440,9 +440,9 @@ class BoundHIFIModel(BaseBoundModel):
         M1 = (M0 * (1 - 2 * E3 + E2 * E3) - M0* * (1 - E1) * E2 * E3)
              / (1 + E1 * E2 * E3)
 
-    and the magnitude signal when the centre of k-space is sampled::
+    and the magnitude signal when the center of k-space is sampled::
 
-        S = |M0* + (M1 - M0*) * exp(-kspace_centre * n_readout * TR / T1*)|
+        S = |M0* + (M1 - M0*) * exp(-kspace_center * n_readout * TR / T1*)|
             * sin(beta)
 
     This class is a derivative work of SEPAL 1.3.2 (M. Thrippleton,
@@ -477,7 +477,7 @@ class BoundHIFIModel(BaseBoundModel):
         Per volume, in milliseconds: delay between the inversion pulse and
         the first readout excitation. ``NaN`` marks an SPGR volume. ``None``
         means all volumes are SPGR. Not the CAPLEX prepulse delay time
-        (OSIPI: Q.MS1.008), which runs to the pulse that reads the centre of
+        (OSIPI: Q.MS1.008), which runs to the pulse that reads the center of
         k-space.
     n_readout : NDArray | None
         Per volume: number of readout excitations per inversion. Ignored for
@@ -485,8 +485,8 @@ class BoundHIFIModel(BaseBoundModel):
     recovery_delay : NDArray | None
         Per volume, in milliseconds: delay between the end of the readout
         train and the next inversion pulse. Ignored for SPGR volumes.
-    kspace_centre : NDArray | None
-        Per volume: position in the readout train at which the centre of
+    kspace_center : NDArray | None
+        Per volume: position in the readout train at which the center of
         k-space is sampled, as a fraction of the train (0 for centric,
         0.5 for linear ordering). Ignored for SPGR volumes.
     fixed : dict[str, float] | None
@@ -515,7 +515,7 @@ class BoundHIFIModel(BaseBoundModel):
         ti: NDArray[np.floating[Any]] | list[float] | None = None,
         n_readout: NDArray[np.floating[Any]] | list[float] | None = None,
         recovery_delay: NDArray[np.floating[Any]] | list[float] | None = None,
-        kspace_centre: NDArray[np.floating[Any]] | list[float] | None = None,
+        kspace_center: NDArray[np.floating[Any]] | list[float] | None = None,
         fixed: dict[str, float] | None = None,
     ) -> None:
         super().__init__(model, fixed)
@@ -544,7 +544,7 @@ class BoundHIFIModel(BaseBoundModel):
         ti_np = per_volume(ti, "ti")
         n_np = per_volume(n_readout, "n_readout")
         td_np = per_volume(recovery_delay, "recovery_delay")
-        cf_np = per_volume(kspace_centre, "kspace_centre")
+        cf_np = per_volume(kspace_center, "kspace_center")
 
         is_ir = ~np.isnan(ti_np)
         idx_ir = np.flatnonzero(is_ir)
@@ -571,7 +571,7 @@ class BoundHIFIModel(BaseBoundModel):
             if not ir_ok:
                 msg = (
                     "IR-SPGR volumes need finite ti >= 0, integer n_readout >= 1, "
-                    "recovery_delay >= 0 and 0 <= kspace_centre <= 1"
+                    "recovery_delay >= 0 and 0 <= kspace_center <= 1"
                 )
                 raise DataValidationError(msg)
             if np.any(fa[idx_ir] >= np.pi / 2):

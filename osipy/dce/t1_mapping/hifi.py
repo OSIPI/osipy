@@ -62,7 +62,7 @@ def compute_t1_hifi(
     ti: "NDArray[np.floating[Any]] | list[float] | None" = None,
     n_readout: "NDArray[np.floating[Any]] | list[float] | None" = None,
     recovery_delay: "NDArray[np.floating[Any]] | list[float] | None" = None,
-    kspace_centre: "NDArray[np.floating[Any]] | list[float] | None" = None,
+    kspace_center: "NDArray[np.floating[Any]] | list[float] | None" = None,
     mask: "NDArray[np.bool_] | None" = None,
     fixed_k_fa: float | None = None,
 ) -> T1MappingResult:
@@ -97,7 +97,7 @@ def compute_t1_hifi(
         Per volume, in milliseconds: delay between the inversion pulse and
         the first readout excitation. ``NaN`` marks an SPGR volume. This is
         not the CAPLEX prepulse delay time (OSIPI: Q.MS1.008), which runs to
-        the pulse that reads the centre of k-space; the two are equal only
+        the pulse that reads the center of k-space; the two are equal only
         for centric ordering.
     n_readout : NDArray or list
         Per volume: number of readout excitations per inversion (``NaN`` for
@@ -106,8 +106,8 @@ def compute_t1_hifi(
         Per volume, in milliseconds: recovery delay between the end of the
         readout train and the next inversion pulse (``NaN`` for SPGR
         volumes). Unrelated to the arterial delay (OSIPI: Q.PH1.007).
-    kspace_centre : NDArray or list
-        Per volume: position in the readout train at which the centre of
+    kspace_center : NDArray or list
+        Per volume: position in the readout train at which the center of
         k-space is sampled, as a fraction of the train (0 centric, 0.5
         linear; ``NaN`` for SPGR volumes). CAPLEX describes this position by
         line counts instead (OSIPI: Q.MS1.011, Q.MS1.012); the fraction
@@ -131,7 +131,7 @@ def compute_t1_hifi(
         1-10000 ms, and M0 and ``k_fa`` strictly inside their bounds. It
         applies no R-squared or convergence cutoff: typical protocols have
         3-5 volumes for 3 parameters, and the shared fitter leaves that
-        judgement to the caller. Use ``r2_map`` to inspect the fit.
+        judgment to the caller. Use ``r2_map`` to inspect the fit.
 
     Raises
     ------
@@ -146,7 +146,7 @@ def compute_t1_hifi(
     The model is fitted to magnitude data from a single starting point (the
     linear VFA estimate of T1 and M0 with ``k_fa = 1``), as in SEPAL. When
     the longitudinal magnetization of an IR-SPGR volume is still negative at
-    the centre of k-space, the magnitude makes the cost function multimodal
+    the center of k-space, the magnitude makes the cost function multimodal
     and the fit can converge to a wrong local minimum that passes the
     quality mask; SEPAL 1.3.2 behaves the same way on the same data. Such a
     fit often, but not always, has a visibly lower ``r2_map`` value.
@@ -177,7 +177,7 @@ def compute_t1_hifi(
     ...     ti=[168, 1068, nan, nan, nan],
     ...     n_readout=[160, 160, nan, nan, nan],
     ...     recovery_delay=[0, 0, nan, nan, nan],
-    ...     kspace_centre=[0.5, 0.5, nan, nan, nan],
+    ...     kspace_center=[0.5, 0.5, nan, nan, nan],
     ... )
     >>> round(float(result.t1_map.values[0, 0, 0]))
     1000
@@ -251,7 +251,7 @@ def compute_t1_hifi(
         ti=ti,
         n_readout=n_readout,
         recovery_delay=recovery_delay,
-        kspace_centre=kspace_centre,
+        kspace_center=kspace_center,
         fixed=fixed,
     )
 

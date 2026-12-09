@@ -48,7 +48,7 @@ def _protocol_kwargs(protocol: dict[str, list[float | None]]) -> dict[str, Any]:
         "ti": arr("ti_ms"),
         "n_readout": arr("n_readout"),
         "recovery_delay": arr("delay_ms"),
-        "kspace_centre": arr("kspace_centre"),
+        "kspace_center": arr("kspace_center"),
     }
 
 
@@ -60,7 +60,7 @@ def _bound_model(kwargs: dict[str, Any], **extra: Any) -> BoundHIFIModel:
         ti=kwargs["ti"],
         n_readout=kwargs["n_readout"],
         recovery_delay=kwargs["recovery_delay"],
-        kspace_centre=kwargs["kspace_centre"],
+        kspace_center=kwargs["kspace_center"],
         **extra,
     )
 
@@ -83,7 +83,7 @@ def _bloch_irspgr(
     ti: float,
     n_readout: int,
     delay: float,
-    kspace_centre: float,
+    kspace_center: float,
     n_cycles: int = 200,
 ) -> float:
     """IR-SPGR signal from a pulse-by-pulse recursion (ideal inversion/spoiling).
@@ -93,22 +93,22 @@ def _bloch_irspgr(
     ``n_readout`` excitations spaced by ``esp`` and ``delay`` until it repeats.
     """
     beta = np.deg2rad(k_fa * flip_angle_deg)
-    centre_index = round(kspace_centre * n_readout)
+    center_index = round(kspace_center * n_readout)
 
     def relax(mz: float, duration: float) -> float:
         e = np.exp(-duration / t1)
         return m0 + (mz - m0) * e
 
     mz = m0
-    mz_centre = 0.0
+    mz_center = 0.0
     for _ in range(n_cycles):
         mz = relax(-mz, ti)
         for pulse in range(n_readout):
-            if pulse == centre_index:
-                mz_centre = mz
+            if pulse == center_index:
+                mz_center = mz
             mz = relax(mz * np.cos(beta), esp)
         mz = relax(mz, delay)
-    return float(abs(mz_centre) * np.sin(beta))
+    return float(abs(mz_center) * np.sin(beta))
 
 
 LINEAR = _protocol_kwargs(
@@ -118,12 +118,12 @@ LINEAR = _protocol_kwargs(
         "ti_ms": [168.0, 1068.0, None, None, None],
         "n_readout": [160.0, 160.0, None, None, None],
         "delay_ms": [0.0, 0.0, None, None, None],
-        "kspace_centre": [0.5, 0.5, None, None, None],
+        "kspace_center": [0.5, 0.5, None, None, None],
     }
 )
 
 # Centric ordering with a long recovery delay: the magnetization is still
-# negative when the centre of k-space is read for the longer T1 values, so the
+# negative when the center of k-space is read for the longer T1 values, so the
 # magnitude branch of the model is exercised.
 NEGATIVE_IR = _protocol_kwargs(
     {
@@ -132,7 +132,7 @@ NEGATIVE_IR = _protocol_kwargs(
         "ti_ms": [350.0, 1500.0, None, None, None],
         "n_readout": [64.0, 64.0, None, None, None],
         "delay_ms": [1500.0, 1500.0, None, None, None],
-        "kspace_centre": [0.0, 0.0, None, None, None],
+        "kspace_center": [0.0, 0.0, None, None, None],
     }
 )
 
@@ -175,7 +175,7 @@ class TestBoundHIFIModelProtocol:
         observed = bound_model.predict_array_batch(_params([800, 1500], 1000, 1.0), np)
         guess = bound_model.get_initial_guess_batch(observed, np)
         assert guess.shape == (3, 2)
-        # k_fa = 1 here, so the linear VFA initialisation is already exact
+        # k_fa = 1 here, so the linear VFA initialization is already exact
         np.testing.assert_allclose(guess[0], [800, 1500], rtol=1e-6)
         np.testing.assert_allclose(guess[1], 1000, rtol=1e-6)
         np.testing.assert_allclose(guess[2], 1.0)
@@ -300,13 +300,13 @@ class TestForwardModel:
             np.testing.assert_allclose(pred, expected, rtol=1e-10)
 
     @pytest.mark.parametrize(
-        ("n_readout", "delay", "kspace_centre"),
+        ("n_readout", "delay", "kspace_center"),
         [(160, 0.0, 0.5), (64, 150.0, 0.0), (100, 300.0, 0.25)],
     )
     @pytest.mark.parametrize("t1", [400.0, 1200.0, 3500.0])
     @pytest.mark.parametrize("k_fa", [0.8, 1.0, 1.2])
     def test_irspgr_matches_bloch_recursion(
-        self, n_readout: int, delay: float, kspace_centre: float, t1: float, k_fa: float
+        self, n_readout: int, delay: float, kspace_center: float, t1: float, k_fa: float
     ) -> None:
         flip_angle, esp, ti, m0 = 6.0, 5.4, 350.0, 1000.0
         model = BoundHIFIModel(
@@ -316,12 +316,12 @@ class TestForwardModel:
             ti=[ti],
             n_readout=[n_readout],
             recovery_delay=[delay],
-            kspace_centre=[kspace_centre],
+            kspace_center=[kspace_center],
             fixed={"k_fa": k_fa},
         )
         pred = model.predict_array_batch(np.array([[t1], [m0]]), np)[0, 0]
         expected = _bloch_irspgr(
-            t1, m0, k_fa, flip_angle, esp, ti, n_readout, delay, kspace_centre
+            t1, m0, k_fa, flip_angle, esp, ti, n_readout, delay, kspace_center
         )
         np.testing.assert_allclose(pred, expected, rtol=1e-9)
 
@@ -332,7 +332,7 @@ class TestForwardModel:
     ) -> None:
         """Magnitude of a negative IR-SPGR magnetization."""
         flip_angle, esp, ti, m0 = 5.0, 5.4, 350.0, 1000.0
-        n_readout, delay, kspace_centre = 64, 1500.0, 0.0
+        n_readout, delay, kspace_center = 64, 1500.0, 0.0
         model = BoundHIFIModel(
             HIFISignalModel(),
             np.deg2rad([flip_angle]),
@@ -340,7 +340,7 @@ class TestForwardModel:
             ti=[ti],
             n_readout=[n_readout],
             recovery_delay=[delay],
-            kspace_centre=[kspace_centre],
+            kspace_center=[kspace_center],
             fixed={"k_fa": k_fa},
         )
         signed, _, _ = model._unit_signal(
@@ -349,7 +349,7 @@ class TestForwardModel:
         assert signed[0, 0] < 0  # the case this test exists for
         pred = model.predict_array_batch(np.array([[t1], [m0]]), np)[0, 0]
         expected = _bloch_irspgr(
-            t1, m0, k_fa, flip_angle, esp, ti, n_readout, delay, kspace_centre
+            t1, m0, k_fa, flip_angle, esp, ti, n_readout, delay, kspace_center
         )
         assert pred > 0
         np.testing.assert_allclose(pred, expected, rtol=1e-9)
@@ -522,7 +522,7 @@ class TestHIFIFitting:
         )
         extra = {
             key: LINEAR[key]
-            for key in ("ti", "n_readout", "recovery_delay", "kspace_centre")
+            for key in ("ti", "n_readout", "recovery_delay", "kspace_center")
         }
         result = compute_t1_map(dataset, method="hifi", **extra)
         np.testing.assert_allclose(result.t1_map.values.ravel(), t1, rtol=1e-3)
@@ -544,7 +544,7 @@ class TestHIFIFitting:
         )
         extra = {
             key: LINEAR[key]
-            for key in ("ti", "n_readout", "recovery_delay", "kspace_centre")
+            for key in ("ti", "n_readout", "recovery_delay", "kspace_center")
         }
         result = compute_t1_hifi(dataset, **extra)
         np.testing.assert_allclose(result.t1_map.values.ravel(), t1, rtol=1e-3)
@@ -724,7 +724,7 @@ class TestHIFIValidation:
             ("n_readout", 160.5),
             ("n_readout", 0.0),
             ("recovery_delay", -1.0),
-            ("kspace_centre", 1.5),
+            ("kspace_center", 1.5),
         ],
     )
     def test_ir_volume_description_is_validated(self, key: str, value: float) -> None:

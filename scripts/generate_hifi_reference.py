@@ -49,7 +49,7 @@ PROTOCOLS = {
         "ti_ms": [168.0, 1068.0, NAN, NAN, NAN],
         "n_readout": [160.0, 160.0, NAN, NAN, NAN],
         "delay_ms": [0.0, 0.0, NAN, NAN, NAN],
-        "kspace_centre": [0.5, 0.5, NAN, NAN, NAN],
+        "kspace_center": [0.5, 0.5, NAN, NAN, NAN],
     },
     # 1 IR-SPGR + 3 SPGR, centric ordering, with a recovery delay
     "centric_delay": {
@@ -58,7 +58,7 @@ PROTOCOLS = {
         "ti_ms": [450.0, NAN, NAN, NAN],
         "n_readout": [64.0, NAN, NAN, NAN],
         "delay_ms": [150.0, NAN, NAN, NAN],
-        "kspace_centre": [0.0, NAN, NAN, NAN],
+        "kspace_center": [0.0, NAN, NAN, NAN],
     },
 }
 
@@ -87,7 +87,7 @@ def _sepal_signal(
                 protocol["n_readout"][i],
                 k_fa * fa,
                 protocol["delay_ms"][i] / 1e3,
-                protocol["kspace_centre"][i],
+                protocol["kspace_center"][i],
             )
         signal.append(float(value))
     return signal
@@ -100,7 +100,7 @@ def _sepal_fitter(protocol: dict[str, list[float]]) -> HIFI:
         n=np.array(protocol["n_readout"]),
         b=np.array(protocol["flip_angles_deg"]),
         td=np.array(protocol["delay_ms"]) / 1e3,
-        centre=np.array(protocol["kspace_centre"]),
+        centre=np.array(protocol["kspace_center"]),
     )
 
 
