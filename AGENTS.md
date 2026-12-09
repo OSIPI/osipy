@@ -50,6 +50,7 @@ A change is finished when all of these hold. Report any that were skipped or fai
 5. Every new quantity, model, and process is named per the OSIPI lexicons (see [OSIPI naming and units](#osipi-naming-and-units)).
 6. Every source is cited and its license checked **before committing** (see [Sources and Licensing](#sources-and-licensing)).
 7. The diff contains only the change: no files from `scratch/`, `data/`, `site/`, or `test_runs/`.
+8. An independent self-review has been run and its findings resolved (see [Self-Review Before Opening a PR](#self-review-before-opening-a-pr)).
 
 ## Code Rules
 
@@ -138,7 +139,14 @@ References
 
 osipy is Apache-2.0. Anything that enters the repository from elsewhere must be attributed and license-compatible, and that is checked before the commit, not after.
 
-**Cite the source of every method.** An algorithm, equation, model, default value, bound, or tolerance taken from a paper, standard, or other implementation carries a citation in the docstring `References` section (authors, journal, year, DOI) and in the component's `reference` property where it has one. Only cite sources that were actually consulted, and verify the DOI resolves to the paper named; do not reconstruct citations from memory.
+**Cite the source of every method.** An algorithm, equation, model, default value, bound, or tolerance taken from a paper, standard, or other implementation carries a citation in the docstring `References` section (authors, journal, year, DOI) and in the component's `reference` property where it has one. Do not reconstruct citations from memory.
+
+**Verify every citation by reading the source.** A DOI that resolves is not verification. For each citation added or changed, open the source (publisher page, PubMed record, full text, or the cited repository file) and confirm both:
+
+1. **It exists as cited.** Authors, title, journal, year, volume, pages, and DOI match the record that was actually retrieved.
+2. **It applies.** The source contains the specific thing it is cited for: the equation, model, parameter value, bound, tolerance, or claim, in the form used in the code. Read the relevant passage; a matching title or abstract on the same topic is not enough. If the code departs from the source (different parametrisation, units, or assumptions), say so in the docstring.
+
+If the source cannot be accessed, or only its abstract can be read and the abstract does not contain the cited content, do not present the citation as verified: say which citations are unverified and why in the PR description, and leave them for a maintainer to confirm.
 
 **Before committing code, data, or figures derived from an external source:**
 
@@ -171,6 +179,31 @@ Tests are part of the change, written in the same PR as the code.
 - **Numerical code must stay backend-agnostic.** GPU equivalence is covered by `tests/integration/test_gpu_equivalence.py`, which skips without cupy; extend it when adding a new numerical path.
 - Tests are deterministic: seed any random generator.
 - Coverage is measured with `pytest --cov=osipy`; do not lower `fail_under`.
+
+## Self-Review Before Opening a PR
+
+The author of a change is biased toward believing it is correct. Before opening a PR, have the diff reviewed independently, by a reviewer that did not write it and is given the code, not the author's summary or reasoning.
+
+In Claude Code, use the built-in `/code-review` skill. It reviews the diff for correctness bugs and for violations of this file, at the effort level given.
+
+1. **First review**: `/code-review high`, once per PR.
+2. **Citation check**, once per PR: `/code-review` does not open sources. Separately verify every citation and attribution added or changed by reading the source, as described in [Sources and Licensing](#sources-and-licensing).
+3. **Resolve every finding**: fix it, or record in the PR description why it was not acted on. Do not dismiss a finding without checking it against the code.
+4. **Re-run the Definition of Done checks** after applying fixes.
+5. **State in the PR description** that the self-review was run, what it found, and what was changed in response.
+
+Do not use `/code-review max` unless the maintainer asks for it.
+
+### Re-review
+
+One thorough review per PR. A review after fixes is a short follow-up, not a second full pass:
+
+- **When**: only if the fixes changed behavior (numerics, validation, public API, quality criteria). Wording, docstring, formatting, and test-only fixes need no re-review; the Definition of Done checks cover them.
+- **How**: `/code-review low`, looking only at what changed since the first review: is each earlier finding resolved, and did the fixes introduce a new defect?
+- **Not repeated**: the citation check, license checks, and lexicon lookups, unless a citation or attribution itself changed.
+- **Stop after one follow-up.** If it still finds a blocking defect, fix it and state that in the PR description instead of starting a third round.
+
+Without Claude Code, do the equivalent: a fresh reviewer (another agent or person, or the author in a separate sitting) reads the full diff once, and only the fixes on a second look.
 
 ## Documentation
 
