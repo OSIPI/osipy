@@ -61,7 +61,7 @@ The MVP goal is a working library that processes DCE-MRI, DSC-MRI, ASL, and IVIM
 
 ### In Scope — Core Functionality
 
-- ✅ DCE-MRI: T1 mapping (VFA, Look-Locker), signal-to-concentration, 5 PK models (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM)
+- ✅ DCE-MRI: T1 mapping (VFA, Look-Locker, DESPOT1-HIFI), signal-to-concentration, 5 PK models (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM)
 - ✅ DSC-MRI: Signal-to-deltaR2*, 3 SVD deconvolution variants (sSVD, cSVD, oSVD), Tikhonov regularization, BSW and bidirectional leakage correction, bolus arrival detection, CBV/CBF/MTT maps
 - ✅ ASL: pCASL/PASL/CASL quantification, multi-PLD with ATT estimation, M0 calibration
 - ✅ IVIM: Segmented, simultaneous, and Bayesian bi-exponential fitting
@@ -267,6 +267,7 @@ def my_numerical_function(data, aif):
 |---------|-------------|
 | T1 mapping (VFA) | Variable Flip Angle T1 estimation |
 | T1 mapping (Look-Locker) | Look-Locker T1 estimation |
+| T1 mapping (DESPOT1-HIFI) | Joint T1 and flip angle scale (relative B1+) estimation from SPGR + IR-SPGR; Python API |
 | Signal-to-concentration | Convert signal intensity to contrast agent concentration |
 | Standard Tofts model | Ktrans, ve fitting |
 | Extended Tofts model | Ktrans, ve, vp fitting |
@@ -565,7 +566,7 @@ Functions raise exceptions for structural errors. Individual voxel fitting failu
 
 **Goal**: Implement all four modality analysis pipelines.
 
-- ✅ DCE: T1 mapping (VFA, Look-Locker), signal-to-concentration, 5 PK models (incl. 2CUM), arterial delay fitting
+- ✅ DCE: T1 mapping (VFA, Look-Locker, DESPOT1-HIFI), signal-to-concentration, 5 PK models (incl. 2CUM), arterial delay fitting
 - ✅ DSC: Signal-to-deltaR2*, 3 SVD variants + Tikhonov, BSW + bidirectional leakage, bolus arrival detection, perfusion maps, normalization
 - ✅ ASL: pCASL/PASL/CASL quantification, multi-PLD, M0 calibration
 - ✅ IVIM: Segmented, simultaneous, and Bayesian fitting
@@ -606,7 +607,7 @@ Functions raise exceptions for structural errors. Individual voxel fitting failu
 - **Hematocrit correction**: Adjust AIF for hematocrit (~42% underestimation without)
 - **DSC clinical metrics**: PSR (percent signal recovery), rCBV normalization
 - **DICOM 4D sorting**: Robust temporal sorting when metadata tags are missing
-- **B1 map correction**: Improve VFA T1 mapping accuracy
+- **B1 map correction**: Improve VFA T1 mapping accuracy. Joint estimation of the flip angle scale is available through DESPOT1-HIFI; still open: applying an externally measured B1 map, propagating the flip angle scale into signal-to-concentration conversion, and CLI/pipeline selection of DESPOT1-HIFI
 
 ### Advanced Features (P3)
 

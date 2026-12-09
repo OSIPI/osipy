@@ -73,6 +73,7 @@ from osipy.dce.models import (
     register_model,
 )
 from osipy.dce.t1_mapping import (
+    compute_t1_hifi,
     compute_t1_look_locker,
     compute_t1_map,
     compute_t1_vfa,
@@ -99,6 +100,7 @@ __all__ = [
     "ToftsParams",
     "TwoCompartmentModel",
     "TwoCompartmentParams",
+    "compute_t1_hifi",
     "compute_t1_look_locker",
     # T1 mapping
     "compute_t1_map",

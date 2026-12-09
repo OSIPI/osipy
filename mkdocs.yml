@@ -149,6 +149,8 @@ nav:
     - Export & Visualization:
       - Export BIDS: how-to/export-bids.md
       - Visualize Maps: how-to/visualize-parameter-maps.md
+    - T1 Mapping:
+      - Map T1 with Flip Angle Correction: how-to/map-t1-with-despot1-hifi.md
     - Model Fitting:
       - Compare Models: how-to/fit-multiple-models.md
       - Handle Failures: how-to/handle-fitting-failures.md
@@ -169,6 +171,7 @@ nav:
       - xp Abstraction Pattern: explanation/xp-abstraction.md
       - OSIPI Standards: explanation/osipi-standards.md
     - MRI Physics:
+      - T1 Mapping and Flip Angle Correction: explanation/t1-mapping.md
       - Pharmacokinetic Models: explanation/pharmacokinetic-models.md
       - ASL Physics: explanation/asl-physics.md
       - IVIM Theory: explanation/ivim-theory.md

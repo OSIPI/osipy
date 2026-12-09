@@ -274,8 +274,8 @@ The most coupled modality — uses shared Fitting (LM optimizer), AIF (populatio
     # osipy/dce/
 
     # T1 mapping
-    def compute_t1_map(dataset, method="vfa"):
-        """Compute T1 map from VFA or Look-Locker data."""
+    def compute_t1_map(dataset, method="vfa", **kwargs):
+        """Compute T1 map from VFA, Look-Locker or DESPOT1-HIFI data."""
 
     # Signal conversion
     def signal_to_concentration(signal, t1_map, acquisition_params, t1_blood=1440.0, method="spgr"):
@@ -468,6 +468,7 @@ FittableModel protocol (common/models/fittable)
     ├── BoundDCEModel — fixes time + AIF
     ├── BoundSPGRModel — fixes flip angles + TR (VFA T1 mapping)
     ├── BoundLookLockerModel — fixes inversion times (Look-Locker T1 mapping)
+    ├── BoundHIFIModel — fixes the per-volume SPGR / IR-SPGR acquisition (DESPOT1-HIFI)
     ├── BoundIVIMModel — fixes b-values, analytical Jacobian
     ├── BoundASLModel — fixes PLDs + labeling params
     ├── BoundDSCModel — fixes AIF + time, pre-computes SVD

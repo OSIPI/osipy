@@ -19,3 +19,11 @@ class TestT1Registry:
     def test_list_sorted(self):
         result = list_t1_methods()
         assert result == sorted(result)
+
+    def test_builtin_methods_registered(self):
+        assert {"hifi", "look_locker", "vfa"} <= set(list_t1_methods())
+
+    def test_hifi_resolves_to_compute_t1_hifi(self):
+        from osipy.dce.t1_mapping.hifi import compute_t1_hifi
+
+        assert get_t1_method("hifi") is compute_t1_hifi

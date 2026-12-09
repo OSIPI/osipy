@@ -18,6 +18,10 @@
 - [Export BIDS Results](export-bids.md) — Save results in BIDS derivatives format.
 - [Visualize Parameter Maps](visualize-parameter-maps.md) — Create parameter map visualizations.
 
+## T1 Mapping
+
+- [Map T1 with Flip Angle Correction](map-t1-with-despot1-hifi.md) — Estimate T1 and relative B1+ jointly with DESPOT1-HIFI.
+
 ## Model Fitting
 
 - [Compare Multiple Models](fit-multiple-models.md) — Fit and compare different DCE models.
