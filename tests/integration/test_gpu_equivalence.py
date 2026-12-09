@@ -191,7 +191,7 @@ class TestDCEHIFIGPUEquivalence:
             "ti": np.array([168.0, 1068.0, nan, nan, nan]),
             "n_readout": np.array([160.0, 160.0, nan, nan, nan]),
             "recovery_delay": np.array([0.0, 0.0, nan, nan, nan]),
-            "kspace_centre": np.array([0.5, 0.5, nan, nan, nan]),
+            "kspace_center": np.array([0.5, 0.5, nan, nan, nan]),
         }
         rng = np.random.default_rng(161)
         shape = (8, 8, 2)
@@ -210,7 +210,7 @@ class TestDCEHIFIGPUEquivalence:
             ti=protocol["ti"],
             n_readout=protocol["n_readout"],
             recovery_delay=protocol["recovery_delay"],
-            kspace_centre=protocol["kspace_centre"],
+            kspace_center=protocol["kspace_center"],
         )
         signal = model.predict_array_batch(truth, np)
         signal = np.abs(signal + rng.normal(0.0, 2.0, signal.shape))

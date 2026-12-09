@@ -22,9 +22,9 @@ Every per-volume argument has one entry per volume, in the order of the fourth d
 | `ti` | Delay from the inversion pulse to the **first** readout excitation, ms | `NaN` |
 | `n_readout` | Readout excitations per inversion | `NaN` |
 | `recovery_delay` | Delay from the end of the readout train to the next inversion, ms | `NaN` |
-| `kspace_centre` | Position in the readout train where the centre of k-space is read, as a fraction: `0` centric, `0.5` linear | `NaN` |
+| `kspace_center` | Position in the readout train where the center of k-space is read, as a fraction: `0` centric, `0.5` linear | `NaN` |
 
-`ti` may differ from the inversion time shown on the scanner console. If your sequence reports the time to the centre of k-space, subtract the part of the readout train played before it (`kspace_centre * n_readout * tr`). Check the sequence documentation for how its inversion time is defined.
+`ti` may differ from the inversion time shown on the scanner console. If your sequence reports the time to the center of k-space, subtract the part of the readout train played before it (`kspace_center * n_readout * tr`). Check the sequence documentation for how its inversion time is defined.
 
 ## Run the fit
 
@@ -42,7 +42,7 @@ result = compute_t1_hifi(
     ti=[168, 1068, nan, nan, nan],
     n_readout=[160, 160, nan, nan, nan],
     recovery_delay=[0, 0, nan, nan, nan],
-    kspace_centre=[0.5, 0.5, nan, nan, nan],
+    kspace_center=[0.5, 0.5, nan, nan, nan],
     mask=brain_mask,  # optional
 )
 
@@ -63,7 +63,7 @@ result = compute_t1_map(
     ti=[168, 1068, nan, nan, nan],
     n_readout=[160, 160, nan, nan, nan],
     recovery_delay=[0, 0, nan, nan, nan],
-    kspace_centre=[0.5, 0.5, nan, nan, nan],
+    kspace_center=[0.5, 0.5, nan, nan, nan],
 )
 ```
 
@@ -83,7 +83,7 @@ config = DCEPipelineConfig(
         ti=[168, 1068, None, None, None],
         n_readout=[160, 160, None, None, None],
         recovery_delay=[0, 0, None, None, None],
-        kspace_centre=[0.5, 0.5, None, None, None],
+        kspace_center=[0.5, 0.5, None, None, None],
     ),
     acquisition_params=dynamic_params,  # TR and flip angle of the dynamic series
 )
@@ -104,7 +104,7 @@ pipeline:
     ti: [168, 1068, null, null, null]
     n_readout: [160, 160, null, null, null]
     recovery_delay: [0, 0, null, null, null]
-    kspace_centre: [0.5, 0.5, null, null, null]
+    kspace_center: [0.5, 0.5, null, null, null]
   acquisition:
     tr: 4.0             # dynamic series
     flip_angles: [12]   # dynamic series
@@ -144,5 +144,5 @@ result = compute_t1_hifi(
 |---------|--------------|
 | `DataValidationError: k_fa cannot be estimated from SPGR volumes alone` | No IR-SPGR volume was marked: every `ti` entry is `NaN`. |
 | `DataValidationError: IR-SPGR readout flip angles must be below 90 degrees` | The IR-SPGR model needs a readout flip angle below 90 degrees. |
-| Biased T1 and `k_fa` across the whole image | `ti` given to the centre of k-space instead of the first readout pulse, or volumes on different intensity scales. |
+| Biased T1 and `k_fa` across the whole image | `ti` given to the center of k-space instead of the first readout pulse, or volumes on different intensity scales. |
 | Noisy or bimodal T1 at long T1 | The protocol does not determine T1 and `k_fa` separately; see the [explanation](../explanation/t1-mapping.md#limits-of-the-fit). |

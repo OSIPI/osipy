@@ -1081,7 +1081,7 @@ class TestHIFIConfig:
             ti: [168, 1068, null, null, null]
             n_readout: [160, 160, null, null, null]
             recovery_delay: [0, 0, null, null, null]
-            kspace_centre: [0.5, 0.5, null, null, null]
+            kspace_center: [0.5, 0.5, null, null, null]
     """
 
     def test_every_registered_t1_method_has_a_config(self) -> None:

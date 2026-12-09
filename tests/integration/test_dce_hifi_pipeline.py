@@ -38,7 +38,7 @@ HIFI_PROTOCOL: dict[str, Any] = {
     "ti": [168.0, 1068.0, None, None, None],
     "n_readout": [160.0, 160.0, None, None, None],
     "recovery_delay": [0.0, 0.0, None, None, None],
-    "kspace_centre": [0.5, 0.5, None, None, None],
+    "kspace_center": [0.5, 0.5, None, None, None],
 }
 DYNAMIC_TR = 4.0  # ms
 DYNAMIC_FLIP_ANGLE = 12.0  # degrees
@@ -62,7 +62,7 @@ def phantom() -> dict[str, Any]:
         ti=HIFI_PROTOCOL["ti"],
         n_readout=HIFI_PROTOCOL["n_readout"],
         recovery_delay=HIFI_PROTOCOL["recovery_delay"],
-        kspace_centre=HIFI_PROTOCOL["kspace_centre"],
+        kspace_center=HIFI_PROTOCOL["kspace_center"],
     )
     truth = np.stack([t1.ravel(), np.full(n_voxels, 5000.0), k_fa.ravel()])
     t1_stack = model.predict_array_batch(truth, np).T.reshape(*shape, 5)

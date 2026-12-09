@@ -34,17 +34,17 @@ The IR-SPGR signal has no linear form, so the joint fit is nonlinear. osipy uses
 
 An IR-SPGR acquisition repeats a cycle: inversion, a delay, a train of small-flip-angle readout excitations, and a recovery delay. osipy describes that cycle explicitly instead of assuming full recovery between inversions or an instantaneous readout:
 
-- during the readout train the magnetization relaxes towards a driven equilibrium with a shortened apparent relaxation time, both of which depend on the actual flip angle;
+- during the readout train the magnetization relaxes toward a driven equilibrium with a shortened apparent relaxation time, both of which depend on the actual flip angle;
 - the magnetization at the start of each train is the one that repeats from cycle to cycle;
-- the signal is taken at the point in the train where the centre of k-space is read.
+- the signal is taken at the point in the train where the center of k-space is read.
 
 The expression is adapted from SEPAL (M. Thrippleton, University of Edinburgh), which attributes the readout-train treatment to Deichmann et al. (2000). It assumes ideal inversion and ideal spoiling. It is not one of the IR-SPGR models listed in OSIPI CAPLEX, and CAPLEX has no entry for DESPOT1-HIFI or for $k_{fa}$; the docstrings state the nearest lexicon entries and where the code departs from them.
 
-One consequence of modelling the train: the inversion delay osipy expects runs to the **first** readout pulse, while CAPLEX and most scanner consoles define inversion time to the centre of k-space. The two agree only for centric ordering.
+One consequence of modeling the train: the inversion delay osipy expects runs to the **first** readout pulse, while CAPLEX and most scanner consoles define inversion time to the center of k-space. The two agree only for centric ordering.
 
 ## Limits of the fit
 
-**Magnitude data and local minima.** The model is fitted to magnitude images. When the magnetization of an IR-SPGR volume is still negative at the centre of k-space, taking the magnitude folds the signal and the cost function can have more than one minimum. Starting from $k_{fa} = 1$, the fit can then settle on a wrong T1 that still passes the quality mask. This is a property of the single-start approach, not of osipy's optimizer: SEPAL returns wrong values for nearly the same voxels on the same data. It was not observed on the test protocols in which the IR-SPGR signal has recovered past zero by the centre of k-space.
+**Magnitude data and local minima.** The model is fitted to magnitude images. When the magnetization of an IR-SPGR volume is still negative at the center of k-space, taking the magnitude folds the signal and the cost function can have more than one minimum. Starting from $k_{fa} = 1$, the fit can then settle on a wrong T1 that still passes the quality mask. This is a property of the single-start approach, not of osipy's optimizer: SEPAL returns wrong values for nearly the same voxels on the same data. It was not observed on the test protocols in which the IR-SPGR signal has recovered past zero by the center of k-space.
 
 **Protocol conditioning.** How well T1 and $k_{fa}$ are separated depends on the protocol. A single IR-SPGR volume with a short inversion delay determines long T1 values poorly, and a protocol with as many volumes as parameters can have several exact solutions. Noise then produces large T1 scatter even though every fit converges.
 

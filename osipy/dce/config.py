@@ -152,10 +152,10 @@ class HIFIConfig(MethodConfig):
         ),
         examples=[[0, 0, None, None, None]],
     )
-    kspace_centre: list[float | None] | None = Field(
+    kspace_center: list[float | None] | None = Field(
         None,
         description=(
-            "position of the k-space centre in the readout train as a fraction "
+            "position of the k-space center in the readout train as a fraction "
             "(0 centric, 0.5 linear), per volume; null for SPGR"
         ),
         examples=[[0.5, 0.5, None, None, None]],
@@ -177,7 +177,7 @@ class HIFIConfig(MethodConfig):
                 "ti",
                 "n_readout",
                 "recovery_delay",
-                "kspace_centre",
+                "kspace_center",
             )
             if isinstance(value := getattr(self, name), list)
         }
