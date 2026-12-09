@@ -371,7 +371,9 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
     # DICOM directories with no VFA companion.
     discovered = _discover_dce_dicom(data_path)
 
-    if discovered is not None:
+    # T1 volumes given explicitly take the generic route: the discovered VFA
+    # series must not replace them.
+    if discovered is not None and config.data.t1_data is None:
         _run_dce_from_dicom(config, mc, discovered, data_path, output_dir)
         return
 
@@ -387,31 +389,41 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
         if loaded is not None:
             from osipy.common.parameter_map import ParameterMap
 
-            t1_data, _ = loaded
+            t1_values, _ = loaded
             t1_map = ParameterMap(
                 name="T1",
                 symbol="T1",
                 units="ms",
-                values=t1_data,
+                values=t1_values,
                 affine=affine,
             )
 
     # Load optional T1 mapping volumes, fitted by the configured T1 method.
+    # The dynamic flip angle and TR live in the acquisition block, so the T1
+    # volumes must be described by the T1 method's own config.
+    from osipy.common.exceptions import DataValidationError
+
+    t1_cfg = mc.t1_mapping_method  # type: ignore[attr-defined]
+    describes_volumes = "flip_angles" in type(t1_cfg).model_fields
     t1_data: NDArray[np.floating[Any]] | None = None
     if config.data.t1_data is not None:
-        from osipy.common.exceptions import DataValidationError
-
         if t1_map is not None:
             msg = "Set either data.t1_map or data.t1_data, not both"
             raise DataValidationError(msg)
-        t1_cfg = mc.t1_mapping_method  # type: ignore[attr-defined]
-        # The dynamic flip angle and TR live in the acquisition block, so the
-        # T1 volumes must be described by the T1 method's own config.
-        if getattr(t1_cfg, "flip_angles", None) is None:
+        if not describes_volumes:
             msg = (
                 f"data.t1_data requires a T1 mapping method whose config "
-                f"describes the T1 volumes (flip_angles); '{t1_cfg.method}' "
-                f"does not. Use method: hifi, or supply data.t1_map."
+                f"describes the T1 volumes; '{t1_cfg.method}' does not. "
+                f"Use method: hifi, or supply data.t1_map."
+            )
+            raise DataValidationError(msg)
+        missing = [
+            name for name in ("flip_angles", "tr") if getattr(t1_cfg, name) is None
+        ]
+        if missing:
+            msg = (
+                f"t1_mapping_method '{t1_cfg.method}' needs "
+                f"{' and '.join(missing)} set to fit data.t1_data"
             )
             raise DataValidationError(msg)
         loaded_t1 = _load_nifti_array(config.data.t1_data, base_dir)
@@ -419,6 +431,13 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
             msg = f"data.t1_data not found: {config.data.t1_data}"
             raise DataValidationError(msg)
         t1_data, _ = loaded_t1
+    elif describes_volumes and t1_map is None:
+        # Selected, but nothing to fit: do not silently skip T1 mapping.
+        msg = (
+            f"t1_mapping_method '{t1_cfg.method}' needs the T1 volumes in "
+            f"data.t1_data (or a pre-computed data.t1_map)"
+        )
+        raise DataValidationError(msg)
 
     # Build acquisition params.
     # Prefer DICOM-detected TR / flip angle over config values; the config
@@ -509,9 +528,12 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
     )
     # Maps produced by the T1 mapping step (not a user-supplied T1 map).
     if t1_data is not None:
-        t1_outputs = {"T1": result.t1_map}
+        from dataclasses import replace
+
+        # The T1 stack was passed as an array; give its maps the image affine.
+        t1_outputs = {"T1": replace(result.t1_map, affine=affine)}
         if result.b1_map is not None:
-            t1_outputs[result.b1_map.name] = result.b1_map
+            t1_outputs[result.b1_map.name] = replace(result.b1_map, affine=affine)
         _save_results(t1_outputs, None, output_dir, affine)
 
 

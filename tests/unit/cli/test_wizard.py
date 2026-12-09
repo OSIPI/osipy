@@ -881,3 +881,31 @@ class TestRunWizard:
             mock_stdin.isatty.return_value = False
             with pytest.raises(SystemExit):
                 run_wizard()
+
+
+class TestUnpromptedSettingsNote:
+    """Settings the wizard cannot ask for are pointed out, not dropped silently."""
+
+    def test_note_lists_unprompted_fields(self, capsys, monkeypatch) -> None:
+        from osipy.cli import wizard
+        from osipy.dce.config import T1_METHOD_CONFIGS
+
+        monkeypatch.setattr(wizard, "_prompt_choice", lambda *a, **k: "hifi")
+        selection = wizard._collect_method_config(
+            "T1 mapping method:", T1_METHOD_CONFIGS, default="vfa"
+        )
+        assert selection == {"method": "hifi"}
+        out = capsys.readouterr().out
+        assert "edit them in the generated YAML" in out
+        assert "flip_angles" in out
+        assert "ti" in out
+
+    def test_no_note_when_everything_is_prompted(self, capsys, monkeypatch) -> None:
+        from osipy.cli import wizard
+        from osipy.dce.config import T1_METHOD_CONFIGS
+
+        monkeypatch.setattr(wizard, "_prompt_choice", lambda *a, **k: "look_locker")
+        wizard._collect_method_config(
+            "T1 mapping method:", T1_METHOD_CONFIGS, default="vfa"
+        )
+        assert "generated YAML" not in capsys.readouterr().out

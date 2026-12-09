@@ -19,6 +19,8 @@ References
 
 from __future__ import annotations
 
+import inspect
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -37,7 +39,6 @@ from osipy.common.types import Modality
 from osipy.dce import (
     DCEAcquisitionParams,
     DCEFitResult,
-    compute_t1_map,
     signal_to_concentration,
 )
 from osipy.dce.config import (
@@ -48,12 +49,15 @@ from osipy.dce.config import (
     T1_METHOD_CONFIGS,
 )
 from osipy.dce.fitting import fit_model
+from osipy.dce.t1_mapping import get_t1_method
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -303,11 +307,18 @@ class DCEPipeline:
             )
 
         if t1_map is None and t1_data is not None:
-            t1_map, estimated_b1 = self._compute_t1_map(t1_data, flip_angles, tr)
+            t1_map, estimated_b1 = self._compute_t1_map(t1_data, flip_angles, tr, mask)
             # A flip angle scale estimated together with T1 must be used with
             # it; a caller-supplied map takes precedence.
             if b1_map is None:
                 b1_map = estimated_b1
+            elif estimated_b1 is None:
+                logger.warning(
+                    "b1_map is applied to the dynamic flip angle only: the '%s' "
+                    "T1 mapping method does not use it, so T1 was fitted with "
+                    "the prescribed flip angles",
+                    self.config.t1_config_obj.method,
+                )
 
         if progress_callback:
             progress_callback("T1 Mapping", 1.0)
@@ -399,6 +410,7 @@ class DCEPipeline:
         t1_data: PerfusionDataset | NDArray[np.floating[Any]],
         flip_angles: NDArray[np.floating[Any]] | None,
         tr: float | None,
+        mask: NDArray[np.bool_] | None = None,
     ) -> tuple[ParameterMap, ParameterMap | None]:
         """Compute T1 map from input data.
 
@@ -439,21 +451,33 @@ class DCEPipeline:
 
         # Every other registered method: the config's knobs are the method's
         # keyword arguments (unset knobs are left to the method's defaults).
-        if not isinstance(t1_data, PerfusionDataset):
-            acq_kwargs: dict[str, Any] = {}
-            if tr is not None:
-                acq_kwargs["tr"] = tr
-            if flip_angles is not None:
-                acq_kwargs["flip_angles"] = [float(fa) for fa in flip_angles]
-            t1_data = PerfusionDataset(
-                data=signal,
-                affine=affine,
-                modality=Modality.DCE,
-                time_points=np.arange(signal.shape[-1], dtype=np.float64),
-                acquisition_params=DCEAcquisitionParams(**acq_kwargs),
-            )
+        # Arguments of run() fill in what the config leaves unset, for the
+        # keywords the method accepts.
+        t1_func = get_t1_method(t1_cfg.method)
+        accepted = inspect.signature(t1_func).parameters
         knobs = {k: v for k, v in config_params(t1_cfg).items() if v is not None}
-        result = compute_t1_map(t1_data, method=t1_cfg.method, **knobs)
+        run_args = {
+            "flip_angles": None
+            if flip_angles is None
+            else [float(fa) for fa in flip_angles],
+            "tr": tr,
+            "mask": mask,
+        }
+        for name, value in run_args.items():
+            if value is not None and name in accepted:
+                knobs.setdefault(name, value)
+
+        if isinstance(t1_data, PerfusionDataset):
+            result = t1_func(t1_data, **knobs)
+        elif "signal" in accepted:
+            result = t1_func(signal=signal, **knobs)
+        else:
+            # An array carries no acquisition timing; do not invent it.
+            msg = (
+                f"T1 mapping method '{t1_cfg.method}' needs a PerfusionDataset "
+                f"as t1_data, not an array"
+            )
+            raise DataValidationError(msg)
         t1_map = ParameterMap(
             name="T1",
             symbol="T1",

@@ -18,9 +18,10 @@ import pytest
 from osipy.cli.config import PipelineConfig
 from osipy.cli.runner import _run_dce_from_dicom, run_pipeline
 from osipy.common.aif import ParkerAIF
+from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
 from osipy.common.parameter_map import ParameterMap
-from osipy.common.types import DCEAcquisitionParams
+from osipy.common.types import DCEAcquisitionParams, Modality
 from osipy.common.validation.comparison import DEFAULT_TOLERANCES
 from osipy.dce.config import HIFIConfig
 from osipy.dce.t1_mapping.binding import BoundHIFIModel
@@ -233,6 +234,86 @@ class TestHIFIPipeline:
         )
         np.testing.assert_allclose(result.b1_map.values, phantom["k_fa"], rtol=1e-3)
 
+    def test_run_arguments_fill_in_for_a_dataset(self, phantom: dict[str, Any]) -> None:
+        """flip_angles/tr passed to run() are used for dataset input too."""
+        protocol = {
+            key: value
+            for key, value in HIFI_PROTOCOL.items()
+            if key not in ("flip_angles", "tr")
+        }
+        config = DCEPipelineConfig(
+            model="tofts",
+            t1_mapping_method=HIFIConfig(**protocol),
+            acquisition_params=_acquisition(),
+        )
+        dataset = PerfusionDataset(
+            data=phantom["t1_stack"],
+            affine=np.eye(4),
+            modality=Modality.DCE,
+            time_points=np.arange(5, dtype=np.float64),
+        )
+        result = DCEPipeline(config).run(
+            dce_data=phantom["dynamic"],
+            time=phantom["time"],
+            t1_data=dataset,
+            flip_angles=np.array(HIFI_PROTOCOL["flip_angles"]),
+            tr=HIFI_PROTOCOL["tr"],
+        )
+        np.testing.assert_allclose(result.b1_map.values, phantom["k_fa"], rtol=1e-3)
+
+    def test_mask_limits_the_t1_fit(self, phantom: dict[str, Any]) -> None:
+        mask = np.zeros(phantom["k_fa"].shape, dtype=bool)
+        mask[:2] = True
+        config = DCEPipelineConfig(
+            model="tofts",
+            t1_mapping_method=HIFIConfig(**HIFI_PROTOCOL),
+            acquisition_params=_acquisition(),
+        )
+        result = DCEPipeline(config).run(
+            dce_data=phantom["dynamic"],
+            time=phantom["time"],
+            t1_data=phantom["t1_stack"],
+            mask=mask,
+        )
+        assert np.isnan(result.t1_map.values[~mask]).all()
+        np.testing.assert_allclose(
+            result.t1_map.values[mask], phantom["t1"][mask], rtol=1e-3
+        )
+
+    def test_array_input_is_refused_for_a_method_that_needs_timing(
+        self, phantom: dict[str, Any]
+    ) -> None:
+        """Look-Locker inversion times are never invented for an array."""
+        config = DCEPipelineConfig(
+            model="tofts",
+            t1_mapping_method="look_locker",
+            acquisition_params=_acquisition(),
+        )
+        with pytest.raises(DataValidationError, match="needs a PerfusionDataset"):
+            DCEPipeline(config).run(
+                dce_data=phantom["dynamic"],
+                time=phantom["time"],
+                t1_data=phantom["t1_stack"],
+            )
+
+    def test_supplied_scale_with_vfa_warns(
+        self, phantom: dict[str, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """VFA does not use the scale, so T1 and the dynamic are inconsistent."""
+        config = DCEPipelineConfig(
+            model="tofts", t1_mapping_method="vfa", acquisition_params=_acquisition()
+        )
+        with caplog.at_level("WARNING", logger="osipy.pipeline.dce_pipeline"):
+            DCEPipeline(config).run(
+                dce_data=phantom["dynamic"],
+                time=phantom["time"],
+                t1_data=phantom["t1_stack"][..., 2:],
+                flip_angles=np.array([2.0, 5.0, 12.0]),
+                tr=5.4,
+                b1_map=phantom["k_fa"],
+            )
+        assert "dynamic flip angle only" in caplog.text
+
 
 class TestHIFICli:
     """YAML/CLI path: data.t1_data + t1_mapping_method.method = hifi."""
@@ -279,10 +360,14 @@ class TestHIFICli:
         )
         run_pipeline(config, data_path, output_dir=out)
 
-        k_fa = nib.load(out / "k_fa.nii.gz").get_fdata()
-        t1 = nib.load(out / "t1.nii.gz").get_fdata()
-        np.testing.assert_allclose(k_fa, phantom["k_fa"], rtol=1e-3)
-        np.testing.assert_allclose(t1, phantom["t1"], rtol=1e-3)
+        k_fa_image = nib.load(out / "k_fa.nii.gz")
+        t1_image = nib.load(out / "t1.nii.gz")
+        np.testing.assert_allclose(k_fa_image.get_fdata(), phantom["k_fa"], rtol=1e-3)
+        np.testing.assert_allclose(t1_image.get_fdata(), phantom["t1"], rtol=1e-3)
+        # The maps overlay on the input images.
+        input_affine = nib.load(data_path).affine
+        np.testing.assert_allclose(k_fa_image.affine, input_affine)
+        np.testing.assert_allclose(t1_image.affine, input_affine)
         assert (out / "ktrans.nii.gz").exists()
 
     def test_t1_data_needs_a_method_that_describes_it(
@@ -318,6 +403,43 @@ class TestHIFICli:
         )
         with pytest.raises(DataValidationError, match="not found"):
             run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_hifi_without_t1_data_does_not_skip_t1_mapping(
+        self, tmp_path: Path, phantom: dict[str, Any]
+    ) -> None:
+        data_path = self._write_inputs(tmp_path, phantom)
+        for t1_method in ({"method": "hifi", **HIFI_PROTOCOL}, {"method": "hifi"}):
+            config = self._config(t1_method)
+            with pytest.raises(DataValidationError, match=r"needs the T1 volumes"):
+                run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_hifi_with_t1_data_needs_flip_angles_and_tr(
+        self, tmp_path: Path, phantom: dict[str, Any]
+    ) -> None:
+        data_path = self._write_inputs(tmp_path, phantom)
+        protocol = {k: v for k, v in HIFI_PROTOCOL.items() if k != "tr"}
+        config = self._config({"method": "hifi", **protocol}, t1_data="t1_stack.nii.gz")
+        with pytest.raises(DataValidationError, match="needs tr set"):
+            run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_t1_data_bypasses_dicom_vfa_discovery(
+        self, tmp_path: Path, phantom: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Explicit T1 volumes are not replaced by discovered VFA series."""
+        from osipy.cli import runner
+
+        def _fail(*args: Any, **kwargs: Any) -> None:
+            msg = "DICOM VFA route taken despite data.t1_data"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(runner, "_discover_dce_dicom", lambda path: ([], None))
+        monkeypatch.setattr(runner, "_run_dce_from_dicom", _fail)
+        data_path = self._write_inputs(tmp_path, phantom)
+        config = self._config(
+            {"method": "hifi", **HIFI_PROTOCOL}, t1_data="t1_stack.nii.gz"
+        )
+        run_pipeline(config, data_path, output_dir=tmp_path / "out")
+        assert (tmp_path / "out" / "k_fa.nii.gz").exists()
 
     def test_dicom_discovery_refuses_non_vfa_method(self, tmp_path: Path) -> None:
         """A hifi selection is not silently replaced by VFA on the DICOM path."""

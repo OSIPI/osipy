@@ -290,6 +290,7 @@ def _collect_method_config(
     names = sorted(configs)
     chosen = _prompt_choice(label, names, default=default)
     selection: dict[str, Any] = {discriminator: chosen}
+    unprompted: list[str] = []
     for fname, finfo in configs[chosen].model_fields.items():
         if fname == discriminator:
             continue
@@ -297,11 +298,17 @@ def _collect_method_config(
         # bounds / initial_guess dicts): they have no sensible inline prompt,
         # so leave them at the config default and let the user edit the YAML.
         if finfo.default is None or isinstance(finfo.default, (dict, list)):
+            unprompted.append(fname)
             continue
         selection[fname] = _prompt_value(
             finfo.description or fname,
             default=finfo.default,
             expected_type=type(finfo.default),
+        )
+    if unprompted:
+        print(
+            f"  Note: '{chosen}' has settings this wizard does not ask for; "
+            f"edit them in the generated YAML: {', '.join(unprompted)}"
         )
     return selection
 
