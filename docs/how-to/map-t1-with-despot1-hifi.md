@@ -4,10 +4,6 @@ Estimate T1 together with the flip angle scale `k_fa` (actual / nominal flip ang
 
 For why you would use this instead of plain VFA, and what its limits are, see [T1 Mapping and Flip Angle Correction](../explanation/t1-mapping.md).
 
-!!! note "Python API only"
-
-    DESPOT1-HIFI is available through `compute_t1_hifi` and `compute_t1_map(method="hifi")`. It is not yet selectable in the YAML/CLI pipeline config, and `DCEPipeline` does not yet apply `k_fa` in signal-to-concentration conversion.
-
 ## Prepare the data
 
 Stack every SPGR and IR-SPGR volume along the fourth dimension, in any order. The volumes must be:
@@ -70,6 +66,53 @@ result = compute_t1_map(
     kspace_centre=[0.5, 0.5, nan, nan, nan],
 )
 ```
+
+## Use it in the DCE pipeline
+
+Select the method in the pipeline config and pass the T1 volumes as `t1_data`. The pipeline applies the estimated `k_fa` to the dynamic flip angle when it converts signal to concentration, and returns it as `result.b1_map`.
+
+```python
+from osipy.dce.config import HIFIConfig
+from osipy.pipeline import DCEPipeline, DCEPipelineConfig
+
+config = DCEPipelineConfig(
+    model="extended_tofts",
+    t1_mapping_method=HIFIConfig(
+        flip_angles=[5, 5, 2, 5, 12],
+        tr=5.4,
+        ti=[168, 1068, None, None, None],
+        n_readout=[160, 160, None, None, None],
+        recovery_delay=[0, 0, None, None, None],
+        kspace_centre=[0.5, 0.5, None, None, None],
+    ),
+    acquisition_params=dynamic_params,  # TR and flip angle of the dynamic series
+)
+result = DCEPipeline(config).run(dce_data=dynamic, time=time, t1_data=stack)
+```
+
+From the command line, give the stack as a 4D NIfTI in `data.t1_data` and use `null` for SPGR volumes:
+
+```yaml
+modality: dce
+data:
+  t1_data: t1_stack.nii.gz
+pipeline:
+  t1_mapping_method:
+    method: hifi
+    flip_angles: [5, 5, 2, 5, 12]
+    tr: 5.4
+    ti: [168, 1068, null, null, null]
+    n_readout: [160, 160, null, null, null]
+    recovery_delay: [0, 0, null, null, null]
+    kspace_centre: [0.5, 0.5, null, null, null]
+  acquisition:
+    tr: 4.0             # dynamic series
+    flip_angles: [12]   # dynamic series
+```
+
+The run also writes `t1.nii.gz` and `k_fa.nii.gz`. This assumes the T1 volumes and the dynamic series share a transmit calibration. DICOM discovery does not find IR-SPGR series, so convert the T1 volumes to NIfTI first.
+
+To apply a B1+ map measured another way, pass it to the pipeline as `b1_map=` (actual / nominal flip angle per voxel); it takes precedence over an estimated one.
 
 ## Check the result
 

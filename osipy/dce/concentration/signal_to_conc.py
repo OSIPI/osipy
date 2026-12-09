@@ -61,10 +61,14 @@ def _convert_spgr(
     # signal: (nx, ny, nz, nt), s0: (nx, ny, nz)
     ratio = signal / (s0[..., xp.newaxis] + 1e-10)  # (nx, ny, nz, nt)
 
+    # cos_a is a scalar, or a per-voxel map (nx, ny, nz) when the flip angle
+    # is corrected for B1+.
+    cos_a_t = cos_a[..., xp.newaxis] if xp.ndim(cos_a) else cos_a
+
     # Solve for E1(t) for all time points simultaneously
     # E1_t = (ratio - A) / (ratio * cos_a - A)
     numerator = ratio - a_factor[..., xp.newaxis]
-    denominator = ratio * cos_a - a_factor[..., xp.newaxis]
+    denominator = ratio * cos_a_t - a_factor[..., xp.newaxis]
     e1_t = numerator / (denominator + 1e-10)
 
     # Ensure E1 is in valid range
@@ -116,6 +120,7 @@ def signal_to_concentration(
     t1_map: ParameterMap | None,
     acquisition_params: DCEAcquisitionParams,
     method: str = "spgr",
+    b1_map: "ParameterMap | NDArray[np.floating[Any]] | None" = None,
 ) -> "NDArray[np.floating[Any]]":
     """Convert DCE signal intensity to indicator concentration (OSIPI: P.SC1.001).
 
@@ -136,6 +141,16 @@ def signal_to_concentration(
         If `t1_map` is None, must include `t1_assumed` field.
     method : str, default="spgr"
         Signal model: 'spgr' (spoiled gradient echo) or 'linear'.
+    b1_map : ParameterMap | NDArray | None
+        Flip angle scale ``k_fa`` (actual / nominal flip angle, i.e. relative
+        B1+) per voxel, shape (x, y, z), for example the ``b1_map`` of a
+        DESPOT1-HIFI result. The actual flip angle used in the SPGR equation
+        is ``k_fa`` times the prescribed one (OSIPI: Q.MS1.007). This assumes
+        the dynamic acquisition and the acquisition that produced the map
+        share a transmit calibration. Voxels where the scale is non-finite or
+        not positive get zero concentration. If None, the prescribed flip
+        angle is used everywhere. CAPLEX has no entry for this quantity. The
+        'linear' model does not depend on the flip angle and ignores it.
 
     Returns
     -------
@@ -252,7 +267,19 @@ def signal_to_concentration(
     t1_pre = xp.where(~xp.isfinite(t1_pre), xp.nan, t1_pre)
 
     # Pre-compute constants for SPGR equation
-    cos_a = float(xp.cos(flip_angle))
+    cos_a: Any
+    if b1_map is None:
+        cos_a = float(xp.cos(flip_angle))
+    else:
+        k_fa = xp.asarray(b1_map.values if isinstance(b1_map, ParameterMap) else b1_map)
+        if k_fa.shape != signal.shape[:3]:
+            msg = (
+                f"b1_map shape {k_fa.shape} must match "
+                f"signal spatial dimensions {signal.shape[:3]}"
+            )
+            raise DataValidationError(msg)
+        k_fa = xp.where(xp.isfinite(k_fa) & (k_fa > 0), k_fa, xp.nan)
+        cos_a = xp.cos(flip_angle * k_fa)  # (nx, ny, nz)
 
     converter = get_concentration_model(method)
     concentration = converter(

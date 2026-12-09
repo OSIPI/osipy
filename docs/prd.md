@@ -267,7 +267,7 @@ def my_numerical_function(data, aif):
 |---------|-------------|
 | T1 mapping (VFA) | Variable Flip Angle T1 estimation |
 | T1 mapping (Look-Locker) | Look-Locker T1 estimation |
-| T1 mapping (DESPOT1-HIFI) | Joint T1 and flip angle scale (relative B1+) estimation from SPGR + IR-SPGR; Python API |
+| T1 mapping (DESPOT1-HIFI) | Joint T1 and flip angle scale (relative B1+) estimation from SPGR + IR-SPGR; scale applied in signal-to-concentration |
 | Signal-to-concentration | Convert signal intensity to contrast agent concentration |
 | Standard Tofts model | Ktrans, ve fitting |
 | Extended Tofts model | Ktrans, ve, vp fitting |
@@ -607,7 +607,7 @@ Functions raise exceptions for structural errors. Individual voxel fitting failu
 - **Hematocrit correction**: Adjust AIF for hematocrit (~42% underestimation without)
 - **DSC clinical metrics**: PSR (percent signal recovery), rCBV normalization
 - **DICOM 4D sorting**: Robust temporal sorting when metadata tags are missing
-- **B1 map correction**: Improve VFA T1 mapping accuracy. Joint estimation of the flip angle scale is available through DESPOT1-HIFI; still open: applying an externally measured B1 map, propagating the flip angle scale into signal-to-concentration conversion, and CLI/pipeline selection of DESPOT1-HIFI
+- **B1 map correction**: Improve VFA T1 mapping accuracy. Done for DESPOT1-HIFI (joint estimation, applied in signal-to-concentration) and for a supplied flip angle scale map in `DCEPipeline`; still open: using a supplied B1 map inside VFA T1 fitting, and DICOM discovery of IR-SPGR series
 
 ### Advanced Features (P3)
 

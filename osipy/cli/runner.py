@@ -396,6 +396,30 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
                 affine=affine,
             )
 
+    # Load optional T1 mapping volumes, fitted by the configured T1 method.
+    t1_data: NDArray[np.floating[Any]] | None = None
+    if config.data.t1_data is not None:
+        from osipy.common.exceptions import DataValidationError
+
+        if t1_map is not None:
+            msg = "Set either data.t1_map or data.t1_data, not both"
+            raise DataValidationError(msg)
+        t1_cfg = mc.t1_mapping_method  # type: ignore[attr-defined]
+        # The dynamic flip angle and TR live in the acquisition block, so the
+        # T1 volumes must be described by the T1 method's own config.
+        if getattr(t1_cfg, "flip_angles", None) is None:
+            msg = (
+                f"data.t1_data requires a T1 mapping method whose config "
+                f"describes the T1 volumes (flip_angles); '{t1_cfg.method}' "
+                f"does not. Use method: hifi, or supply data.t1_map."
+            )
+            raise DataValidationError(msg)
+        loaded_t1 = _load_nifti_array(config.data.t1_data, base_dir)
+        if loaded_t1 is None:
+            msg = f"data.t1_data not found: {config.data.t1_data}"
+            raise DataValidationError(msg)
+        t1_data, _ = loaded_t1
+
     # Build acquisition params.
     # Prefer DICOM-detected TR / flip angle over config values; the config
     # values act as fallbacks for when metadata is missing.
@@ -465,6 +489,7 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
     result = pipeline.run(
         dce_data=dataset,
         time=time_array,
+        t1_data=t1_data,
         t1_map=t1_map,
         mask=mask,
     )
@@ -482,6 +507,12 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
         output_dir,
         affine,
     )
+    # Maps produced by the T1 mapping step (not a user-supplied T1 map).
+    if t1_data is not None:
+        t1_outputs = {"T1": result.t1_map}
+        if result.b1_map is not None:
+            t1_outputs[result.b1_map.name] = result.b1_map
+        _save_results(t1_outputs, None, output_dir, affine)
 
 
 def _run_dce_from_dicom(
@@ -508,6 +539,20 @@ def _run_dce_from_dicom(
 
     vfa_series, dce_series = discovered
     acq = mc.acquisition  # type: ignore[attr-defined]
+
+    # DICOM discovery only finds VFA stacks, so the T1 step here is VFA.
+    # Refuse another selection instead of silently replacing it.
+    t1_cfg = mc.t1_mapping_method  # type: ignore[attr-defined]  # validated MethodConfig
+    if t1_cfg.method != "vfa":
+        from osipy.common.exceptions import DataValidationError
+
+        msg = (
+            f"t1_mapping_method '{t1_cfg.method}' is not supported with DICOM "
+            f"discovery, which only finds variable flip angle series. Use "
+            f"method: vfa, or convert the T1 volumes to NIfTI and set "
+            f"data.t1_data."
+        )
+        raise DataValidationError(msg)
 
     # ---- Step 1: Load VFA stack ----
     logger.info("[Step 1] Loading VFA data (%d flip angles)...", len(vfa_series))
@@ -560,14 +605,6 @@ def _run_dce_from_dicom(
     dicom_bounds_override = (
         {k: tuple(v) for k, v in fitting.bounds.items()} if fitting.bounds else None
     )
-
-    # DICOM VFA stacks are always VFA T1 mapping; honor the configured VFA
-    # fit_method (linear/nonlinear) when the user selected VFA, else default.
-    t1_cfg = mc.t1_mapping_method  # type: ignore[attr-defined]  # validated MethodConfig
-    if t1_cfg.method != "vfa":
-        from osipy.dce.config import VFAConfig
-
-        t1_cfg = VFAConfig()
 
     pipeline_cfg = DCEPipelineConfig(
         model=mc.model,  # type: ignore[attr-defined]  # validated MethodConfig

@@ -65,6 +65,14 @@ class DataConfig(BaseModel):
         description="pre-computed T1 map (skips T1 mapping step)",
         examples=["t1_map.nii.gz"],
     )
+    t1_data: str | None = Field(
+        default=None,
+        description=(
+            "4D NIfTI of T1 mapping volumes, fitted with t1_mapping_method "
+            "(which must describe the acquisition, e.g. method: hifi)"
+        ),
+        examples=["t1_stack.nii.gz"],
+    )
     aif_file: str | None = Field(
         default=None,
         description="custom AIF (requires aif_source: manual)",

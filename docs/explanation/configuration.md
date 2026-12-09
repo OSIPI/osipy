@@ -77,7 +77,7 @@ wizard.
 
 | Modality | Nested component blocks |
 |----------|-------------------------|
-| DCE | `model.method`, `t1_mapping_method.method` (+ `fit_method`), `concentration.method`, `population_aif.name` |
+| DCE | `model.method`, `t1_mapping_method.method` (+ `fit_method` for `vfa`, the per-volume acquisition for `hifi`), `concentration.method`, `population_aif.name` |
 | DSC | `deconvolution.method` (+ method-specific thresholds) |
 | ASL | `m0.method`, `difference.method`, `quantification.mode` (single-PLD or multi-PLD + ATT) |
 | IVIM | `fitting.method` (segmented / full / bayesian), `model.model` (biexponential / simplified) |

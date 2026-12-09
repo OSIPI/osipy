@@ -74,6 +74,7 @@ Every config has these top-level sections:
 - `format` -- Input format: `auto`, `nifti`, `dicom`, or `bids`
 - `mask` -- Path to brain/tissue mask
 - `t1_map` -- Pre-computed T1 map (DCE)
+- `t1_data` -- 4D NIfTI of T1 mapping volumes, fitted with `t1_mapping_method` (DCE; see [DESPOT1-HIFI](map-t1-with-despot1-hifi.md))
 - `aif_file` -- Measured AIF file
 - `m0_data` -- M0 calibration image (ASL)
 - `b_values` -- b-value list (IVIM)

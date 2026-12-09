@@ -233,6 +233,39 @@ class TestDCEHIFIGPUEquivalence:
             )
 
 
+class TestConcentrationFlipAngleScaleGPUEquivalence:
+    """signal_to_concentration with a per-voxel flip angle scale."""
+
+    def test_b1_map_gpu_cpu_equivalence(self):
+        """A flip angle scale map gives equivalent concentration on GPU and CPU."""
+        from osipy.common.parameter_map import ParameterMap
+        from osipy.common.types import DCEAcquisitionParams
+        from osipy.dce.concentration import signal_to_concentration
+
+        rng = np.random.default_rng(161)
+        shape = (8, 8, 2)
+        t1 = rng.uniform(800.0, 1600.0, shape)
+        k_fa = rng.uniform(0.8, 1.2, shape)
+        conc = np.zeros((*shape, 10))
+        conc[..., 3:] = rng.uniform(0.1, 2.0, (*shape, 7))
+        tr, flip_angle, relaxivity = 4.0, 12.0, 4.5
+        e1 = np.exp(-tr * (1000.0 / t1[..., None] + relaxivity * conc) / 1000.0)
+        alpha = np.deg2rad(flip_angle) * k_fa[..., None]
+        signal = 100.0 * np.sin(alpha) * (1 - e1) / (1 - e1 * np.cos(alpha))
+        t1_map = ParameterMap(
+            name="T1", symbol="T1", units="ms", values=t1, affine=np.eye(4)
+        )
+        params = DCEAcquisitionParams(
+            tr=tr, flip_angles=[flip_angle], relaxivity=relaxivity, baseline_frames=3
+        )
+
+        cpu = signal_to_concentration(signal, t1_map, params, b1_map=k_fa)
+        gpu = signal_to_concentration(
+            to_gpu(signal), t1_map, params, b1_map=to_gpu(k_fa)
+        )
+        assert_allclose(to_numpy(gpu), cpu, rtol=1e-5, atol=1e-8)
+
+
 class TestDSCDeconvolutionGPUHandling:
     """Test DSC deconvolution GPU array handling."""
 
