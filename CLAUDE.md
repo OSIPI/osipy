@@ -47,7 +47,9 @@ A change is finished when all of these hold. Report any that were skipped or fai
 2. `mypy osipy` reports no new errors. CI does not run mypy, so this check is on the author.
 3. Tests for the change exist (see [Testing](#testing)) and the full `pytest` run passes.
 4. Docs are updated where the change calls for it (see [Documentation](#documentation)) and `mkdocs build` succeeds.
-5. The diff contains only the change: no files from `scratch/`, `data/`, `site/`, or `test_runs/`.
+5. Every new quantity, model, and process is named per the OSIPI lexicons (see [OSIPI naming and units](#osipi-naming-and-units)).
+6. Every source is cited and its license checked **before committing** (see [Sources and Licensing](#sources-and-licensing)).
+7. The diff contains only the change: no files from `scratch/`, `data/`, `site/`, or `test_runs/`.
 
 ## Code Rules
 
@@ -98,6 +100,8 @@ Parameter names, symbols, units, and docstrings follow the two OSIPI lexicons:
 - **CAPLEX** (DCE, DSC): https://osipi.github.io/OSIPI_CAPLEX/ — Dickie BR et al. MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
 - **ASL Lexicon**: https://osipi.github.io/ASL-Lexicon/ — Suzuki Y et al. MRM 2024;91(5):1743-1760. doi:10.1002/mrm.29815
 
+Look the quantity, model, or process up in the lexicon before naming it, and use the lexicon's name, symbol, units, and code exactly. This applies to `ParameterMap` fields, public parameter names, config keys, docstrings, and docs. If something has no lexicon entry, say so in the docstring and choose a name consistent with the neighbouring entries; never invent an OSIPI code or guess one from memory.
+
 `ParameterMap.name`, `.symbol`, and `.units` are ASCII only: no Greek letters, subscripts, or superscripts (`"Ktrans"`, `"D*"`, `"mm^2/s"`).
 
 | Parameter | Units | OSIPI code | Modality |
@@ -129,6 +133,26 @@ References
 .. [2] Dickie BR et al. MRM 2024. doi:10.1002/mrm.29840
 """
 ```
+
+## Sources and Licensing
+
+osipy is Apache-2.0. Anything that enters the repository from elsewhere must be attributed and license-compatible, and that is checked before the commit, not after.
+
+**Cite the source of every method.** An algorithm, equation, model, default value, bound, or tolerance taken from a paper, standard, or other implementation carries a citation in the docstring `References` section (authors, journal, year, DOI) and in the component's `reference` property where it has one. Only cite sources that were actually consulted, and verify the DOI resolves to the paper named; do not reconstruct citations from memory.
+
+**Before committing code, data, or figures derived from an external source:**
+
+1. Identify the source and its license. Read the license in the source repository or dataset page itself; a paper being published does not make its accompanying code or data freely licensed.
+2. Confirm the license is compatible with Apache-2.0 redistribution. Permissive licenses (Apache-2.0, MIT, BSD) are acceptable. Copyleft (GPL, LGPL, AGPL), non-commercial or research-only terms, and sources with no license are not: stop and raise it with the maintainers instead of committing.
+3. Record the attribution:
+   - in `NOTICE` under "Third-party attributions": source URL, license, version or commit, the osipy file it applies to, and what was modified (see the existing dcmri entry);
+   - in the module or function docstring of the derived code, stating that it is a derivative work and what was changed;
+   - for test data, in `tests/fixtures/README.md` with source, license, and how it was obtained.
+4. Add any new dependency to `pyproject.toml` only after the same license check.
+
+Implementing a method from the equations in a paper needs a citation, not a `NOTICE` entry. Translating, porting, or adapting someone else's source code is a derivative work and needs both, even when it has been rewritten for the `xp` abstraction.
+
+Do not commit patient or otherwise identifiable imaging data. Local data stays in `data/`, which is untracked.
 
 ## Testing
 
