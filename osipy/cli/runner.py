@@ -418,7 +418,9 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
             )
             raise DataValidationError(msg)
         missing = [
-            name for name in ("flip_angles", "tr") if getattr(t1_cfg, name) is None
+            name
+            for name in ("flip_angles", "tr")
+            if getattr(t1_cfg, name, None) is None
         ]
         if missing:
             msg = (
