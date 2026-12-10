@@ -7,6 +7,7 @@ First fit D using a WLLS
 """
 
 import logging
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import statsmodels.api as sm
@@ -14,10 +15,22 @@ import statsmodels.api as sm
 from osipy.common.backend.array_module import get_array_module, to_numpy
 from osipy.common.fitting import LevenbergMarquardtFitter
 from osipy.common.fitting.batch import create_empty_maps, create_parameter_maps
+from osipy.ivim.fitting.estimators import IVIMFitParams, ParameterMap
 from osipy.ivim.models.binding import BoundIVIMModel
 from osipy.ivim.models.registry import get_ivim_model
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
 logger = logging.getLogger(__name__)
+
+# Default bounds of the TF2.4 reference implementation. They apply to any
+# parameter that ``IVIMFitParams.bounds`` does not name.
+REFERENCE_BOUNDS: dict[str, tuple[float, float]] = {
+    "D": (0.0001, 0.004),
+    "f": (0.0, 0.7),
+    "D*": (0.001, 0.01),
+}
 
 
 def ivim_biexp(bvalues, D, f, Dp, S0=1):
@@ -45,8 +58,13 @@ def ivim_biexp(bvalues, D, f, Dp, S0=1):
 
 
 def fit_segmented_IVIM_wrapper(
-    signal, b_values, mask=None, params=None, use_gpu=False, progress_callback=None
-):
+    signal: np.array,
+    b_values: np.array | list,
+    mask: np.array | None = None,
+    params: IVIMFitParams | None = None,
+    use_gpu: bool = False,
+    progress_callback: callable | None = None,
+) -> dict[str, ParameterMap]:
     """Fit IVIM per voxel with the TF2.4 segmented WLS reference algorithm.
 
     Matches the registered IVIM fitter signature and returns the same
@@ -84,7 +102,7 @@ def fit_segmented_IVIM_wrapper(
 
     for i, (x, y, z) in enumerate(voxel_indices):
         voxel_signal = signal[x, y, z, :]
-        D, f, Dp = segmented_IVIM_fit(b_values, voxel_signal)
+        D, f, Dp = segmented_IVIM_fit(b_values, voxel_signal, params)
 
         S0 = voxel_signal[b_values == 0].item()
         fitted[names.index("S0"), i] = S0
@@ -116,18 +134,18 @@ def fit_segmented_IVIM_wrapper(
 
 
 def segmented_IVIM_fit(
-    bvalues: np.ndarray,
-    dw_data: np.ndarray,
-    b_cutoff=200,
-    bounds=([0.0001, 0.0, 0.001], [0.004, 0.7, 0.01]),
+    bvalues: "NDArray[np.floating[Any]]",
+    dw_data: "NDArray[np.floating[Any]]",
+    params: IVIMFitParams | None = None,
 ) -> tuple[float, float, float]:
     """Fit a bi-exponential IVIM model on a single voxel using a segmented approach.
 
     The diffusion coefficient ``D`` is first estimated from measurements at
-    or above ``b_cutoff`` using iterative weighted least squares on the
-    logarithm of the signal. The perfusion fraction ``f`` is then estimated
-    from the mono-exponential fit's intercept and the measured signal at
-    ``b=0``. Finally, ``D*`` is fitted with ``D`` and ``f`` held fixed.
+    or above ``params.b_threshold`` using iterative weighted least squares on
+    the logarithm of the signal. The perfusion fraction ``f`` is then
+    estimated from the mono-exponential fit's intercept and the measured
+    signal at ``b=0``. Finally, ``D*`` is fitted with ``D`` and ``f`` held
+    fixed.
 
     Parameters
     ----------
@@ -138,12 +156,20 @@ def segmented_IVIM_fit(
         to ``bvalues``. Contains exactly one ``b=0`` measurement, which is used
         as S0. Normalizing the data to the b=0 signal beforehand (so S0 == 1)
         reproduces the reference implementation.
-    b_cutoff : float, optional
-        Threshold separating measurements used to fit ``D`` from those used
-        to fit ``D*``. Defaults to 200.
-    bounds : tuple of array-like, optional
-        Lower and upper bounds for ``D``, ``f``, and ``D*``, respectively.
-        Defaults to ``([0.0001, 0.0, 0.001], [0.004, 0.7, 0.01])``.
+    params : IVIMFitParams | None
+        Fitting parameters. Used fields:
+
+        - ``b_threshold``: b-values at or above it are used to fit ``D``.
+        - ``bounds``: per-parameter bounds for ``D``, ``f`` and ``D*``.
+          Parameters not named fall back to the TF2.4 reference bounds
+          (``REFERENCE_BOUNDS``).
+        - ``initial_guess``: an entry for ``D*`` replaces the default start
+          value of ``10 * D``.
+        - ``max_iterations`` and ``tolerance``: passed to the
+          Levenberg-Marquardt fit of ``D*``.
+
+        ``method`` and ``signal_model`` are ignored: this fit is always the
+        segmented bi-exponential fit.
 
     Returns
     -------
@@ -154,6 +180,11 @@ def segmented_IVIM_fit(
     Dp : float
         Estimated pseudo-diffusion coefficient (``D*``).
     """
+    params = params or IVIMFitParams()
+    bounds = {**REFERENCE_BOUNDS, **(params.bounds or {})}
+    initial_guess = params.initial_guess or {}
+    b_cutoff = params.b_threshold
+
     bvalues_D = bvalues[bvalues >= b_cutoff]
     dw_data_D = dw_data[bvalues >= b_cutoff]
     dw_data_D = np.clip(
@@ -164,39 +195,34 @@ def segmented_IVIM_fit(
     # Step 1: Fit D and b0_intercept using iterative WLS.
     D, b0_intercept = d_fit_iterative_wls(bvalues_D, log_data_D)
 
-    D = np.clip(D, bounds[0][0], bounds[1][0])
+    D = np.clip(D, *bounds["D"])
     S0 = dw_data[bvalues == 0].item()
     f = (S0 - b0_intercept) / S0
-    f = np.clip(f, bounds[0][1], bounds[1][1])
+    f = np.clip(f, *bounds["f"])
 
     model = get_ivim_model("biexponential")
 
     # Only D* is unfixed. S0 is the measured b=0 signal (the same value used for
     # f above); it equals 1 when the data is normalized to b=0, as in the
-    # reference. The start value D*=10*D also matches the reference.
+    # reference. The default start value D*=10*D also matches the reference.
+    dp_start = initial_guess.get("D*", D * 10)
     bound_model = BoundIVIMModel(
         model,
         b_values=bvalues,
         fixed={"S0": S0, "D": D, "f": f},
         b_threshold=b_cutoff,
-        initial_guess={"D*": float(np.clip(D * 10, bounds[0][2], bounds[1][2]))},
+        initial_guess={"D*": float(np.clip(dp_start, *bounds["D*"]))},
     )
 
     # TODO: LevenbergMarquardtFitter should be used on the entire image at once, not per voxel.
-    # TODO: Apply specified bounds (it needs to be a dict)
-    fitter = LevenbergMarquardtFitter()
+    fitter = LevenbergMarquardtFitter(
+        max_iterations=params.max_iterations, tolerance=params.tolerance
+    )
     param_maps, _r2, _converged = fitter.fit_batch(
         bound_model,
         dw_data[:, np.newaxis],
-        bounds_override={"D*": (bounds[0][2], bounds[1][2])},
+        bounds_override={"D*": bounds["D*"]},
     )
-
-    # Dp = scipy.optimize.least_squares(
-    #     fun=lambda Dp: ivim_biexp(bvalues, D, f, Dp[0]) - dw_data,
-    #     x0=np.clip(D * 10, bounds[0][2], bounds[1][2]),  # Initial guess for D*
-    #     bounds=(bounds[0][2], bounds[1][2]))
-    #
-    # Dp = Dp.x[0]
 
     # Because  we are fitting on one voxel, the param_maps will hold only one value for D*, so we can extract it directly.
     return D, f, param_maps.item()
