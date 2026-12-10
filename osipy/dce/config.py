@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import Field, create_model
+from pydantic import Field, create_model, model_validator
 
 from osipy.common.aif.population import AIF_REGISTRY, list_aifs
 from osipy.common.config import MethodConfig
@@ -86,8 +86,9 @@ DCE_MODEL_REGISTRY: dict[str, Any] = dict(MODEL_REGISTRY)
 # T1 mapping method selection (@register_t1_method)
 #
 # VFA exposes a real ``fit_method`` knob (linear vs nonlinear refinement);
-# Look-Locker has no extra knobs. Modeled as a discriminated union so the
-# nonlinear-VFA path is a first-class, selectable option.
+# Look-Locker has no extra knobs. DESPOT1-HIFI carries the per-volume
+# description of its SPGR / IR-SPGR acquisition. Modeled as a discriminated
+# union so each method surfaces exactly its own knobs.
 # ---------------------------------------------------------------------------
 
 
@@ -107,10 +108,90 @@ class LookLockerConfig(MethodConfig):
     method: Literal["look_locker"] = "look_locker"
 
 
+class HIFIConfig(MethodConfig):
+    """DESPOT1-HIFI T1 mapping (OSIPI: P.NR2.999, method not listed).
+
+    Joint estimate of T1, M0 and the flip angle scale ``k_fa`` from SPGR and
+    IR-SPGR volumes. The fields are the keyword arguments of
+    ``osipy.dce.t1_mapping.compute_t1_hifi``: one entry per T1 mapping
+    volume, in the order of the data, with ``null`` in the IR-SPGR fields
+    marking an SPGR volume.
+    """
+
+    method: Literal["hifi"] = "hifi"
+    flip_angles: list[float] | None = Field(
+        None,
+        description="degrees, nominal flip angle of each T1 mapping volume",
+        examples=[[5, 5, 2, 5, 12]],
+    )
+    tr: float | list[float] | None = Field(
+        None,
+        description=(
+            "ms, SPGR repetition time or IR-SPGR echo spacing; "
+            "one value or one per volume"
+        ),
+        examples=[5.4],
+    )
+    ti: list[float | None] | None = Field(
+        None,
+        description=(
+            "ms, inversion pulse to first readout pulse, per volume; "
+            "null for SPGR volumes"
+        ),
+        examples=[[168, 1068, None, None, None]],
+    )
+    n_readout: list[float | None] | None = Field(
+        None,
+        description="readout pulses per inversion, per volume; null for SPGR",
+        examples=[[160, 160, None, None, None]],
+    )
+    recovery_delay: list[float | None] | None = Field(
+        None,
+        description=(
+            "ms, end of readout train to next inversion, per volume; null for SPGR"
+        ),
+        examples=[[0, 0, None, None, None]],
+    )
+    kspace_center: list[float | None] | None = Field(
+        None,
+        description=(
+            "position of the k-space center in the readout train as a fraction "
+            "(0 centric, 0.5 linear), per volume; null for SPGR"
+        ),
+        examples=[[0.5, 0.5, None, None, None]],
+    )
+    fixed_k_fa: float | None = Field(
+        None,
+        gt=0.0,
+        description="fix the flip angle scale at this value instead of estimating it",
+        examples=[1.0],
+    )
+
+    @model_validator(mode="after")
+    def _per_volume_lengths_match(self) -> HIFIConfig:
+        lengths = {
+            name: len(value)
+            for name in (
+                "flip_angles",
+                "tr",
+                "ti",
+                "n_readout",
+                "recovery_delay",
+                "kspace_center",
+            )
+            if isinstance(value := getattr(self, name), list)
+        }
+        if len(set(lengths.values())) > 1:
+            msg = f"per-volume lists must have one entry per volume, got {lengths}"
+            raise ValueError(msg)
+        return self
+
+
 #: name -> config model (source for the discriminated union)
 T1_METHOD_CONFIGS: dict[str, type[MethodConfig]] = {
     "vfa": VFAConfig,
     "look_locker": LookLockerConfig,
+    "hifi": HIFIConfig,
 }
 
 

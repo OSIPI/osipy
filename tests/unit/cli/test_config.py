@@ -1068,6 +1068,82 @@ class TestDCERegistryConfigWiring:
 # ---------------------------------------------------------------------------
 
 
+class TestHIFIConfig:
+    """DESPOT1-HIFI is a registry x schema T1 method like the others."""
+
+    HIFI_YAML = """\
+        modality: dce
+        pipeline:
+          t1_mapping_method:
+            method: hifi
+            flip_angles: [5, 5, 2, 5, 12]
+            tr: 5.4
+            ti: [168, 1068, null, null, null]
+            n_readout: [160, 160, null, null, null]
+            recovery_delay: [0, 0, null, null, null]
+            kspace_center: [0.5, 0.5, null, null, null]
+    """
+
+    def test_every_registered_t1_method_has_a_config(self) -> None:
+        from osipy.dce.config import T1_METHOD_CONFIGS
+        from osipy.dce.t1_mapping import list_t1_methods
+
+        assert set(T1_METHOD_CONFIGS) == set(list_t1_methods())
+
+    def test_yaml_round_trip(self, tmp_config) -> None:
+        from osipy.cli.config import load_config
+        from osipy.dce.config import HIFIConfig
+
+        cfg = load_config(tmp_config(self.HIFI_YAML)).get_modality_config()
+        t1_cfg = cfg.t1_mapping_method
+        assert isinstance(t1_cfg, HIFIConfig)
+        assert t1_cfg.flip_angles == [5, 5, 2, 5, 12]
+        assert t1_cfg.tr == 5.4
+        assert t1_cfg.ti == [168, 1068, None, None, None]
+        assert t1_cfg.fixed_k_fa is None
+
+    def test_knobs_are_the_method_keyword_arguments(self) -> None:
+        """Every knob is accepted by the registered method (none is ignored)."""
+        import inspect
+
+        from osipy.dce.config import HIFIConfig
+        from osipy.dce.t1_mapping import get_t1_method
+
+        accepted = set(inspect.signature(get_t1_method("hifi")).parameters)
+        knobs = set(HIFIConfig.model_fields) - {"method"}
+        assert knobs <= accepted
+
+    def test_cross_method_key_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            DCEPipelineYAML(
+                t1_mapping_method={"method": "hifi", "fit_method": "linear"}
+            )
+        with pytest.raises(ValidationError):
+            DCEPipelineYAML(t1_mapping_method={"method": "vfa", "ti": [168.0]})
+
+    def test_per_volume_lists_must_have_equal_length(self) -> None:
+        with pytest.raises(ValidationError, match="one entry per volume"):
+            DCEPipelineYAML(
+                t1_mapping_method={
+                    "method": "hifi",
+                    "flip_angles": [5, 5, 2, 5, 12],
+                    "ti": [168, 1068, None],
+                }
+            )
+
+    @pytest.mark.parametrize("fixed_k_fa", [0.0, -1.0])
+    def test_fixed_k_fa_must_be_positive(self, fixed_k_fa: float) -> None:
+        with pytest.raises(ValidationError):
+            DCEPipelineYAML(
+                t1_mapping_method={"method": "hifi", "fixed_k_fa": fixed_k_fa}
+            )
+
+    def test_dump_defaults_lists_hifi_knobs(self) -> None:
+        text = dump_defaults("dce")
+        assert "hifi" in text
+        yaml.safe_load(text)
+
+
 class TestCLIParser:
     """Tests for the argparse CLI parser."""
 

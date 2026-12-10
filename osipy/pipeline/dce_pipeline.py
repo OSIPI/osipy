@@ -19,6 +19,8 @@ References
 
 from __future__ import annotations
 
+import inspect
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -32,11 +34,11 @@ from osipy.common.backend.array_module import get_array_module
 from osipy.common.config import MethodConfig, config_params, construct_from_config
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
+from osipy.common.parameter_map import ParameterMap
 from osipy.common.types import Modality
 from osipy.dce import (
     DCEAcquisitionParams,
     DCEFitResult,
-    compute_t1_map,
     signal_to_concentration,
 )
 from osipy.dce.config import (
@@ -47,6 +49,7 @@ from osipy.dce.config import (
     T1_METHOD_CONFIGS,
 )
 from osipy.dce.fitting import fit_model
+from osipy.dce.t1_mapping import get_t1_method
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,7 +57,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from osipy.common.parameter_map import ParameterMap
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -197,6 +200,10 @@ class DCEPipelineResult:
         Concentration data.
     config : DCEPipelineConfig
         Pipeline configuration used.
+    b1_map : ParameterMap | None
+        Flip angle scale ``k_fa`` (actual / nominal flip angle) applied in
+        signal-to-concentration conversion, if one was estimated by the T1
+        mapping method or supplied.
     """
 
     fit_result: DCEFitResult
@@ -204,6 +211,7 @@ class DCEPipelineResult:
     aif: ArterialInputFunction
     concentration: NDArray[np.floating[Any]] | None
     config: DCEPipelineConfig
+    b1_map: ParameterMap | None = None
 
 
 class DCEPipeline:
@@ -245,6 +253,7 @@ class DCEPipeline:
         flip_angles: NDArray[np.floating[Any]] | None = None,
         tr: float | None = None,
         progress_callback: Callable[[str, float], None] | None = None,
+        b1_map: ParameterMap | NDArray[np.floating[Any]] | None = None,
     ) -> DCEPipelineResult:
         """Run DCE-MRI analysis pipeline.
 
@@ -268,6 +277,11 @@ class DCEPipeline:
             TR for T1 mapping (ms).
         progress_callback : Callable, optional
             Callback for progress updates (step_name, progress).
+        b1_map : ParameterMap or NDArray, optional
+            Flip angle scale ``k_fa`` (actual / nominal flip angle) per
+            voxel, applied to the dynamic flip angle in signal-to-
+            concentration conversion. If None and the T1 mapping method
+            estimates it (DESPOT1-HIFI), the estimated map is used.
 
         Returns
         -------
@@ -281,8 +295,30 @@ class DCEPipeline:
         if progress_callback:
             progress_callback("T1 Mapping", 0.0)
 
+        if b1_map is not None and not isinstance(b1_map, ParameterMap):
+            b1_map = ParameterMap(
+                name="k_fa",
+                symbol="k_fa",
+                units="1",
+                values=b1_map,
+                affine=dce_data.affine
+                if isinstance(dce_data, PerfusionDataset)
+                else np.eye(4),
+            )
+
         if t1_map is None and t1_data is not None:
-            t1_map = self._compute_t1_map(t1_data, flip_angles, tr)
+            t1_map, estimated_b1 = self._compute_t1_map(t1_data, flip_angles, tr, mask)
+            # A flip angle scale estimated together with T1 must be used with
+            # it; a caller-supplied map takes precedence.
+            if b1_map is None:
+                b1_map = estimated_b1
+            elif estimated_b1 is None:
+                logger.warning(
+                    "b1_map is applied to the dynamic flip angle only: the '%s' "
+                    "T1 mapping method does not use it, so T1 was fitted with "
+                    "the prescribed flip angles",
+                    self.config.t1_config_obj.method,
+                )
 
         if progress_callback:
             progress_callback("T1 Mapping", 1.0)
@@ -298,6 +334,7 @@ class DCEPipeline:
                 t1_map=t1_map,
                 acquisition_params=acq_params,
                 method=self.config.concentration_config_obj.method,
+                b1_map=b1_map,
             )
         else:
             # Assume input is already concentration or use direct signal
@@ -347,6 +384,7 @@ class DCEPipeline:
             else ArterialInputFunction(time=time, concentration=aif),
             concentration=concentration,
             config=self.config,
+            b1_map=b1_map,
         )
 
     def _build_fit_mask(
@@ -372,13 +410,14 @@ class DCEPipeline:
         t1_data: PerfusionDataset | NDArray[np.floating[Any]],
         flip_angles: NDArray[np.floating[Any]] | None,
         tr: float | None,
-    ) -> ParameterMap:
+        mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[ParameterMap, ParameterMap | None]:
         """Compute T1 map from input data.
 
-        Returns a ``ParameterMap`` whose ``quality_mask`` carries the T1-fit
-        quality info the downstream fit mask filter needs.
+        Returns the T1 ``ParameterMap``, whose ``quality_mask`` carries the
+        T1-fit quality info, and the flip angle scale map if the method
+        estimates one (otherwise None).
         """
-        from osipy.common.parameter_map import ParameterMap
         from osipy.dce.t1_mapping import compute_t1_vfa
 
         signal = t1_data.data if isinstance(t1_data, PerfusionDataset) else t1_data
@@ -398,27 +437,66 @@ class DCEPipeline:
                 tr=tr,
                 method=fit_method,
             )
-            return ParameterMap(
-                name="T1",
-                symbol="T1",
-                units="ms",
-                values=t1_result.t1_map.values,
-                affine=affine,
-                quality_mask=t1_result.quality_mask,
+            return (
+                ParameterMap(
+                    name="T1",
+                    symbol="T1",
+                    units="ms",
+                    values=t1_result.t1_map.values,
+                    affine=affine,
+                    quality_mask=t1_result.quality_mask,
+                ),
+                None,
             )
 
-        # Look-Locker branch
-        if not isinstance(t1_data, PerfusionDataset):
-            t1_data = PerfusionDataset(data=signal, modality=Modality.DCE)
-        ll_result = compute_t1_map(t1_data, method=t1_cfg.method)
-        return ParameterMap(
+        # Every other registered method: the config's knobs are the method's
+        # keyword arguments (unset knobs are left to the method's defaults).
+        # Arguments of run() fill in what the config leaves unset, for the
+        # keywords the method accepts.
+        t1_func = get_t1_method(t1_cfg.method)
+        accepted = inspect.signature(t1_func).parameters
+        knobs = {k: v for k, v in config_params(t1_cfg).items() if v is not None}
+        run_args = {
+            "flip_angles": None
+            if flip_angles is None
+            else [float(fa) for fa in flip_angles],
+            "tr": tr,
+            "mask": mask,
+        }
+        for name, value in run_args.items():
+            if value is not None and name in accepted:
+                knobs.setdefault(name, value)
+
+        if isinstance(t1_data, PerfusionDataset):
+            result = t1_func(t1_data, **knobs)
+        elif "signal" in accepted:
+            result = t1_func(signal=signal, **knobs)
+        else:
+            # An array carries no acquisition timing; do not invent it.
+            msg = (
+                f"T1 mapping method '{t1_cfg.method}' needs a PerfusionDataset "
+                f"as t1_data, not an array"
+            )
+            raise DataValidationError(msg)
+        t1_map = ParameterMap(
             name="T1",
             symbol="T1",
             units="ms",
-            values=ll_result.t1_map.values,
+            values=result.t1_map.values,
             affine=affine,
-            quality_mask=ll_result.quality_mask,
+            quality_mask=result.quality_mask,
         )
+        b1_map = None
+        if result.b1_map is not None:
+            b1_map = ParameterMap(
+                name=result.b1_map.name,
+                symbol=result.b1_map.symbol,
+                units=result.b1_map.units,
+                values=result.b1_map.values,
+                affine=affine,
+                quality_mask=result.quality_mask,
+            )
+        return t1_map, b1_map
 
     def _get_aif(
         self,

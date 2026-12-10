@@ -50,7 +50,7 @@ One consequence of modeling the train: the inversion delay osipy expects runs to
 
 **No goodness-of-fit cutoff.** The quality mask rejects voxels that were not fitted or whose fit ended on a parameter bound. Like the shared fitter, it does not threshold R²; with three to five volumes for three parameters R² is high even for poor fits. The R² map is returned so that it can be inspected, and a spatially noisy $k_{fa}$ map is often the clearest warning, since B1+ varies smoothly.
 
-**Not yet propagated.** A B1-corrected T1 should be used with the same corrected flip angle when the dynamic signal is converted to concentration. `DCEPipeline` does not yet do this, which is why DESPOT1-HIFI is currently offered through the Python API only.
+**Propagation to concentration.** A B1-corrected T1 has to be used with the same corrected flip angle when the dynamic signal is converted to concentration; combining a corrected T1 with the prescribed flip angle is inconsistent. `DCEPipeline` therefore applies the estimated $k_{fa}$ to the dynamic flip angle. This is valid when the T1 mapping volumes and the dynamic series share a transmit calibration, which a prescan between them can break.
 
 ## References
 
