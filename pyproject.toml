@@ -148,6 +148,7 @@ ignore_missing_imports = true
 target-version = "py312"
 line-length = 88
 fix = true
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [
