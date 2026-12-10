@@ -2,8 +2,7 @@
 
 The corner is a curvature maximum of (log rho, log eta), using Hansen's closed
 form, in which the logarithms cancel analytically. It is taken as the first
-peak met from large lambda: at high noise the curve can develop a sharper bend
-at small lambda, where the global maximum lands and the solution blows up.
+peak met from large lambda; a voxel with no peak gets the largest lambda.
 
 References
 ----------
@@ -16,6 +15,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from osipy.common.backend.array_module import get_array_module
+from osipy.common.exceptions import AIFError, DataValidationError
+
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
@@ -27,66 +29,75 @@ DEFAULT_LAMBDA_MIN = 1e-9
 DEFAULT_LAMBDA_MAX = 10.0
 
 
-def lcurve_curve(
-    S: Arr,
-    UtC: Arr,
-    xp: Any,
-    n_lambda: int = DEFAULT_N_LAMBDA,
-    lambda_min: float = DEFAULT_LAMBDA_MIN,
-    lambda_max: float = DEFAULT_LAMBDA_MAX,
-) -> tuple[Arr, Arr, Arr, Arr, Arr]:
-    """Evaluate the L-curve over a log grid of lambda.
+def _curvature(
+    S: Arr, UtC: Arr, n_lambda: int, lambda_min: float, lambda_max: float
+) -> tuple[float, Arr, Arr]:
+    """Negative curvature ``g`` of the L-curve on a log grid of lambda.
 
-    Parameters
-    ----------
-    S : NDArray
-        Singular values of the AIF matrix, shape ``(n_sv,)``.
-    UtC : NDArray
-        ``U.T @ C``, shape ``(n_sv, n_voxels)``.
-    xp : module
-        Array module (``numpy`` or ``cupy``).
-    n_lambda, lambda_min, lambda_max : int, float, float
-        Grid size and bounds relative to ``max(S)``.
+    Returns ``s_max, u, g``: the grid is ``s_max * u``, shape ``(n_lambda,)``,
+    and ``g`` has shape ``(n_lambda, n_voxels)``. Computed in units where
+    ``max(S) == 1`` and ``max|UtC| == 1`` per voxel, which leave ``g``
+    unchanged. With ``f = s**2/d`` and ``phi = u**2/d``, both in [0, 1]::
 
-    Returns
-    -------
-    lam : NDArray
-        Grid, shape ``(n_lambda,)``.
-    rho, eta, deta, g : NDArray
-        Squared residual norm, squared solution norm, d(eta)/d(lambda) and
-        negative curvature, each shape ``(n_lambda, n_voxels)``.
+        rho = sum phi**2 b**2,  u**2 eta = sum f phi b**2,
+        u**3 eta' = -4 sum f phi**2 b**2
+
+    and every power of ``u`` cancels from Hansen's formula, so nothing here
+    under- or overflows in float32, even at ``u = 1e-9``.
     """
+    xp = get_array_module(S, UtC)
+
     s_max = float(xp.max(S))
-    k = xp.arange(n_lambda, dtype=UtC.dtype)
-    lam = s_max * lambda_min * (lambda_max / lambda_min) ** (k / (n_lambda - 1))
+    if not 0 < s_max < float("inf"):
+        raise AIFError(
+            f"AIF matrix has largest singular value {s_max}; "
+            "the AIF must be non-zero and finite"
+        )
+    if not 0 < lambda_min < lambda_max:
+        raise DataValidationError(
+            f"Need 0 < lambda_min < lambda_max, got {lambda_min}, {lambda_max}"
+        )
+    if n_lambda < 3:
+        raise DataValidationError(f"n_lambda must be at least 3, got {n_lambda}")
 
-    u = lam[:, None]
-    d = S[None, :] ** 2 + u**2
-    b2 = UtC**2
-    rho = ((u**2 / d) ** 2) @ b2
-    eta = ((S[None, :] / d) ** 2) @ b2
-    deta = (-4 * u * S[None, :] ** 2 / d**3) @ b2
+    dtype = UtC.dtype
+    k = xp.arange(n_lambda, dtype=dtype)
+    u = lambda_min * (lambda_max / lambda_min) ** (k / (n_lambda - 1))
+    s2 = ((S / s_max) ** 2).astype(dtype, copy=False)[None, :]
 
-    ok = deta != 0  # false only for all-zero voxels
-    num = u**2 * deta * rho + 2 * u * eta * rho + u**4 * eta * deta
-    den = (u**4 * eta**2 + rho**2) ** 1.5
-    g = xp.where(
-        ok, 2 * eta * rho / xp.where(ok, deta, 1) * num / xp.where(ok, den, 1), 0.0
-    )
-    return lam, rho, eta, deta, g
+    c = xp.max(xp.abs(UtC), axis=0)
+    c = xp.where(c > 0, c, 1)
+    b2 = (UtC / c) ** 2
+
+    d = s2 + u[:, None] ** 2
+    f, phi = s2 / d, u[:, None] ** 2 / d
+    rho = phi**2 @ b2
+    eta_u = (f * phi) @ b2
+    deta_u = -4 * ((f * phi**2) @ b2)
+
+    ok = deta_u != 0  # false only for all-zero voxels
+    num = 2 * eta_u * rho * (deta_u * rho + 2 * eta_u * rho + eta_u * deta_u)
+    den = xp.where(ok, deta_u * (eta_u**2 + rho**2) ** 1.5, 1)
+    g = xp.where(ok, num / den, 0.0)
+    return s_max, u, g
 
 
-def _corner_index(g: Arr, xp: Any) -> NDArray[np.integer[Any]]:
-    """Last strict local minimum of ``g``, else ``argmin(g)``."""
-    is_min = (g[1:-1] < g[:-2]) & (g[1:-1] < g[2:])
+def _corner_index(g: Arr) -> NDArray[np.integer[Any]]:
+    """Index of the first strict local minimum of ``g`` met from large lambda.
+
+    A voxel with any non-finite ``g`` (from non-finite data, which reaches
+    every lambda) or with no corner gets the last index, the largest lambda.
+    """
+    xp = get_array_module(g)
+    finite = xp.all(xp.isfinite(g), axis=0)
+    is_min = finite & (g[1:-1] < g[:-2]) & (g[1:-1] < g[2:])
     k = is_min.shape[0] - xp.argmax(is_min[::-1], axis=0)
-    return xp.where(xp.any(is_min, axis=0), k, xp.argmin(g, axis=0))
+    return xp.where(xp.any(is_min, axis=0), k, g.shape[0] - 1)
 
 
 def select_lambda(
     S: Arr,
     UtC: Arr,
-    xp: Any,
     n_lambda: int = DEFAULT_N_LAMBDA,
     lambda_min: float = DEFAULT_LAMBDA_MIN,
     lambda_max: float = DEFAULT_LAMBDA_MAX,
@@ -94,13 +105,28 @@ def select_lambda(
     """Per-voxel lambda at the L-curve corner, shape ``(n_voxels,)``.
 
     ``g`` is the negative curvature, so the corner is a minimum of ``g``.
-    Parameters are as for :func:`lcurve_curve`.
+
+    Parameters
+    ----------
+    S : NDArray
+        Singular values of the AIF matrix, shape ``(n_sv,)``.
+    UtC : NDArray
+        ``U.T @ C``, shape ``(n_sv, n_voxels)``.
+    n_lambda, lambda_min, lambda_max : int, float, float
+        Grid size and bounds relative to ``max(S)``.
+
+    Raises
+    ------
+    AIFError
+        If the AIF matrix is all zero (or not finite).
+    DataValidationError
+        If the lambda grid is invalid.
     """
-    lam, *_, g = lcurve_curve(S, UtC, xp, n_lambda, lambda_min, lambda_max)
-    return lam[_corner_index(g, xp)]
+    s_max, u, g = _curvature(S, UtC, n_lambda, lambda_min, lambda_max)
+    return s_max * u[_corner_index(g)]
 
 
-def tikhonov_filter_factors(S: Arr, lambdas: Arr, xp: Any) -> Arr:
+def tikhonov_filter_factors(S: Arr, lambdas: Arr) -> Arr:
     """Filter factors ``s / (s**2 + lam**2)``, shape ``(n_sv, n_voxels)``."""
     return S[:, None] / (S[:, None] ** 2 + lambdas[None, :] ** 2)
 
@@ -110,7 +136,6 @@ def solve_tikhonov_lcurve(
     S: Arr,
     Vh: Arr,
     concentration: Arr,
-    xp: Any,
     n_lambda: int = DEFAULT_N_LAMBDA,
     lambda_min: float = DEFAULT_LAMBDA_MIN,
     lambda_max: float = DEFAULT_LAMBDA_MAX,
@@ -123,10 +148,8 @@ def solve_tikhonov_lcurve(
         SVD of the AIF convolution matrix.
     concentration : NDArray
         Tissue curves, shape ``(n_timepoints, n_voxels)``.
-    xp : module
-        Array module (``numpy`` or ``cupy``).
     n_lambda, lambda_min, lambda_max : int, float, float
-        As for :func:`lcurve_curve`.
+        As for :func:`select_lambda`.
 
     Returns
     -------
@@ -136,5 +159,5 @@ def solve_tikhonov_lcurve(
         Shape ``(n_voxels,)``.
     """
     UtC = U.T @ concentration
-    lambdas = select_lambda(S, UtC, xp, n_lambda, lambda_min, lambda_max)
-    return Vh.T @ (tikhonov_filter_factors(S, lambdas, xp) * UtC), lambdas
+    lambdas = select_lambda(S, UtC, n_lambda, lambda_min, lambda_max)
+    return Vh.T @ (tikhonov_filter_factors(S, lambdas) * UtC), lambdas
