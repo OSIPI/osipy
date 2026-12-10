@@ -90,7 +90,7 @@ config = DCEPipelineConfig(
 result = DCEPipeline(config).run(dce_data=dynamic, time=time, t1_data=stack)
 ```
 
-From the command line, give the stack as a 4D NIfTI in `data.t1_data` and use `null` for SPGR volumes:
+From the command line, give the volumes in `data.t1_data` and use `null` for SPGR volumes. `t1_data` is one 4D NIfTI, or a list of files on the same grid that are stacked in the listed order (for example `t1_data: [ir_1.nii.gz, ir_2.nii.gz, spgr.nii.gz]`); the per-volume lists follow that order:
 
 ```yaml
 modality: dce

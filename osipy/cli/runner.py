@@ -131,6 +131,58 @@ def _load_nifti_array(
     )
 
 
+def _load_t1_volumes(
+    files: str | list[str], base_dir: Path
+) -> NDArray[np.floating[Any]]:
+    """Load T1 mapping volumes as one array with the volumes on the last axis.
+
+    Parameters
+    ----------
+    files : str | list[str]
+        One NIfTI file, or several 3D/4D NIfTI files on the same grid. Several
+        files are concatenated along the last axis in the listed order.
+    base_dir : Path
+        Directory that relative paths are resolved against.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        The volumes, shape ``(x, y, z, n_volumes)`` for a list of files.
+
+    Raises
+    ------
+    DataValidationError
+        If a file is missing, or the files do not share a spatial shape.
+    """
+    from osipy.common.exceptions import DataValidationError
+
+    names = [files] if isinstance(files, str) else files
+    arrays = []
+    for name in names:
+        loaded = _load_nifti_array(name, base_dir)
+        if loaded is None:
+            msg = f"data.t1_data not found: {name}"
+            raise DataValidationError(msg)
+        arrays.append(loaded[0])
+    if isinstance(files, str):
+        return arrays[0]
+
+    for name, array in zip(names, arrays, strict=True):
+        if array.ndim not in (3, 4):
+            msg = f"data.t1_data file {name} must be 3D or 4D, got {array.ndim}D"
+            raise DataValidationError(msg)
+        if array.shape[:3] != arrays[0].shape[:3]:
+            msg = (
+                f"data.t1_data files must share a grid: {name} has shape "
+                f"{array.shape[:3]}, {names[0]} has {arrays[0].shape[:3]}. "
+                f"Resample the T1 volumes to one grid first."
+            )
+            raise DataValidationError(msg)
+    return np.concatenate(
+        [a if a.ndim == 4 else a[..., np.newaxis] for a in arrays], axis=-1
+    )
+
+
 def _load_data(config: PipelineConfig, data_path: Path, modality: str) -> Any:
     """Load data using the appropriate loader for *data_path*.
 
@@ -428,11 +480,7 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
                 f"{' and '.join(missing)} set to fit data.t1_data"
             )
             raise DataValidationError(msg)
-        loaded_t1 = _load_nifti_array(config.data.t1_data, base_dir)
-        if loaded_t1 is None:
-            msg = f"data.t1_data not found: {config.data.t1_data}"
-            raise DataValidationError(msg)
-        t1_data, _ = loaded_t1
+        t1_data = _load_t1_volumes(config.data.t1_data, base_dir)
     elif describes_volumes and t1_map is None:
         # Selected, but nothing to fit: do not silently skip T1 mapping.
         msg = (

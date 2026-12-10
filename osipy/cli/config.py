@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import typing
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -65,13 +65,15 @@ class DataConfig(BaseModel):
         description="pre-computed T1 map (skips T1 mapping step)",
         examples=["t1_map.nii.gz"],
     )
-    t1_data: str | None = Field(
+    t1_data: str | Annotated[list[str], Field(min_length=1)] | None = Field(
         default=None,
         description=(
-            "4D NIfTI of T1 mapping volumes, fitted with t1_mapping_method "
-            "(which must describe the acquisition, e.g. method: hifi)"
+            "T1 mapping volumes, fitted with t1_mapping_method (which must "
+            "describe the acquisition, e.g. method: hifi): one 4D NIfTI, or a "
+            "list of 3D/4D NIfTI files on the same grid, concatenated in the "
+            "listed order"
         ),
-        examples=["t1_stack.nii.gz"],
+        examples=["t1_stack.nii.gz", ["ir_1.nii.gz", "ir_2.nii.gz", "spgr.nii.gz"]],
     )
     aif_file: str | None = Field(
         default=None,

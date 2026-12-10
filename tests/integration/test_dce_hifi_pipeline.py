@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import nibabel as nib
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from osipy.cli.config import PipelineConfig
 from osipy.cli.runner import _run_dce_from_dicom, run_pipeline
@@ -403,6 +404,62 @@ class TestHIFICli:
         )
         with pytest.raises(DataValidationError, match="not found"):
             run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_t1_data_as_a_list_of_files(
+        self, tmp_path: Path, phantom: dict[str, Any]
+    ) -> None:
+        """Separate files are stacked in the listed order (3D and 4D mixed)."""
+        data_path = self._write_inputs(tmp_path, phantom)
+        affine = nib.load(data_path).affine
+        stack = phantom["t1_stack"].astype(np.float32)
+        parts = {
+            "ir_1.nii.gz": stack[..., 0],
+            "ir_2.nii.gz": stack[..., 1],
+            "spgr.nii.gz": stack[..., 2:],
+        }
+        for name, values in parts.items():
+            nib.save(nib.Nifti1Image(values, affine), tmp_path / name)
+        out = tmp_path / "out"
+        config = self._config({"method": "hifi", **HIFI_PROTOCOL}, t1_data=list(parts))
+        run_pipeline(config, data_path, output_dir=out)
+
+        k_fa = nib.load(out / "k_fa.nii.gz").get_fdata()
+        t1 = nib.load(out / "t1.nii.gz").get_fdata()
+        np.testing.assert_allclose(k_fa, phantom["k_fa"], rtol=1e-3)
+        np.testing.assert_allclose(t1, phantom["t1"], rtol=1e-3)
+
+    def test_t1_data_list_needs_one_grid(
+        self, tmp_path: Path, phantom: dict[str, Any]
+    ) -> None:
+        data_path = self._write_inputs(tmp_path, phantom)
+        stack = phantom["t1_stack"].astype(np.float32)
+        nib.save(nib.Nifti1Image(stack[..., 0], np.eye(4)), tmp_path / "ir_1.nii.gz")
+        nib.save(
+            nib.Nifti1Image(stack[:-1, ..., 1:], np.eye(4)), tmp_path / "rest.nii.gz"
+        )
+        config = self._config(
+            {"method": "hifi", **HIFI_PROTOCOL},
+            t1_data=["ir_1.nii.gz", "rest.nii.gz"],
+        )
+        with pytest.raises(DataValidationError, match="must share a grid"):
+            run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_t1_data_list_with_a_missing_file(
+        self, tmp_path: Path, phantom: dict[str, Any]
+    ) -> None:
+        data_path = self._write_inputs(tmp_path, phantom)
+        config = self._config(
+            {"method": "hifi", **HIFI_PROTOCOL},
+            t1_data=["t1_stack.nii.gz", "does_not_exist.nii.gz"],
+        )
+        with pytest.raises(
+            DataValidationError, match=r"not found: does_not_exist\.nii\.gz"
+        ):
+            run_pipeline(config, data_path, output_dir=tmp_path / "out")
+
+    def test_t1_data_list_cannot_be_empty(self) -> None:
+        with pytest.raises(ValidationError):
+            self._config({"method": "hifi", **HIFI_PROTOCOL}, t1_data=[])
 
     def test_hifi_without_t1_data_does_not_skip_t1_mapping(
         self, tmp_path: Path, phantom: dict[str, Any]
