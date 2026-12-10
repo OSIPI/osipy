@@ -275,11 +275,8 @@ In practice, the AIF may arrive at different times in different tissue regions. 
 
     ```python
     result = osipy.fit_model(
-        "extended_tofts",
-        concentration,
-        aif,
-        time,
-        fit_delay=True,  # Estimate arterial delay per voxel
+        "extended_tofts", concentration, aif, time,
+        fit_delay=True  # Estimate arterial delay per voxel
     )
 
     # Access delay map (in seconds)
@@ -307,9 +304,9 @@ osipy uses physiologically reasonable defaults:
     ```python
     # Default initial guesses
     {
-        "Ktrans": 0.1,  # min⁻¹
-        "ve": 0.2,  # fraction
-        "vp": 0.02,  # fraction
+        'Ktrans': 0.1,   # min⁻¹
+        've': 0.2,       # fraction
+        'vp': 0.02,      # fraction
     }
     ```
 
@@ -322,9 +319,9 @@ Constraints ensure physiological plausibility:
     ```python
     # Default bounds (Extended Tofts)
     {
-        "Ktrans": (0.0, 5.0),  # min⁻¹
-        "ve": (0.001, 1.0),  # fraction
-        "vp": (0.0, 1.0),  # fraction
+        'Ktrans': (0.0, 5.0),   # min⁻¹
+        've': (0.001, 1.0),     # fraction
+        'vp': (0.0, 1.0),      # fraction
     }
     ```
 

@@ -95,11 +95,7 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     # Select a sample voxel with good signal
     sample_indices = np.where(mask)
     center_idx = len(sample_indices[0]) // 2
-    x, y, z = (
-        sample_indices[0][center_idx],
-        sample_indices[1][center_idx],
-        sample_indices[2][center_idx],
-    )
+    x, y, z = sample_indices[0][center_idx], sample_indices[1][center_idx], sample_indices[2][center_idx]
 
     # Extract signal at all b-values
     signal = dwi_dataset.data[x, y, z, :]
@@ -112,21 +108,21 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
     # Linear scale
-    axes[0].plot(b_values, signal_norm, "ko-", markersize=8)
-    axes[0].set_xlabel("b-value (s/mm²)")
-    axes[0].set_ylabel("S/S₀")
-    axes[0].set_title("Signal Decay (Linear)")
+    axes[0].plot(b_values, signal_norm, 'ko-', markersize=8)
+    axes[0].set_xlabel('b-value (s/mm²)')
+    axes[0].set_ylabel('S/S₀')
+    axes[0].set_title('Signal Decay (Linear)')
     axes[0].grid(True, alpha=0.3)
 
     # Log scale - should show bi-exponential behavior
-    axes[1].semilogy(b_values, signal_norm, "ko-", markersize=8)
-    axes[1].set_xlabel("b-value (s/mm²)")
-    axes[1].set_ylabel("S/S₀ (log scale)")
-    axes[1].set_title("Signal Decay (Log) - Look for curvature at low b")
+    axes[1].semilogy(b_values, signal_norm, 'ko-', markersize=8)
+    axes[1].set_xlabel('b-value (s/mm²)')
+    axes[1].set_ylabel('S/S₀ (log scale)')
+    axes[1].set_title('Signal Decay (Log) - Look for curvature at low b')
     axes[1].grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.savefig("ivim_signal_decay.png", dpi=150)
+    plt.savefig('ivim_signal_decay.png', dpi=150)
     plt.show()
     ```
 
@@ -156,20 +152,18 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
 
     # result is an IVIMFitResult object with ParameterMap attributes
     # Access .values on each ParameterMap to get the numpy arrays
-    D = result.d_map.values  # Tissue diffusion
-    D_star = result.d_star_map.values  # Pseudo-diffusion
-    f = result.f_map.values  # Perfusion fraction
-    s0 = result.s0_map.values  # Signal at b=0
+    D = result.d_map.values           # Tissue diffusion
+    D_star = result.d_star_map.values # Pseudo-diffusion
+    f = result.f_map.values           # Perfusion fraction
+    s0 = result.s0_map.values         # Signal at b=0
     r_squared = result.r_squared
     quality_mask = result.quality_mask
 
     # Statistics on valid voxels
     valid = quality_mask > 0
     print(f"\nIVIM Results (valid voxels: {valid.sum()}):")
-    print(f"  D:     {D[valid].mean() * 1e3:.3f} ± {D[valid].std() * 1e3:.3f} × 10⁻³ mm²/s")
-    print(
-        f"  D*:    {D_star[valid].mean() * 1e3:.1f} ± {D_star[valid].std() * 1e3:.1f} × 10⁻³ mm²/s"
-    )
+    print(f"  D:     {D[valid].mean()*1e3:.3f} ± {D[valid].std()*1e3:.3f} × 10⁻³ mm²/s")
+    print(f"  D*:    {D_star[valid].mean()*1e3:.1f} ± {D_star[valid].std()*1e3:.1f} × 10⁻³ mm²/s")
     print(f"  f:     {f[valid].mean():.3f} ± {f[valid].std():.3f}")
     print(f"  R²:    {r_squared[valid].mean():.4f}")
     ```
@@ -219,9 +213,9 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     custom_params = IVIMFitParams(
         method=FittingMethod.SEGMENTED,
         bounds={
-            "D": (0.0005, 0.003),  # Tighter D range
+            "D": (0.0005, 0.003),    # Tighter D range
             "D_star": (0.01, 0.05),  # Tighter D* range
-            "f": (0.0, 0.5),  # Lower max f
+            "f": (0.0, 0.5),         # Lower max f
         },
     )
 
@@ -252,36 +246,36 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     fig, axes = plt.subplots(2, 3, figsize=(14, 9))
 
     # Row 1: IVIM parameters
-    im0 = axes[0, 0].imshow(D[:, :, slice_idx] * 1e3, cmap="viridis", vmin=0, vmax=2)
-    axes[0, 0].set_title("D (×10⁻³ mm²/s)")
+    im0 = axes[0, 0].imshow(D[:, :, slice_idx] * 1e3, cmap='viridis', vmin=0, vmax=2)
+    axes[0, 0].set_title('D (×10⁻³ mm²/s)')
     plt.colorbar(im0, ax=axes[0, 0])
 
-    im1 = axes[0, 1].imshow(D_star[:, :, slice_idx] * 1e3, cmap="plasma", vmin=0, vmax=50)
-    axes[0, 1].set_title("D* (×10⁻³ mm²/s)")
+    im1 = axes[0, 1].imshow(D_star[:, :, slice_idx] * 1e3, cmap='plasma', vmin=0, vmax=50)
+    axes[0, 1].set_title('D* (×10⁻³ mm²/s)')
     plt.colorbar(im1, ax=axes[0, 1])
 
-    im2 = axes[0, 2].imshow(f[:, :, slice_idx], cmap="hot", vmin=0, vmax=0.3)
-    axes[0, 2].set_title("f (perfusion fraction)")
+    im2 = axes[0, 2].imshow(f[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.3)
+    axes[0, 2].set_title('f (perfusion fraction)')
     plt.colorbar(im2, ax=axes[0, 2])
 
     # Row 2: Quality metrics
-    im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap="gray", vmin=0.5, vmax=1)
-    axes[1, 0].set_title("R²")
+    im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0.5, vmax=1)
+    axes[1, 0].set_title('R²')
     plt.colorbar(im3, ax=axes[1, 0])
 
-    im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap="binary")
-    axes[1, 1].set_title("Quality Mask")
+    im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap='binary')
+    axes[1, 1].set_title('Quality Mask')
     plt.colorbar(im4, ax=axes[1, 1])
 
-    im5 = axes[1, 2].imshow(b0_image[:, :, slice_idx], cmap="gray")
-    axes[1, 2].set_title("b=0 Reference")
+    im5 = axes[1, 2].imshow(b0_image[:, :, slice_idx], cmap='gray')
+    axes[1, 2].set_title('b=0 Reference')
     plt.colorbar(im5, ax=axes[1, 2])
 
     for ax in axes.flat:
-        ax.axis("off")
+        ax.axis('off')
 
     plt.tight_layout()
-    plt.savefig("ivim_parameter_maps.png", dpi=300, bbox_inches="tight")
+    plt.savefig('ivim_parameter_maps.png', dpi=300, bbox_inches='tight')
     plt.show()
     ```
 
@@ -314,24 +308,20 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
         D_star_voxel = D_star[x, y, z]
         f_voxel = f[x, y, z]
 
-        signal_fit = f_voxel * np.exp(-b_dense * D_star_voxel) + (1 - f_voxel) * np.exp(
-            -b_dense * D_voxel
-        )
+        signal_fit = f_voxel * np.exp(-b_dense * D_star_voxel) + (1 - f_voxel) * np.exp(-b_dense * D_voxel)
 
         # Plot
-        axes[i].semilogy(b_values, signal_norm, "ko", markersize=8, label="Measured")
-        axes[i].semilogy(b_dense, signal_fit, "r-", linewidth=2, label="Fitted")
-        axes[i].set_xlabel("b-value (s/mm²)")
-        axes[i].set_ylabel("S/S₀")
-        axes[i].set_title(
-            f"Voxel ({x},{y},{z})\nD={D_voxel * 1e3:.2f}, D*={D_star_voxel * 1e3:.1f}, f={f_voxel:.2f}"
-        )
+        axes[i].semilogy(b_values, signal_norm, 'ko', markersize=8, label='Measured')
+        axes[i].semilogy(b_dense, signal_fit, 'r-', linewidth=2, label='Fitted')
+        axes[i].set_xlabel('b-value (s/mm²)')
+        axes[i].set_ylabel('S/S₀')
+        axes[i].set_title(f'Voxel ({x},{y},{z})\nD={D_voxel*1e3:.2f}, D*={D_star_voxel*1e3:.1f}, f={f_voxel:.2f}')
         axes[i].legend(fontsize=8)
         axes[i].grid(True, alpha=0.3)
         axes[i].set_ylim(0.1, 1.1)
 
     plt.tight_layout()
-    plt.savefig("ivim_fitting_quality.png", dpi=150)
+    plt.savefig('ivim_fitting_quality.png', dpi=150)
     plt.show()
     ```
 
@@ -343,30 +333,28 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     fig, axes = plt.subplots(1, 3, figsize=(12, 4))
 
     # D histogram
-    axes[0].hist(D[valid] * 1e3, bins=50, color="steelblue", edgecolor="white")
-    axes[0].axvline(D[valid].mean() * 1e3, color="red", linestyle="--")
-    axes[0].set_xlabel("D (×10⁻³ mm²/s)")
-    axes[0].set_ylabel("Voxel Count")
-    axes[0].set_title(f"Diffusion Coefficient\nMean: {D[valid].mean() * 1e3:.3f}")
+    axes[0].hist(D[valid] * 1e3, bins=50, color='steelblue', edgecolor='white')
+    axes[0].axvline(D[valid].mean() * 1e3, color='red', linestyle='--')
+    axes[0].set_xlabel('D (×10⁻³ mm²/s)')
+    axes[0].set_ylabel('Voxel Count')
+    axes[0].set_title(f'Diffusion Coefficient\nMean: {D[valid].mean()*1e3:.3f}')
 
     # D* histogram
-    axes[1].hist(
-        D_star[valid] * 1e3, bins=50, color="purple", edgecolor="white", range=(0, 100)
-    )
-    axes[1].axvline(D_star[valid].mean() * 1e3, color="red", linestyle="--")
-    axes[1].set_xlabel("D* (×10⁻³ mm²/s)")
-    axes[1].set_ylabel("Voxel Count")
-    axes[1].set_title(f"Pseudo-diffusion\nMean: {D_star[valid].mean() * 1e3:.1f}")
+    axes[1].hist(D_star[valid] * 1e3, bins=50, color='purple', edgecolor='white', range=(0, 100))
+    axes[1].axvline(D_star[valid].mean() * 1e3, color='red', linestyle='--')
+    axes[1].set_xlabel('D* (×10⁻³ mm²/s)')
+    axes[1].set_ylabel('Voxel Count')
+    axes[1].set_title(f'Pseudo-diffusion\nMean: {D_star[valid].mean()*1e3:.1f}')
 
     # f histogram
-    axes[2].hist(f[valid], bins=50, color="orange", edgecolor="white")
-    axes[2].axvline(f[valid].mean(), color="red", linestyle="--")
-    axes[2].set_xlabel("f (fraction)")
-    axes[2].set_ylabel("Voxel Count")
-    axes[2].set_title(f"Perfusion Fraction\nMean: {f[valid].mean():.3f}")
+    axes[2].hist(f[valid], bins=50, color='orange', edgecolor='white')
+    axes[2].axvline(f[valid].mean(), color='red', linestyle='--')
+    axes[2].set_xlabel('f (fraction)')
+    axes[2].set_ylabel('Voxel Count')
+    axes[2].set_title(f'Perfusion Fraction\nMean: {f[valid].mean():.3f}')
 
     plt.tight_layout()
-    plt.savefig("ivim_histograms.png", dpi=150)
+    plt.savefig('ivim_histograms.png', dpi=150)
     plt.show()
     ```
 
@@ -433,16 +421,14 @@ Save results in BIDS format:
     f = result.f_map.values
     valid = result.quality_mask > 0
 
-    print(f"D mean: {D[valid].mean() * 1e3:.3f} × 10⁻³ mm²/s")
-    print(f"D* mean: {D_star[valid].mean() * 1e3:.1f} × 10⁻³ mm²/s")
+    print(f"D mean: {D[valid].mean()*1e3:.3f} × 10⁻³ mm²/s")
+    print(f"D* mean: {D_star[valid].mean()*1e3:.1f} × 10⁻³ mm²/s")
     print(f"f mean: {f[valid].mean():.3f}")
 
     # 5. Export (expects dict[str, ParameterMap])
     osipy.export_bids(
         {"D": result.d_map, "D_star": result.d_star_map, "f": result.f_map},
-        "derivatives/osipy",
-        "01",
-        "01",
+        "derivatives/osipy", "01", "01",
     )
     ```
 

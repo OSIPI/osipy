@@ -41,7 +41,6 @@ Or from Python:
 
 ```python
 import osipy
-
 print(f"osipy version: {osipy.__version__}")
 print(f"GPU available: {osipy.is_gpu_available()}")
 ```
@@ -110,9 +109,9 @@ aif = osipy.ParkerAIF()(time)
 
 # Create synthetic concentration curves
 # Ground truth parameters
-ktrans_true = 0.1  # min^-1
-ve_true = 0.2  # fraction
-vp_true = 0.02  # fraction
+ktrans_true = 0.1   # min^-1
+ve_true = 0.2       # fraction
+vp_true = 0.02      # fraction
 
 # Generate concentration using Extended Tofts model
 # This simulates what real tissue would produce
@@ -233,30 +232,30 @@ slice_idx = 2
 fig, axes = plt.subplots(1, 4, figsize=(14, 3))
 
 # Ktrans
-im0 = axes[0].imshow(ktrans_map[:, :, slice_idx], cmap="hot", vmin=0, vmax=0.2)
-axes[0].set_title("Ktrans (min⁻¹)")
+im0 = axes[0].imshow(ktrans_map[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.2)
+axes[0].set_title('Ktrans (min⁻¹)')
 plt.colorbar(im0, ax=axes[0])
 
 # ve
-im1 = axes[1].imshow(ve_map[:, :, slice_idx], cmap="viridis", vmin=0, vmax=0.5)
-axes[1].set_title("ve (fraction)")
+im1 = axes[1].imshow(ve_map[:, :, slice_idx], cmap='viridis', vmin=0, vmax=0.5)
+axes[1].set_title('ve (fraction)')
 plt.colorbar(im1, ax=axes[1])
 
 # vp
-im2 = axes[2].imshow(vp_map[:, :, slice_idx], cmap="plasma", vmin=0, vmax=0.1)
-axes[2].set_title("vp (fraction)")
+im2 = axes[2].imshow(vp_map[:, :, slice_idx], cmap='plasma', vmin=0, vmax=0.1)
+axes[2].set_title('vp (fraction)')
 plt.colorbar(im2, ax=axes[2])
 
 # R²
-im3 = axes[3].imshow(r_squared[:, :, slice_idx], cmap="gray", vmin=0, vmax=1)
-axes[3].set_title("R²")
+im3 = axes[3].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0, vmax=1)
+axes[3].set_title('R²')
 plt.colorbar(im3, ax=axes[3])
 
 for ax in axes:
-    ax.axis("off")
+    ax.axis('off')
 
 plt.tight_layout()
-plt.savefig("dce_results.png", dpi=150)
+plt.savefig('dce_results.png', dpi=150)
 plt.show()
 ```
 

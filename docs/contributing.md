@@ -28,6 +28,7 @@ class MyModelParams(ModelParameters):
 
 @register_model("my_model")
 class MyModel(BasePerfusionModel[MyModelParams]):
+
     @property
     def name(self) -> str:
         return "My Custom Model"
@@ -107,7 +108,6 @@ All numerical code uses `xp = get_array_module()` so it runs on both CPU and GPU
 ```python
 from osipy.common.backend.array_module import get_array_module
 
-
 def my_function(data, other):
     xp = get_array_module(data, other)
     return xp.exp(-data)
@@ -152,7 +152,6 @@ pytest tests/unit/dce/test_models.py  # Specific file
 import numpy as np
 import pytest
 from osipy.dce.models import ToftsModel
-
 
 class TestMyModel:
     @pytest.fixture

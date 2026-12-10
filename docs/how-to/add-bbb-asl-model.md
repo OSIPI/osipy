@@ -105,9 +105,9 @@ Extend `ASLQuantificationParams` with multi-echo and exchange parameters.
         """
 
         echo_times: list[float] = field(default_factory=lambda: [10.0, 30.0, 50.0])
-        t2_blood: float = 150.0  # ms at 3T
-        t2_tissue: float = 80.0  # ms at 3T
-        kw_init: float = 3.0  # 1/s initial guess
+        t2_blood: float = 150.0   # ms at 3T
+        t2_tissue: float = 80.0   # ms at 3T
+        kw_init: float = 3.0      # 1/s initial guess
     ```
 
 ## Step 2: Implement BBB Quantification Model
@@ -189,13 +189,10 @@ optional `quantify()` method.
 
             # Build T2 weighting matrix: [exp(-TE/T2b), exp(-TE/T2t)]
             # Shape: (n_echoes, 2)
-            t2_matrix = xp.stack(
-                [
-                    xp.exp(-te_ms / params.t2_blood),
-                    xp.exp(-te_ms / params.t2_tissue),
-                ],
-                axis=1,
-            )
+            t2_matrix = xp.stack([
+                xp.exp(-te_ms / params.t2_blood),
+                xp.exp(-te_ms / params.t2_tissue),
+            ], axis=1)
 
             # Reshape delta_m for least-squares: (..., n_echoes) -> (n_voxels, n_echoes)
             spatial_shape = delta_m.shape[:-1]
@@ -203,9 +200,9 @@ optional `quantify()` method.
 
             # Solve for [delta_M_iv, delta_M_ev] per voxel via least squares
             # A @ x = b  =>  x = (A^T A)^{-1} A^T b
-            ata = t2_matrix.T @ t2_matrix  # (2, 2)
-            ata_inv = xp.linalg.inv(ata)  # (2, 2)
-            proj = ata_inv @ t2_matrix.T  # (2, n_echoes)
+            ata = t2_matrix.T @ t2_matrix        # (2, 2)
+            ata_inv = xp.linalg.inv(ata)          # (2, 2)
+            proj = ata_inv @ t2_matrix.T          # (2, n_echoes)
 
             # Separate compartments: (2, n_echoes) @ (n_echoes, n_voxels) -> (2, n_voxels)
             components = proj @ dm_2d.T
@@ -223,17 +220,9 @@ optional `quantify()` method.
             tau_s = params.label_duration / 1000.0
             t1b_s = params.t1_blood / 1000.0
 
-            numerator = (
-                6000.0
-                * params.partition_coefficient
-                * delta_m_total
-                * xp.exp(pld_s / t1b_s)
-            )
+            numerator = 6000.0 * params.partition_coefficient * delta_m_total * xp.exp(pld_s / t1b_s)
             denominator = (
-                2.0
-                * params.labeling_efficiency
-                * t1b_s
-                * m0_flat
+                2.0 * params.labeling_efficiency * t1b_s * m0_flat
                 * (1.0 - xp.exp(-tau_s / t1b_s))
             )
             cbf = numerator / (denominator + 1e-10)
@@ -326,9 +315,8 @@ multi-echo processing.
 
 
     @register_difference_method("multi_te_pairwise")
-    def _difference_multi_te_pairwise(
-        controls, labels, control_indices, label_indices, asl_data, xp
-    ):
+    def _difference_multi_te_pairwise(controls, labels, control_indices,
+                                       label_indices, asl_data, xp):
         """Pair-wise subtraction preserving echo-time dimension.
 
         For multi-echo ASL data with shape (x, y, z, n_echoes, n_volumes),
@@ -428,35 +416,23 @@ Define a result container with `ParameterMap` instances for all BBB ASL outputs.
 
     result = BBBASLResult(
         cbf_map=ParameterMap(
-            name="CBF",
-            symbol="CBF",
-            units="mL/100g/min",
-            values=cbf_3d,
-            affine=np.eye(4),
+            name="CBF", symbol="CBF", units="mL/100g/min",
+            values=cbf_3d, affine=np.eye(4),
             quality_mask=quality_mask,
         ),
         kw_map=ParameterMap(
-            name="Kw",
-            symbol="Kw",
-            units="1/s",
-            values=kw_3d,
-            affine=np.eye(4),
+            name="Kw", symbol="Kw", units="1/s",
+            values=kw_3d, affine=np.eye(4),
             quality_mask=quality_mask,
         ),
         ps_w_map=ParameterMap(
-            name="PS_w",
-            symbol="PS_w",
-            units="mL/100g/min",
-            values=ps_w_3d,
-            affine=np.eye(4),
+            name="PS_w", symbol="PS_w", units="mL/100g/min",
+            values=ps_w_3d, affine=np.eye(4),
             quality_mask=quality_mask,
         ),
         v_iv_map=ParameterMap(
-            name="v_iv",
-            symbol="v_iv",
-            units="mL/100mL",
-            values=v_iv_3d,
-            affine=np.eye(4),
+            name="v_iv", symbol="v_iv", units="mL/100mL",
+            values=v_iv_3d, affine=np.eye(4),
             quality_mask=quality_mask,
         ),
         quality_mask=quality_mask,
@@ -522,10 +498,7 @@ Use the BBB multi-PLD model with the existing multi-PLD quantification pipeline:
     from osipy.asl.quantification import quantify_multi_pld
 
     result = quantify_multi_pld(
-        data,
-        m0,
-        params,
-        mask=mask,
+        data, m0, params, mask=mask,
     )
     ```
 

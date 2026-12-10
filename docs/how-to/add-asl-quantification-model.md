@@ -47,7 +47,12 @@ Create a new file, e.g., `osipy/asl/quantification/my_labeling.py`:
                 * params.partition_coefficient
                 * delta_m
                 * xp.exp(params.pld / params.t1_blood)
-            ) / (2.0 * params.labeling_efficiency * params.t1_blood * m0)
+            ) / (
+                2.0
+                * params.labeling_efficiency
+                * params.t1_blood
+                * m0
+            )
 
             return cbf
     ```

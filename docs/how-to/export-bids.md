@@ -177,7 +177,7 @@ Export analysis results in Brain Imaging Data Structure (BIDS) derivatives forma
 !!! example "Export results for multiple subjects"
 
     ```python
-    subjects = ["01", "02", "03"]
+    subjects = ['01', '02', '03']
 
     for subj in subjects:
         # Load and process
@@ -207,15 +207,15 @@ Export analysis results in Brain Imaging Data Structure (BIDS) derivatives forma
             {
                 "Name": "osipy",
                 "Version": osipy.__version__,
-                "CodeURL": "https://github.com/OSIPI/osipy",
+                "CodeURL": "https://github.com/OSIPI/osipy"
             }
         ],
         "SourceDatasets": [
             {
                 "DOI": "doi:xxxxx",  # If applicable
-                "URL": "path/to/source",
+                "URL": "path/to/source"
             }
-        ],
+        ]
     }
 
     with open("derivatives/osipy/dataset_description.json", "w") as f:

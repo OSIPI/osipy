@@ -271,13 +271,13 @@ All loading functions return a `PerfusionDataset`:
 ```python
 @dataclass
 class PerfusionDataset:
-    data: NDArray[np.floating]  # Image data (3D or 4D)
-    affine: NDArray[np.floating]  # 4x4 voxel-to-world transform
-    modality: Modality  # DCE, DSC, ASL, or IVIM
-    time_points: NDArray | None  # Time points for 4D data
+    data: NDArray[np.floating]      # Image data (3D or 4D)
+    affine: NDArray[np.floating]    # 4x4 voxel-to-world transform
+    modality: Modality              # DCE, DSC, ASL, or IVIM
+    time_points: NDArray | None     # Time points for 4D data
     acquisition_params: AcquisitionParams  # Modality-specific params
-    source_path: Path  # Original file path
-    source_format: str  # "nifti", "dicom", or "bids"
+    source_path: Path               # Original file path
+    source_format: str              # "nifti", "dicom", or "bids"
 ```
 
 ### Acquisition Parameters
@@ -291,7 +291,6 @@ class DCEAcquisitionParams:
     flip_angles: list[float]
     temporal_resolution: float | None
 
-
 # ASL
 @dataclass
 class ASLAcquisitionParams:
@@ -300,7 +299,6 @@ class ASLAcquisitionParams:
     labeling_duration: float
     background_suppression: bool
     m0_scale: float | None
-
 
 # IVIM
 @dataclass

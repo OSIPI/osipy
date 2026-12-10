@@ -76,9 +76,7 @@ result = fit_model("extended_tofts", concentration=conc, aif=aif, time=time, mas
 ```python
 from osipy.dsc import compute_perfusion_maps, get_deconvolver
 
-maps = compute_perfusion_maps(
-    delta_r2, aif, time, mask=mask, deconvolution_method="oSVD"
-)
+maps = compute_perfusion_maps(delta_r2, aif, time, mask=mask, deconvolution_method="oSVD")
 # maps.cbv, maps.cbf, maps.mtt, maps.ttp, maps.tmax
 ```
 
@@ -88,11 +86,8 @@ maps = compute_perfusion_maps(
 from osipy.asl import quantify_cbf
 
 cbf = quantify_cbf(
-    difference_image,
-    labeling_scheme="pcasl",
-    pld=1800,
-    label_duration=1800,
-    m0=m0_data,
+    difference_image, labeling_scheme="pcasl",
+    pld=1800, label_duration=1800, m0=m0_data,
 )
 ```
 
@@ -145,10 +140,9 @@ All components use a registry pattern. Adding a custom model is one file, one de
 from osipy.dce.models.registry import register_model
 from osipy.dce.models.base import BasePerfusionModel
 
-
 @register_model("my_model")
-class MyModel(BasePerfusionModel): ...
-
+class MyModel(BasePerfusionModel):
+    ...
 
 # Now usable everywhere:
 result = fit_model("my_model", concentration=conc, aif=aif, time=time)

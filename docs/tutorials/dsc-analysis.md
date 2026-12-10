@@ -95,7 +95,7 @@ For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvoluti
     # Signal minimum (peak contrast)
     signal_min_idx = np.argmin(global_signal)
 
-    print(f"Baseline frames: 0-{bolus_arrival - 1}")
+    print(f"Baseline frames: 0-{bolus_arrival-1}")
     print(f"Bolus arrival: frame {bolus_arrival} ({time[bolus_arrival]:.1f} s)")
     print(f"Peak contrast: frame {signal_min_idx} ({time[signal_min_idx]:.1f} s)")
 
@@ -103,16 +103,16 @@ For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvoluti
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(time, global_signal, "b-", linewidth=2)
-    ax.axvline(time[bolus_arrival], color="r", linestyle="--", label="Bolus arrival")
-    ax.axvspan(0, time[bolus_arrival], alpha=0.2, color="green", label="Baseline")
-    ax.set_xlabel("Time (s)")
-    ax.set_ylabel("Signal (a.u.)")
-    ax.set_title("Global DSC-MRI Signal Time Course")
+    ax.plot(time, global_signal, 'b-', linewidth=2)
+    ax.axvline(time[bolus_arrival], color='r', linestyle='--', label='Bolus arrival')
+    ax.axvspan(0, time[bolus_arrival], alpha=0.2, color='green', label='Baseline')
+    ax.set_xlabel('Time (s)')
+    ax.set_ylabel('Signal (a.u.)')
+    ax.set_title('Global DSC-MRI Signal Time Course')
     ax.legend()
     ax.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig("dsc_signal_timecourse.png", dpi=150)
+    plt.savefig('dsc_signal_timecourse.png', dpi=150)
     plt.show()
     ```
 
@@ -129,9 +129,7 @@ For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvoluti
     )
 
     print(f"ΔR2* shape: {delta_r2.shape}")
-    print(
-        f"ΔR2* range: {delta_r2[brain_mask].min():.2f} to {delta_r2[brain_mask].max():.2f} s⁻¹"
-    )
+    print(f"ΔR2* range: {delta_r2[brain_mask].min():.2f} to {delta_r2[brain_mask].max():.2f} s⁻¹")
     ```
 
 !!! note "ΔR2* Relationship"
@@ -190,21 +188,21 @@ The AIF is critical for accurate perfusion quantification:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
     # AIF time course
-    axes[0].plot(time, aif_curve, "r-", linewidth=2)
-    axes[0].set_xlabel("Time (s)")
-    axes[0].set_ylabel("ΔR2* (s⁻¹)")
-    axes[0].set_title("Arterial Input Function")
+    axes[0].plot(time, aif_curve, 'r-', linewidth=2)
+    axes[0].set_xlabel('Time (s)')
+    axes[0].set_ylabel('ΔR2* (s⁻¹)')
+    axes[0].set_title('Arterial Input Function')
     axes[0].grid(True, alpha=0.3)
 
     # AIF location
     slice_idx = dsc_dataset.shape[2] // 2
-    axes[1].imshow(mean_signal[:, :, slice_idx], cmap="gray")
-    axes[1].imshow(aif_mask[:, :, slice_idx], cmap="Reds", alpha=0.5)
-    axes[1].set_title("AIF Voxel Location")
-    axes[1].axis("off")
+    axes[1].imshow(mean_signal[:, :, slice_idx], cmap='gray')
+    axes[1].imshow(aif_mask[:, :, slice_idx], cmap='Reds', alpha=0.5)
+    axes[1].set_title('AIF Voxel Location')
+    axes[1].axis('off')
 
     plt.tight_layout()
-    plt.savefig("dsc_aif.png", dpi=150)
+    plt.savefig('dsc_aif.png', dpi=150)
     plt.show()
     ```
 
@@ -249,7 +247,6 @@ The AIF is critical for accurate perfusion quantification:
     # CBV from area under the curve
     # Integration using trapezoidal rule
     from osipy.common.backend import get_array_module
-
     xp = get_array_module(delta_r2)
 
     # Time step
@@ -284,9 +281,9 @@ The AIF is critical for accurate perfusion quantification:
 
     # Extract all maps (perfusion_maps is a DSCPerfusionMaps object)
     # Each attribute is a ParameterMap — use .values to get the numpy array
-    cbv = perfusion_maps.cbv.values  # ml/100g
-    cbf = perfusion_maps.cbf.values  # ml/100g/min
-    mtt = perfusion_maps.mtt.values  # seconds
+    cbv = perfusion_maps.cbv.values       # ml/100g
+    cbf = perfusion_maps.cbf.values       # ml/100g/min
+    mtt = perfusion_maps.mtt.values       # seconds
 
     # ttp and tmax are optional (may be None)
     ttp = perfusion_maps.ttp.values if perfusion_maps.ttp is not None else None
@@ -349,9 +346,8 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
     # wm_mask = ...  # Your white matter mask
 
     # For demonstration, use high-CBV threshold as proxy
-    wm_proxy = (cbv > np.percentile(cbv[brain_mask], 30)) & (
-        cbv < np.percentile(cbv[brain_mask], 50)
-    )
+    wm_proxy = (cbv > np.percentile(cbv[brain_mask], 30)) & \
+               (cbv < np.percentile(cbv[brain_mask], 50))
 
     # Calculate mean white matter CBV
     wm_cbv_mean = cbv[wm_proxy].mean()
@@ -374,38 +370,38 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
     fig, axes = plt.subplots(2, 3, figsize=(14, 9))
 
     # Row 1: Main perfusion parameters
-    im0 = axes[0, 0].imshow(cbv[:, :, slice_idx], cmap="hot", vmin=0, vmax=10)
-    axes[0, 0].set_title("CBV (ml/100g)")
+    im0 = axes[0, 0].imshow(cbv[:, :, slice_idx], cmap='hot', vmin=0, vmax=10)
+    axes[0, 0].set_title('CBV (ml/100g)')
     plt.colorbar(im0, ax=axes[0, 0])
 
-    im1 = axes[0, 1].imshow(cbf[:, :, slice_idx], cmap="jet", vmin=0, vmax=100)
-    axes[0, 1].set_title("CBF (ml/100g/min)")
+    im1 = axes[0, 1].imshow(cbf[:, :, slice_idx], cmap='jet', vmin=0, vmax=100)
+    axes[0, 1].set_title('CBF (ml/100g/min)')
     plt.colorbar(im1, ax=axes[0, 1])
 
-    im2 = axes[0, 2].imshow(mtt[:, :, slice_idx], cmap="viridis", vmin=0, vmax=10)
-    axes[0, 2].set_title("MTT (s)")
+    im2 = axes[0, 2].imshow(mtt[:, :, slice_idx], cmap='viridis', vmin=0, vmax=10)
+    axes[0, 2].set_title('MTT (s)')
     plt.colorbar(im2, ax=axes[0, 2])
 
     # Row 2: Timing and anatomy
     if ttp is not None:
-        im3 = axes[1, 0].imshow(ttp[:, :, slice_idx], cmap="plasma", vmin=0, vmax=30)
-        axes[1, 0].set_title("TTP (s)")
+        im3 = axes[1, 0].imshow(ttp[:, :, slice_idx], cmap='plasma', vmin=0, vmax=30)
+        axes[1, 0].set_title('TTP (s)')
         plt.colorbar(im3, ax=axes[1, 0])
 
     if tmax is not None:
-        im4 = axes[1, 1].imshow(tmax[:, :, slice_idx], cmap="inferno", vmin=0, vmax=10)
-        axes[1, 1].set_title("Tmax (s)")
+        im4 = axes[1, 1].imshow(tmax[:, :, slice_idx], cmap='inferno', vmin=0, vmax=10)
+        axes[1, 1].set_title('Tmax (s)')
         plt.colorbar(im4, ax=axes[1, 1])
 
-    im5 = axes[1, 2].imshow(mean_signal[:, :, slice_idx], cmap="gray")
-    axes[1, 2].set_title("Mean Signal (Anatomy)")
+    im5 = axes[1, 2].imshow(mean_signal[:, :, slice_idx], cmap='gray')
+    axes[1, 2].set_title('Mean Signal (Anatomy)')
     plt.colorbar(im5, ax=axes[1, 2])
 
     for ax in axes.flat:
-        ax.axis("off")
+        ax.axis('off')
 
     plt.tight_layout()
-    plt.savefig("dsc_perfusion_maps.png", dpi=300, bbox_inches="tight")
+    plt.savefig('dsc_perfusion_maps.png', dpi=300, bbox_inches='tight')
     plt.show()
     ```
 
@@ -418,7 +414,7 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
     fig, ax = plt.subplots(figsize=(10, 5))
 
     # AIF
-    ax.plot(time, aif_curve / aif_curve.max(), "r-", linewidth=2, label="AIF (normalized)")
+    ax.plot(time, aif_curve / aif_curve.max(), 'r-', linewidth=2, label='AIF (normalized)')
 
     # Sample tissue curves
     sample_indices = np.where(brain_mask)
@@ -426,15 +422,15 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
         idx = i * len(sample_indices[0]) // 4
         x, y, z = sample_indices[0][idx], sample_indices[1][idx], sample_indices[2][idx]
         tissue_curve = delta_r2[x, y, z, :]
-        ax.plot(time, tissue_curve / tissue_curve.max(), alpha=0.7, label=f"Tissue {i + 1}")
+        ax.plot(time, tissue_curve / tissue_curve.max(), alpha=0.7, label=f'Tissue {i+1}')
 
-    ax.set_xlabel("Time (s)")
-    ax.set_ylabel("Normalized ΔR2*")
-    ax.set_title("AIF vs Tissue Concentration Curves")
+    ax.set_xlabel('Time (s)')
+    ax.set_ylabel('Normalized ΔR2*')
+    ax.set_title('AIF vs Tissue Concentration Curves')
     ax.legend()
     ax.grid(True, alpha=0.3)
 
-    plt.savefig("dsc_time_courses.png", dpi=150)
+    plt.savefig('dsc_time_courses.png', dpi=150)
     plt.show()
     ```
 
@@ -513,9 +509,7 @@ Save results in BIDS format:
     # 7. Export (expects dict[str, ParameterMap])
     osipy.export_bids(
         {"CBV": perfusion_maps.cbv, "CBF": perfusion_maps.cbf, "MTT": perfusion_maps.mtt},
-        "derivatives/osipy",
-        "01",
-        "01",
+        "derivatives/osipy", "01", "01",
     )
 
     print(f"CBV mean: {perfusion_maps.cbv.values[brain_mask].mean():.2f} ml/100g")

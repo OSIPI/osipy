@@ -65,9 +65,7 @@ aif_curves = [concentration[x, y, z, :] for x, y, z in aif_coords]
 aif_mean = np.mean(aif_curves, axis=0)
 
 # Create AIF
-aif = osipy.ArterialInputFunction(
-    time=time, concentration=aif_mean, aif_type=AIFType.MEASURED
-)
+aif = osipy.ArterialInputFunction(time=time, concentration=aif_mean, aif_type=AIFType.MEASURED)
 ```
 
 ## Automatic AIF Detection
@@ -80,14 +78,14 @@ import osipy
 # Automatic AIF detection for DCE
 # detect_aif takes a PerfusionDataset, not raw arrays
 aif_result = osipy.detect_aif(
-    dataset=dce_dataset,  # PerfusionDataset from load_nifti()
+    dataset=dce_dataset,         # PerfusionDataset from load_nifti()
     roi_mask=brain_mask,
-    method="cluster",  # or "threshold"
+    method="cluster",            # or "threshold"
 )
 
 # Access the detected AIF (AIFDetectionResult object)
-aif = aif_result.aif  # ArterialInputFunction object
-aif_mask = aif_result.voxel_mask  # Which voxels were selected
+aif = aif_result.aif             # ArterialInputFunction object
+aif_mask = aif_result.voxel_mask # Which voxels were selected
 
 print(f"Selected {aif_mask.sum()} arterial voxels")
 ```
@@ -112,9 +110,7 @@ data_time = np.linspace(0, 40, 100)
 aif_interp = np.interp(data_time, aif_time, aif_conc)
 
 # Create interpolated AIF
-aif = osipy.ArterialInputFunction(
-    time=data_time, concentration=aif_interp, aif_type=AIFType.MEASURED
-)
+aif = osipy.ArterialInputFunction(time=data_time, concentration=aif_interp, aif_type=AIFType.MEASURED)
 ```
 
 ## AIF Quality Checks
@@ -123,7 +119,6 @@ Verify your AIF is suitable:
 
 ```python
 import numpy as np
-
 
 def check_aif_quality(aif):
     """Check AIF quality metrics."""
@@ -149,7 +144,6 @@ def check_aif_quality(aif):
     print(f"Peak: {peak_conc:.2f} mM at {peak_time:.1f} s")
     print(f"Estimated SNR: {snr:.1f}")
 
-
 check_aif_quality(aif)
 ```
 
@@ -159,7 +153,6 @@ Apply partial volume or dispersion correction:
 
 ```python
 from osipy.common.types import AIFType
-
 
 def correct_aif_partial_volume(aif, pv_fraction):
     """Correct AIF for partial volume effects.
@@ -177,7 +170,6 @@ def correct_aif_partial_volume(aif, pv_fraction):
         concentration=corrected_conc,
         aif_type=AIFType.MEASURED,
     )
-
 
 # Apply 30% partial volume correction
 aif_corrected = correct_aif_partial_volume(aif, pv_fraction=0.3)
@@ -201,7 +193,7 @@ perfusion_maps = osipy.compute_perfusion_maps(
     concentration=delta_r2,
     aif=aif.concentration,  # Pass the concentration array
     time=time,
-    mask=brain_mask,
+    mask=brain_mask
 )
 ```
 
@@ -215,19 +207,19 @@ import matplotlib.pyplot as plt
 fig, ax = plt.subplots(figsize=(8, 4))
 
 # Plot AIF
-ax.plot(aif.time, aif.concentration, "r-", linewidth=2, label="Custom AIF")
+ax.plot(aif.time, aif.concentration, 'r-', linewidth=2, label='Custom AIF')
 
 # Add reference population AIF for comparison
 parker = osipy.ParkerAIF()(aif.time)
-ax.plot(aif.time, parker.concentration, "b--", label="Parker AIF (reference)")
+ax.plot(aif.time, parker.concentration, 'b--', label='Parker AIF (reference)')
 
-ax.set_xlabel("Time (s)")
-ax.set_ylabel("Concentration (mM)")
-ax.set_title("Arterial Input Function Comparison")
+ax.set_xlabel('Time (s)')
+ax.set_ylabel('Concentration (mM)')
+ax.set_title('Arterial Input Function Comparison')
 ax.legend()
 ax.grid(True, alpha=0.3)
 
-plt.savefig("aif_comparison.png", dpi=150)
+plt.savefig('aif_comparison.png', dpi=150)
 plt.show()
 ```
 
@@ -283,11 +275,8 @@ Alternatively, use `fit_delay=True` in `fit_model()` to estimate the delay autom
 
 ```python
 result = osipy.fit_model(
-    "extended_tofts",
-    concentration,
-    aif,
-    time,
-    fit_delay=True,  # Estimates per-voxel arterial delay
+    "extended_tofts", concentration, aif, time,
+    fit_delay=True  # Estimates per-voxel arterial delay
 )
 delay_map = result.parameter_maps["delay"].values  # in seconds
 ```

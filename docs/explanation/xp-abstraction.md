@@ -26,7 +26,6 @@ Instead of writing:
 
     ```python
     import numpy as np
-
     result = np.exp(-data)  # CPU only
     ```
 
@@ -36,7 +35,6 @@ Or:
 
     ```python
     import cupy as cp
-
     result = cp.exp(-data)  # GPU only
     ```
 
@@ -47,10 +45,9 @@ The xp pattern offers a third option:
     ```python
     from osipy.common.backend.array_module import get_array_module
 
-
     def my_function(data):
         xp = get_array_module(data)  # Returns numpy or cupy
-        result = xp.exp(-data)  # Works on both!
+        result = xp.exp(-data)       # Works on both!
         return result
     ```
 
@@ -64,9 +61,8 @@ The xp pattern offers a third option:
     def get_array_module(*arrays):
         """Return numpy or cupy depending on input array type."""
         for arr in arrays:
-            if hasattr(arr, "__cuda_array_interface__"):
+            if hasattr(arr, '__cuda_array_interface__'):
                 import cupy
-
                 return cupy
         return numpy
     ```
@@ -83,7 +79,6 @@ Every numerical function in osipy follows this pattern:
 
     ```python
     from osipy.common.backend.array_module import get_array_module
-
 
     def fit_model(data, aif, time):
         """Fit pharmacokinetic model.
@@ -142,17 +137,14 @@ Some operations require CPU arrays:
     ```python
     from osipy.common.backend import to_numpy
 
-
     def save_result(data, filename):
         """Save data to file (requires numpy)."""
         data_cpu = to_numpy(data)  # Ensure numpy array
         np.save(filename, data_cpu)
 
-
     def plot_data(data):
         """Matplotlib requires numpy."""
         import matplotlib.pyplot as plt
-
         plt.plot(to_numpy(data))
     ```
 
@@ -164,7 +156,6 @@ To move data to GPU:
 
     ```python
     from osipy.common.backend import to_gpu
-
 
     def process_on_gpu(data):
         """Explicitly move to GPU."""
@@ -184,7 +175,6 @@ NumPy typing is OK (no runtime operations):
     ```python
     from numpy.typing import NDArray
     import numpy as np
-
 
     def my_function(data: NDArray[np.float64]) -> NDArray[np.float64]:
         xp = get_array_module(data)
@@ -212,7 +202,6 @@ File I/O always uses numpy (via nibabel, pydicom):
 
     ```python
     import nibabel as nib
-
 
     def load_and_process(filename):
         # Load with nibabel (returns numpy)
@@ -265,7 +254,6 @@ One codebase serves both:
         result = np.maximum(data, 0)  # BUG: uses np directly
         return result
 
-
     # CORRECT:
     def clip_positive(data):
         xp = get_array_module(data)
@@ -285,7 +273,6 @@ One codebase serves both:
         result = xp.where(mask, data, 0)  # Type mismatch
         return result
 
-
     # CORRECT:
     def good_function(data):
         xp = get_array_module(data)
@@ -302,15 +289,12 @@ One codebase serves both:
     # WRONG: scipy doesn't work with CuPy
     from scipy.optimize import minimize
 
-
     def bad_fit(data):
         xp = get_array_module(data)
         result = minimize(objective, x0)  # scipy can't use GPU arrays
 
-
     # CORRECT: Use osipy's Levenberg-Marquardt fitter
     from osipy.common.fitting import LevenbergMarquardtFitter
-
 
     def good_fit(data, bound_model, mask):
         fitter = LevenbergMarquardtFitter()
@@ -327,17 +311,14 @@ One codebase serves both:
     import pytest
     import numpy as np
 
-
     def test_my_function_cpu():
         data = np.array([1.0, 2.0, 3.0])
         result = my_function(data)
         assert isinstance(result, np.ndarray)
 
-
     @pytest.mark.skipif(not GPU_AVAILABLE, reason="No GPU")
     def test_my_function_gpu():
         import cupy as cp
-
         data = cp.array([1.0, 2.0, 3.0])
         result = my_function(data)
         assert isinstance(result, cp.ndarray)
@@ -348,15 +329,13 @@ One codebase serves both:
 !!! example "Parametrized fixture for both backends"
 
     ```python
-    @pytest.fixture(params=["numpy", "cupy"])
+    @pytest.fixture(params=['numpy', 'cupy'])
     def xp(request):
-        if request.param == "cupy":
-            pytest.importorskip("cupy")
+        if request.param == 'cupy':
+            pytest.importorskip('cupy')
             import cupy
-
             return cupy
         return numpy
-
 
     def test_my_function(xp):
         data = xp.array([1.0, 2.0, 3.0])
