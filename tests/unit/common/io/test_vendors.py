@@ -138,8 +138,8 @@ class TestSiemensParser:
         dcm.__contains__ = lambda self, key: key == (0x0019, 0x100C)
         mock_elem = MagicMock()
         mock_elem.value = 800.0
-        dcm.__getitem__ = (
-            lambda self, key: mock_elem if key == (0x0019, 0x100C) else None
+        dcm.__getitem__ = lambda self, key: (
+            mock_elem if key == (0x0019, 0x100C) else None
         )
 
         metadata = parser.extract_metadata(dcm)
