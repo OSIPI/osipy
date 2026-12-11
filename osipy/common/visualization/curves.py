@@ -167,7 +167,7 @@ def plot_residue_function(
         Time points, in seconds, from 0.
     residue : NDArray
         Residue function values, with the same length as ``time``. A
-        circulant method (cSVD, oSVD, Tikhonov) gives a
+        circulant method (cSVD, oSVD) gives a
         ``DeconvolutionResult.residue_function`` of ``2 * len(time)`` points:
         the last half holds negative times. Pass the first ``len(time)``
         points.

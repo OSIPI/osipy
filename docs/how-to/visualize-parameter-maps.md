@@ -139,7 +139,7 @@ ax = plot_multi_curves(
 ```
 
 For DSC, `plot_residue_function()` shows a residue function from the deconvolution.
-A circulant method (cSVD, oSVD, Tikhonov) returns `2 * len(time)` points, and the last half holds negative times. Pass the first `len(time)` points:
+A circulant method (cSVD, oSVD) returns `2 * len(time)` points, and the last half holds negative times. Pass the first `len(time)` points:
 
 ```python
 from osipy.common.visualization import plot_residue_function

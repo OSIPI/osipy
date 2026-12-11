@@ -44,7 +44,7 @@ deconvolution:
 
 When you change the method, the valid options change with it: `sSVD` and `cSVD`
 have one `threshold`, `oSVD` has `oscillation_index` and `default_threshold`,
-and `tikhonov` has `lambda_`.
+and `tikhonov` has none.
 The key is `method` for all components. The name of the block gives
 the topic, for example `model: {method: biexponential}`.
 

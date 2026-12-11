@@ -159,7 +159,7 @@ A selection in a config is a registry name or the config of a component with its
     ```
 
     For the example data, the block prints a mean CBV of 50.77 mL/100g and a mean CBF of 1945.5 mL/100g/min. The example curves are not physiological.
-    The deconvolution configs are `OSVDConfig`, `SSVDConfig`, `CSVDConfig` and `TikhonovConfig`. For no leakage correction, use `leakage="none"`.
+    The deconvolution configs are `OSVDConfig`, `SSVDConfig` and `CSVDConfig`; `tikhonov` has no options, so select it by name. For no leakage correction, use `leakage="none"`.
     The pipeline finds the AIF in the voxels with the highest peak. To give the AIF, pass `aif_signal=` or `aif_voxels=` to `run()`.
     The pipeline has no normalization step. To get relative maps, call `osipy.dsc.normalize_to_white_matter()` on the maps of the result.
     For the steps of the pipeline, see [DSC Deconvolution](../explanation/dsc-deconvolution.md#the-steps-of-the-dsc-pipeline).

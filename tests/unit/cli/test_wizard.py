@@ -576,14 +576,14 @@ class TestCollectDSCConfig:
         from osipy.dsc import DECONVOLUTION_METHODS, LEAKAGE_METHODS
 
         leakage_choice = str(LEAKAGE_METHODS.names().index("none") + 1)
-        deconvolution_choice = str(DECONVOLUTION_METHODS.names().index("tikhonov") + 1)
+        deconvolution_choice = str(DECONVOLUTION_METHODS.names().index("cSVD") + 1)
         inputs = _make_input_fn(
             [
                 "25",  # te
                 "8",  # baseline_frames
                 leakage_choice,  # leakage method: none (no options)
-                deconvolution_choice,  # deconvolution method: tikhonov
-                "0.5",  # lambda_
+                deconvolution_choice,  # deconvolution method: cSVD
+                "0.05",  # threshold
                 "0.45",  # hematocrit_ratio
             ]
         )
@@ -592,7 +592,7 @@ class TestCollectDSCConfig:
         assert cfg == {
             "acquisition": {"te": 25.0, "baseline_frames": 8},
             "leakage": {"method": "none"},
-            "deconvolution": {"method": "tikhonov", "lambda_": 0.5},
+            "deconvolution": {"method": "cSVD", "threshold": 0.05},
             "hematocrit_ratio": 0.45,
         }
 
@@ -600,7 +600,7 @@ class TestCollectDSCConfig:
         mc = DSCPipelineYAML(**yaml.safe_load(yaml_str)["pipeline"])
         assert mc.acquisition.te == 25.0
         assert mc.leakage.method == "none"
-        assert mc.deconvolution.lambda_ == 0.5
+        assert mc.deconvolution.threshold == 0.05
         assert mc.hematocrit_ratio == 0.45
 
 

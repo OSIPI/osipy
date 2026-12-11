@@ -27,7 +27,6 @@ from osipy.dsc import (
     CSVDConfig,
     OSVDConfig,
     SSVDConfig,
-    TikhonovConfig,
     compute_perfusion_maps,
     correct_leakage,
     signal_to_delta_r2,
@@ -80,7 +79,7 @@ class TestDSCPipelineConfig:
     def test_names_resolve_to_default_configs(self) -> None:
         config = DSCPipelineConfig(leakage="none", deconvolution="tikhonov")
         assert config.leakage == LEAKAGE_METHODS.to_config("none")
-        assert config.deconvolution == TikhonovConfig()
+        assert config.deconvolution == DECONVOLUTION_METHODS.to_config("tikhonov")
 
     def test_config_instances_are_kept(self) -> None:
         leakage = BSWConfig(use_t1_correction=False)
@@ -244,7 +243,6 @@ class TestDSCPipelineSelections:
         [
             (SSVDConfig(), SSVDConfig(threshold=0.05)),
             (CSVDConfig(), CSVDConfig(threshold=0.05)),
-            (TikhonovConfig(), TikhonovConfig(lambda_=5.0)),
             # A target that no candidate threshold reaches: each voxel then
             # uses the fallback threshold.
             (OSVDConfig(), OSVDConfig(oscillation_index=1e-9)),
@@ -496,7 +494,6 @@ class TestDSCCLI:
         [
             ({"method": "sSVD"}, {"method": "sSVD", "threshold": 0.05}),
             ({"method": "cSVD"}, {"method": "cSVD", "threshold": 0.05}),
-            ({"method": "tikhonov"}, {"method": "tikhonov", "lambda_": 5.0}),
             (
                 {"method": "oSVD", "oscillation_index": 1e-9},
                 {
@@ -506,7 +503,7 @@ class TestDSCCLI:
                 },
             ),
         ],
-        ids=["sSVD-threshold", "cSVD-threshold", "tikhonov-lambda", "oSVD-fallback"],
+        ids=["sSVD-threshold", "cSVD-threshold", "oSVD-fallback"],
     )
     def test_deconvolution_option_changes_the_maps(
         self,
@@ -543,6 +540,7 @@ class TestDSCCLI:
         [
             {"deconvolution": {"method": "sSVD", "oscillation_index": 0.05}},
             {"deconvolution": {"method": "lm"}},
+            {"deconvolution": {"method": "tikhonov", "lambda_": 0.5}},
             {"leakage": {"method": "none", "fitting_range": [1, 5]}},
             {"leakage": {"fitting_range": [1, 2, 3]}},
             {"normalization": {"method": "mean"}},
@@ -561,7 +559,7 @@ class TestDSCCLI:
     def test_yaml_model_round_trip(self) -> None:
         config = DSCPipelineYAML(
             leakage={"method": "bsw", "fitting_range": [10, 50]},
-            deconvolution={"method": "tikhonov", "lambda_": 0.5},
+            deconvolution={"method": "cSVD", "threshold": 0.05},
         )
         for mode in ("python", "json"):
             assert DSCPipelineYAML.model_validate(config.model_dump(mode=mode)) == (
