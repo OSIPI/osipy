@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from osipy.common.config import MethodConfig, construct_from_config
 from osipy.common.dataset import PerfusionDataset
 from osipy.dsc import (
     DSCPerfusionMaps,
@@ -31,13 +30,15 @@ from osipy.dsc import (
     correct_leakage,
     signal_to_delta_r2,
 )
-from osipy.dsc.deconvolution.config import DECONVOLVER_REGISTRY, OSVDConfig
+from osipy.dsc.deconvolution.config import OSVDConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from osipy.common.config import MethodConfig
 
 
 @dataclass
@@ -56,7 +57,7 @@ class DSCPipelineConfig:
         Whether to apply leakage correction.
     deconvolution : MethodConfig
         Deconvolution method config (discriminated by ``method``:
-        ``sSVD``/``cSVD``/``oSVD``), carrying that method's parameters.
+        ``sSVD``/``cSVD``/``oSVD``, ``Tikhonov``), carrying that method's parameters.
     output_dir : Path | None
         Output directory for results.
     """
@@ -214,17 +215,13 @@ class DSCPipeline:
         if progress_callback:
             progress_callback("Perfusion Computation", 0.0)
 
-        deconvolver = construct_from_config(
-            DECONVOLVER_REGISTRY, self.config.deconvolution
-        )
         perfusion_maps = compute_perfusion_maps(
             delta_r2=delta_r2_corrected,
             aif=aif,
             time=time,
             mask=mask,
             deconvolve=True,
-            deconvolution_method=self.config.deconvolution.method,
-            fitter=deconvolver,
+            deconvolution=self.config.deconvolution,
             hematocrit_ratio=self.config.hematocrit_ratio,
         )
 
