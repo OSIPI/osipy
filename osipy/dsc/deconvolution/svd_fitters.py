@@ -2,7 +2,8 @@
 
 These fitters work with ``BoundDSCModel`` which pre-computes the SVD
 of the AIF convolution matrix. Each fitter implements a different
-regularization strategy.
+regularization strategy and declares, as ``matrix_type``, which convolution
+matrix (``"toeplitz"`` or ``"circulant"``) the model must be built with.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from osipy.common.backend.array_module import get_array_module, to_numpy
 from osipy.common.fitting.base import BaseFitter
 from osipy.common.fitting.registry import register_fitter
+from osipy.dsc.deconvolution.lcurve import solve_tikhonov_lcurve
 
 if TYPE_CHECKING:
     import numpy as np
@@ -88,8 +90,7 @@ def _reconstruct_r2(
 class SSVDFitter(BaseFitter):
     """Standard SVD fitter with truncation.
 
-    Uses a Toeplitz (causal) convolution matrix. The ``BoundDSCModel``
-    must be created with ``matrix_type='toeplitz'`` for correct results.
+    Uses a Toeplitz (causal) convolution matrix.
 
     References
     ----------
@@ -97,6 +98,7 @@ class SSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "sSVD"
+    matrix_type = "toeplitz"
 
     def __init__(self, threshold: float = 0.2) -> None:
         self.threshold = threshold
@@ -140,15 +142,7 @@ class SSVDFitter(BaseFitter):
         cbf, mtt, ta = _extract_perfusion_params(R_batch, model._dt, xp)
         params = xp.stack([cbf, mtt, ta])
 
-        # R2: reconstruct and compare
-        R_nn = xp.maximum(R_batch, 0.0)
-        peak = xp.max(R_nn, axis=0, keepdims=True) + 1e-10
-        predicted = cbf[xp.newaxis, :] * R_nn / peak
-        A_recon = model._U @ (
-            model._S[:, xp.newaxis] * (model._Vh @ (predicted * model._dt))
-        )
-        r2 = _compute_r2(observed_batch, A_recon, xp)
-
+        r2 = _reconstruct_r2(observed_batch, R_batch, model, xp)
         converged = xp.ones(n_voxels, dtype=bool)
         return params, r2, converged
 
@@ -166,6 +160,7 @@ class CSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "cSVD"
+    matrix_type = "circulant"
 
     def __init__(self, threshold: float = 0.2) -> None:
         self.threshold = threshold
@@ -227,6 +222,7 @@ class OSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "oSVD"
+    matrix_type = "circulant"
 
     def __init__(
         self,
@@ -333,12 +329,13 @@ class OSVDFitter(BaseFitter):
         return params, r2, converged
 
 
-@register_fitter("tikhonov")
+@register_fitter("Tikhonov")
 class TikhonovFitter(BaseFitter):
-    """Tikhonov regularization fitter for DSC deconvolution.
+    """Tikhonov-regularized SVD fitter, lambda chosen per voxel by the L-curve.
 
-    Uses Tikhonov filtering: filter_i = S_i / (S_i^2 + lambda^2)
-    with optional L-curve criterion for lambda selection.
+    Filter factors ``S / (S**2 + lambda**2)``; see
+    :mod:`osipy.dsc.deconvolution.lcurve`. Lambda is not a user parameter: a
+    fixed value would depend on the units of the AIF and the time step.
 
     References
     ----------
@@ -346,12 +343,11 @@ class TikhonovFitter(BaseFitter):
        bolus-tracking MRI: improved characterization of the tissue
        residue function using Tikhonov regularization. MRM
        2003;50(6):1237-1247.
+    .. [2] Hansen PC, O'Leary DP. SIAM J Sci Comput 1993;14(6):1487-1503.
     """
 
-    fitting_method_name = "tikhonov"
-
-    def __init__(self, lambda_: float = 0.1) -> None:
-        self.lambda_ = lambda_
+    fitting_method_name = "Tikhonov"
+    matrix_type = "toeplitz"
 
     def fit_batch(
         self,
@@ -361,13 +357,10 @@ class TikhonovFitter(BaseFitter):
     ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
         """Fit a batch of voxels via Tikhonov-regularized SVD.
 
-        Applies Tikhonov filtering S_i / (S_i^2 + lambda^2) to the
-        singular values for smooth residue function recovery.
-
         Parameters
         ----------
         model : FittableModel
-            Bound DSC model with pre-computed SVD.
+            Bound DSC model with pre-computed SVD (Toeplitz matrix).
         observed_batch : NDArray
             Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
         bounds_override : dict or None
@@ -383,19 +376,13 @@ class TikhonovFitter(BaseFitter):
             Boolean convergence flags, shape ``(n_voxels,)``.
         """
         xp = get_array_module(observed_batch)
-        _n_t, n_voxels = observed_batch.shape
+        n_voxels = observed_batch.shape[1]
 
-        S = model._S
-        filter_factors = S / (S**2 + self.lambda_**2)
-
-        UtC = model._U.T @ observed_batch
-        R_batch = model._Vh.T @ (filter_factors[:, xp.newaxis] * UtC)
-
-        cbf, mtt, ta = _extract_perfusion_params(
-            R_batch,
-            model._dt,
-            xp,
+        R_batch, _ = solve_tikhonov_lcurve(
+            model._U, model._S, model._Vh, observed_batch
         )
+
+        cbf, mtt, ta = _extract_perfusion_params(R_batch, model._dt, xp)
         params = xp.stack([cbf, mtt, ta])
 
         r2 = _reconstruct_r2(observed_batch, R_batch, model, xp)

@@ -38,6 +38,8 @@ from osipy.common.parameter_map import ParameterMap
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+    from osipy.common.config import MethodConfig
+
 
 @dataclass
 class DSCPerfusionMaps:
@@ -76,9 +78,7 @@ def compute_perfusion_maps(
     time: "NDArray[np.floating[Any]]",
     mask: "NDArray[np.bool_] | None" = None,
     deconvolve: bool = True,
-    deconvolution_method: str = "oSVD",
-    svd_threshold: float = 0.2,
-    fitter: Any = None,
+    deconvolution: "str | MethodConfig" = "oSVD",
     density: float = 1.04,
     hematocrit_ratio: float = 0.73,
 ) -> DSCPerfusionMaps:
@@ -101,10 +101,11 @@ def compute_perfusion_maps(
     deconvolve : bool
         If True, use SVD deconvolution for CBF estimation.
         If False, estimate CBF from peak height.
-    deconvolution_method : str
-        Deconvolution method name from the deconvolver registry (default "oSVD").
-    svd_threshold : float
-        SVD truncation threshold for deconvolution.
+    deconvolution : str or MethodConfig
+        Deconvolution method: a name (``"sSVD"``, ``"cSVD"``, ``"oSVD"``,
+        ``"Tikhonov"``), which uses that method's defaults, or a config from
+        :mod:`osipy.dsc.deconvolution.config` carrying its parameters, e.g.
+        ``CSVDConfig(threshold=0.1)``. Default ``"oSVD"``.
     density : float
         Brain tissue density in g/ml (default 1.04).
     hematocrit_ratio : float
@@ -144,60 +145,39 @@ def compute_perfusion_maps(
 
     # Compute CBF and MTT
     if deconvolve:
-        from osipy.common.fitting.registry import FITTER_REGISTRY
+        from osipy.dsc.deconvolution.config import make_deconvolver
+        from osipy.dsc.deconvolution.signal_model import (
+            BoundDSCModel,
+            DSCConvolutionModel,
+        )
 
-        if deconvolution_method in FITTER_REGISTRY:
-            # New fitter-based path
-            from osipy.dsc.deconvolution.signal_model import (
-                BoundDSCModel,
-                DSCConvolutionModel,
-            )
+        fitter = make_deconvolver(deconvolution)
+        bound = BoundDSCModel(
+            DSCConvolutionModel(), aif, time, matrix_type=fitter.matrix_type
+        )
 
-            dsc_model = DSCConvolutionModel()
-            matrix_type = "toeplitz" if deconvolution_method == "sSVD" else "circulant"
-            bound = BoundDSCModel(dsc_model, aif, time, matrix_type=matrix_type)
-            # Use an explicitly-constructed fitter (carrying its config) when
-            # provided; otherwise fall back to a default-constructed one.
-            if fitter is None:
-                fitter = FITTER_REGISTRY[deconvolution_method]()
-
-            # Reshape to 4D for fit_image: (x, y, z, t)
-            original_shape = delta_r2.shape
-            spatial_shape_4d = original_shape[:-1]
-            # Ensure at least 3 spatial dims for fit_image
-            if len(spatial_shape_4d) < 3:
-                padded = list(spatial_shape_4d) + [1] * (3 - len(spatial_shape_4d))
-                data_4d = delta_r2.reshape(*padded, n_timepoints)
-                mask_3d = mask.reshape(*padded) if mask is not None else None
-            else:
-                data_4d = delta_r2
-                mask_3d = mask
-
-            result_maps = fitter.fit_image(bound, data_4d, mask=mask_3d)
-
-            # Extract arrays from ParameterMap results
-            cbf_data = xp.asarray(result_maps["CBF"].values)
-            mtt_data = xp.asarray(result_maps["MTT"].values)
-            delay_data = xp.asarray(result_maps["Ta"].values)
-
-            # Reshape back to original spatial shape
-            if len(spatial_shape_4d) < 3:
-                cbf_data = cbf_data.reshape(spatial_shape)
-                mtt_data = mtt_data.reshape(spatial_shape)
-                delay_data = delay_data.reshape(spatial_shape)
-
-            tmax_data = delay_data
+        # fit_image needs at least 3 spatial dims: (x, y, z, t)
+        spatial_shape_4d = delta_r2.shape[:-1]
+        if len(spatial_shape_4d) < 3:
+            padded = list(spatial_shape_4d) + [1] * (3 - len(spatial_shape_4d))
+            data_4d = delta_r2.reshape(*padded, n_timepoints)
+            mask_3d = mask.reshape(*padded)
         else:
-            # Legacy deconvolver path
-            from osipy.dsc.deconvolution import get_deconvolver
+            data_4d = delta_r2
+            mask_3d = mask
 
-            deconvolver = get_deconvolver(deconvolution_method)
-            deconv_result = deconvolver.deconvolve(delta_r2, aif, time, mask=mask)
+        result_maps = fitter.fit_image(bound, data_4d, mask=mask_3d)
 
-            cbf_data = deconv_result.cbf
-            mtt_data = deconv_result.mtt
-            delay_data = deconv_result.delay
-            tmax_data = deconv_result.delay  # Tmax from residue function peak
+        cbf_data = xp.asarray(result_maps["CBF"].values)
+        mtt_data = xp.asarray(result_maps["MTT"].values)
+        delay_data = xp.asarray(result_maps["Ta"].values)
+
+        if len(spatial_shape_4d) < 3:
+            cbf_data = cbf_data.reshape(spatial_shape)
+            mtt_data = mtt_data.reshape(spatial_shape)
+            delay_data = delay_data.reshape(spatial_shape)
+
+        tmax_data = delay_data
     else:
         # Simple estimation without deconvolution
         cbf_data = _estimate_cbf_simple(delta_r2, aif, mask)

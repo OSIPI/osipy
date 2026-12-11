@@ -76,7 +76,7 @@ result = fit_model("extended_tofts", concentration=conc, aif=aif, time=time, mas
 ```python
 from osipy.dsc import compute_perfusion_maps, get_deconvolver
 
-maps = compute_perfusion_maps(delta_r2, aif, time, mask=mask, deconvolution_method="oSVD")
+maps = compute_perfusion_maps(delta_r2, aif, time, mask=mask, deconvolution="oSVD")
 # maps.cbv, maps.cbf, maps.mtt, maps.ttp, maps.tmax
 ```
 

@@ -23,7 +23,7 @@ class TestFitterRegistry:
         import osipy.dsc.deconvolution.svd_fitters  # noqa: F401
 
         result = list_fitters()
-        for name in ["sSVD", "cSVD", "oSVD", "tikhonov"]:
+        for name in ["sSVD", "cSVD", "oSVD", "Tikhonov"]:
             assert name in result, f"Fitter '{name}' not registered"
 
     def test_get_fitter_lm(self):
