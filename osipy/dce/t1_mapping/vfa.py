@@ -49,11 +49,20 @@ class T1MappingResult:
         Equilibrium magnetization map (optional).
     quality_mask : NDArray[np.bool_]
         Mask of successfully fitted voxels.
+    b1_map : ParameterMap | None
+        Flip angle scale ``k_fa`` (actual / nominal flip angle, i.e. relative
+        B1+), for methods that estimate it (DESPOT1-HIFI). Dimensionless.
+    r2_map : ParameterMap | None
+        Coefficient of determination of the fit in each fitted voxel, for
+        methods that report it (DESPOT1-HIFI). Not used to build
+        ``quality_mask``.
     """
 
     t1_map: ParameterMap
     m0_map: ParameterMap | None = None
     quality_mask: "NDArray[np.bool_] | None" = None
+    b1_map: ParameterMap | None = None
+    r2_map: ParameterMap | None = None
 
 
 def _fit_t1_linear_vectorized(

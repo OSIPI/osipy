@@ -175,6 +175,64 @@ class TestDCET1MappingGPUEquivalence:
         )
 
 
+class TestDCEHIFIGPUEquivalence:
+    """Test DESPOT1-HIFI T1 mapping GPU/CPU equivalence."""
+
+    def test_hifi_t1_gpu_cpu_equivalence(self):
+        """DESPOT1-HIFI gives equivalent T1, M0 and k_fa on GPU and CPU."""
+        from osipy.dce.t1_mapping.binding import BoundHIFIModel
+        from osipy.dce.t1_mapping.hifi import compute_t1_hifi
+        from osipy.dce.t1_mapping.models import HIFISignalModel
+
+        nan = float("nan")
+        protocol = {
+            "flip_angles": np.array([5.0, 5.0, 2.0, 5.0, 12.0]),
+            "tr": 5.4,
+            "ti": np.array([168.0, 1068.0, nan, nan, nan]),
+            "n_readout": np.array([160.0, 160.0, nan, nan, nan]),
+            "recovery_delay": np.array([0.0, 0.0, nan, nan, nan]),
+            "kspace_center": np.array([0.5, 0.5, nan, nan, nan]),
+        }
+        rng = np.random.default_rng(161)
+        shape = (8, 8, 2)
+        n_voxels = int(np.prod(shape))
+        truth = np.stack(
+            [
+                rng.uniform(600.0, 2500.0, n_voxels),
+                np.full(n_voxels, 5000.0),
+                rng.uniform(0.8, 1.2, n_voxels),
+            ]
+        )
+        model = BoundHIFIModel(
+            HIFISignalModel(),
+            np.deg2rad(protocol["flip_angles"]),
+            protocol["tr"],
+            ti=protocol["ti"],
+            n_readout=protocol["n_readout"],
+            recovery_delay=protocol["recovery_delay"],
+            kspace_center=protocol["kspace_center"],
+        )
+        signal = model.predict_array_batch(truth, np)
+        signal = np.abs(signal + rng.normal(0.0, 2.0, signal.shape))
+        signal = signal.T.reshape(*shape, -1)
+
+        result_cpu = compute_t1_hifi(signal=signal, **protocol)
+        result_gpu = compute_t1_hifi(signal=to_gpu(signal), **protocol)
+
+        np.testing.assert_array_equal(
+            result_cpu.quality_mask, to_numpy(result_gpu.quality_mask)
+        )
+        valid = result_cpu.quality_mask
+        assert valid.any()
+        for name in ("t1_map", "m0_map", "b1_map"):
+            assert_allclose(
+                to_numpy(getattr(result_gpu, name).values)[valid],
+                getattr(result_cpu, name).values[valid],
+                rtol=1e-5,
+                err_msg=f"DESPOT1-HIFI {name} GPU/CPU results differ",
+            )
+
+
 class TestDSCDeconvolutionGPUHandling:
     """Test DSC deconvolution GPU array handling."""
 

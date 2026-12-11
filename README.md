@@ -16,7 +16,7 @@ A Python library implementing [OSIPI](https://www.osipi.org/) standards for MRI 
 
 ## Features
 
-- **DCE-MRI** — T1 mapping (VFA, Look-Locker), signal-to-concentration conversion, pharmacokinetic modeling (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM), arterial delay fitting
+- **DCE-MRI** — T1 mapping (VFA, Look-Locker, DESPOT1-HIFI), signal-to-concentration conversion, pharmacokinetic modeling (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM), arterial delay fitting
 - **DSC-MRI** — Delta-R2* conversion, SVD deconvolution (sSVD/cSVD/oSVD/Tikhonov), leakage correction, CBV/CBF/MTT/Tmax maps
 - **ASL** — PCASL/PASL/CASL labeling schemes, M0 calibration, single and multi-PLD CBF quantification, ATT estimation
 - **IVIM** — Bi-exponential diffusion-perfusion fitting with segmented, simultaneous, and Bayesian approaches
