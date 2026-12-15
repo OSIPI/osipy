@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 class DataConfig(BaseModel):
     """Data loading configuration."""
 
+    model_config = {"extra": "forbid"}
+
     format: Literal["auto", "nifti", "dicom", "bids"] = Field(
         default="auto",
         description="format of the input data (auto: detected from the data path)",
@@ -108,6 +110,8 @@ class DataConfig(BaseModel):
 class OutputConfig(BaseModel):
     """Output configuration."""
 
+    model_config = {"extra": "forbid"}
+
     format: Literal["nifti"] = Field(
         default="nifti",
         description="format of the output maps (NIfTI, .nii.gz)",
@@ -117,6 +121,8 @@ class OutputConfig(BaseModel):
 class BackendConfig(BaseModel):
     """GPU/CPU backend configuration."""
 
+    model_config = {"extra": "forbid"}
+
     force_cpu: bool = Field(
         default=False,
         description="force CPU execution even if GPU is available",
@@ -125,6 +131,8 @@ class BackendConfig(BaseModel):
 
 class LoggingConfig(BaseModel):
     """Logging configuration."""
+
+    model_config = {"extra": "forbid"}
 
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="INFO",
@@ -509,6 +517,8 @@ _MODALITY_PIPELINE_MODELS: dict[str, type[_PipelineYAML]] = {
 
 class PipelineConfig(BaseModel):
     """Top-level pipeline configuration from YAML."""
+
+    model_config = {"extra": "forbid"}
 
     modality: str
     pipeline: dict[str, Any] = {}

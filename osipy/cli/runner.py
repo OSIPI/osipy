@@ -106,15 +106,15 @@ def _resolve_path(relative: str, base_dir: Path) -> Path:
 
 
 def _load_mask(mask_path: str | None, base_dir: Path) -> NDArray[np.bool_] | None:
-    """Load mask file if specified."""
+    """Load the mask file, or return None when no file is given."""
     if mask_path is None:
         return None
     import nibabel as nib
 
     path = _resolve_path(mask_path, base_dir)
     if not path.exists():
-        logger.warning("Mask file not found: %s", path)
-        return None
+        msg = f"Mask file not found: {path}"
+        raise DataValidationError(msg)
     img = cast("SpatialImage", nib.load(path))
     return np.asarray(img.dataobj, dtype=bool)
 
@@ -168,14 +168,14 @@ def _load_aif(
 
 def _load_nifti_array(
     file_path: str, base_dir: Path
-) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]] | None:
-    """Load a NIfTI file as (data, affine), returning None when absent."""
+) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
+    """Load a NIfTI file as (data, affine)."""
     import nibabel as nib
 
     path = _resolve_path(file_path, base_dir)
     if not path.exists():
-        logger.warning("File not found: %s", path)
-        return None
+        msg = f"File not found: {path}"
+        raise DataValidationError(msg)
     img = cast("SpatialImage", nib.load(path))
     return np.asarray(img.dataobj, dtype=np.float64), np.asarray(
         img.affine, dtype=np.float64
@@ -476,18 +476,16 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
 
     t1_map = None
     if config.data.t1_map is not None:
-        loaded = _load_nifti_array(config.data.t1_map, base_dir)
-        if loaded is not None:
-            from osipy.common.parameter_map import ParameterMap
+        from osipy.common.parameter_map import ParameterMap
 
-            t1_data, _ = loaded
-            t1_map = ParameterMap(
-                name="T1",
-                symbol="T1",
-                units="ms",
-                values=t1_data,
-                affine=affine,
-            )
+        t1_data, _ = _load_nifti_array(config.data.t1_map, base_dir)
+        t1_map = ParameterMap(
+            name="T1",
+            symbol="T1",
+            units="ms",
+            values=t1_data,
+            affine=affine,
+        )
 
     acq = mc.acquisition
     has_t1 = t1_map is not None or acq.t1_assumed is not None
@@ -710,12 +708,7 @@ def _run_asl(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
 
     m0: NDArray[np.floating[Any]] | float
     if config.data.m0_data is not None:
-        loaded = _load_nifti_array(config.data.m0_data, base_dir)
-        if loaded is not None:
-            m0 = loaded[0]
-        else:
-            m0 = 1.0
-            logger.warning("M0 data not found, using M0=1.0")
+        m0, _ = _load_nifti_array(config.data.m0_data, base_dir)
     else:
         m0 = 1.0
         logger.warning("No M0 data specified, using M0=1.0")
@@ -759,10 +752,10 @@ def _run_ivim(config: PipelineConfig, data_path: Path, output_dir: Path) -> None
         b_values = np.array(config.data.b_values, dtype=np.float64)
     elif config.data.b_values_file is not None:
         bval_path = _resolve_path(config.data.b_values_file, base_dir)
-        if bval_path.exists():
-            b_values = np.loadtxt(bval_path, dtype=np.float64).ravel()
-        else:
-            logger.warning("b-values file not found: %s", bval_path)
+        if not bval_path.exists():
+            msg = f"b-values file not found: {bval_path}"
+            raise DataValidationError(msg)
+        b_values = np.loadtxt(bval_path, dtype=np.float64).ravel()
 
     if b_values is None and hasattr(dataset, "acquisition_params"):
         acq_params = dataset.acquisition_params

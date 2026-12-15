@@ -197,6 +197,14 @@ class TestSelections:
         )
         np.testing.assert_array_equal(_stack(from_file), _stack(inline))
 
+    def test_b_values_file_not_found_raises(self, tmp_path, ivim_files) -> None:
+        with pytest.raises(DataValidationError, match="b-values file not found"):
+            _run(
+                tmp_path,
+                ivim_files["noisy"],
+                data={"mask": "mask.nii.gz", "b_values_file": "absent.bval"},
+            )
+
     def test_b_values_are_necessary(self, tmp_path, ivim_files) -> None:
         with pytest.raises(DataValidationError, match="b-values must be provided"):
             _run(tmp_path, ivim_files["noisy"], data={"mask": "mask.nii.gz"})

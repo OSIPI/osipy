@@ -1253,6 +1253,24 @@ class TestCLIParser:
         args_short = parser.parse_args(["-o", "/out", "config.yaml", "/data"])
         assert args_short.output == "/out"
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "modality: dce\nmodalty: dsc\n",
+            "modality: dce\ndata:\n  msk: mask.nii.gz\n",
+            "modality: dce\noutput:\n  fmt: nifti\n",
+            "modality: dce\nbackend:\n  cpu: true\n",
+            "modality: dce\nlogging:\n  lvl: INFO\n",
+        ],
+    )
+    def test_unknown_key_outside_the_pipeline_block_is_rejected(
+        self, tmp_path, text
+    ) -> None:
+        config = tmp_path / "config.yaml"
+        config.write_text(text)
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+            load_config(config)
+
     def test_dump_defaults_unknown_modality(self, monkeypatch) -> None:
         """An unknown modality for --dump-defaults is a usage error."""
         from osipy.cli.main import main

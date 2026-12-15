@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from osipy.cli.config import PipelineConfig, dump_defaults, load_config
 from osipy.cli.runner import run_pipeline
-from osipy.common.exceptions import FittingError
+from osipy.common.exceptions import DataValidationError, FittingError
 from tests.conftest import (
     generate_asl_multi_pld_signal,
     generate_asl_single_pld_signal,
@@ -211,6 +211,15 @@ class TestAcquisitionBlock:
         run_pipeline(load_config(config_path), asl_files["single"], output_dir=tmp_path)
         cbf = np.asarray(nib.load(str(tmp_path / "cbf.nii.gz")).dataobj)
         assert np.any(cbf > 0)
+
+    @pytest.mark.parametrize("key", ["mask", "m0_data"])
+    def test_file_not_found_raises(self, tmp_path, asl_files, key) -> None:
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(f"modality: asl\ndata:\n  {key}: absent.nii.gz\n")
+        with pytest.raises(DataValidationError, match="not found"):
+            run_pipeline(
+                load_config(config_path), asl_files["single"], output_dir=tmp_path
+            )
 
     def test_method_and_pld_kind_are_checked_at_load(self, tmp_path) -> None:
         """The config is rejected when it is loaded, before any data is read."""
