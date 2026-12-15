@@ -99,7 +99,7 @@ Parameters: ['Ktrans', 've', 'vp']
 
 ### Examine the Results
 
-The `quality_mask` is a boolean array. `True` marks a voxel that osipy fitted. The mask does not apply an R² threshold, thus a fitted voxel can have a poor fit. Voxels outside the quality mask can contain NaN or zero values. Select the fitted voxels that also have R² >= 0.5 before you calculate statistics on a parameter map.
+The `quality_mask` is a boolean array. `True` marks a voxel that osipy fitted. Voxels outside the quality mask can contain NaN or zero values. Select the fitted voxels that also have R² >= 0.5 before you calculate statistics on a parameter map.
 
 ```python
 ktrans_map = result.parameter_maps["Ktrans"].values
@@ -170,16 +170,14 @@ The first command writes a config template. `osipy --help-me-pls` is an alternat
 
 For a NIfTI file of signal, set these keys in `config.yaml` before the run:
 
-- `acquisition.t1_assumed`: the T1 of the tissue in ms. As an alternative, set `data.t1_map` to the file of a T1 map. Without a T1 value, the CLI fits the signal as concentration and gives no message.
+- `acquisition.t1_assumed`: the T1 of the tissue in ms. As an alternative, set `data.t1_map` to the file of a T1 map.
 - `acquisition.tr`: the repetition time in ms.
 - `acquisition.flip_angles`: a list with one value, the flip angle of the dynamic series in degrees. For a NIfTI file, the CLI uses only the first value of the list.
 - `fitting.fit_delay: true`, if the series has frames before the contrast agent arrives.
 
-!!! warning "The config has no key for the time between frames"
+The CLI takes the time between frames from the JSON sidecar of the file (`RepetitionTimePreparation`, or `RepetitionTime` if that key is absent), or from the time step of the NIfTI header. Make sure that this value is the time between two frames in seconds. To see the time axis that the CLI uses, print `osipy.load_nifti("dce_data.nii.gz").time_points`.
 
-    The CLI takes the time between frames from the JSON sidecar of the file (`RepetitionTimePreparation`, or `RepetitionTime` if that key is absent). Without a sidecar, it takes the time step of the NIfTI header. If the value is not the time between two frames in seconds, the parameter maps are wrong and the CLI gives no message. To see the time axis that the CLI uses, print `osipy.load_nifti("dce_data.nii.gz").time_points`.
-
-To try the command on the example file `concentration.nii.gz`, use the template as it is. The file holds concentration, thus it needs no T1 value, and its sidecar `concentration.json` gives the time between frames.
+To try the command on the example file `concentration.nii.gz`, set `data.content: concentration` in the template. The file holds concentration, thus it needs no T1 value, and its sidecar `concentration.json` gives the time between frames.
 
 With these values, the CLI writes the parameter maps (Ktrans, ve, vp), a quality mask, and a metadata file to the output directory. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md) for the config structure, and [How to Load Perfusion Data](../how-to/load-perfusion-data.md) for the sidecar keys.
 

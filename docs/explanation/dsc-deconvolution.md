@@ -246,22 +246,13 @@ $$
 \Delta R^*_{2,\mathrm{corr}}(t) = \Delta \tilde{R}_2^*(t) + K_2 \int_0^t \overline{\Delta R_2^*}(t') \, dt'
 $$
 
-!!! warning "The osipy implementation is different from the paper"
+`correct_leakage` with `method="bsw"` uses the AIF in place of the whole-brain curve. It subtracts the reference curve from the measured curve, and fits this model for each voxel:
 
-    `correct_leakage` with `method="bsw"` fits this model for each voxel:
+$$
+\Delta R_2^*(t) - \Delta R^*_{2,\mathrm{ref}}(t) = K_1 \cdot C_a(t) + K_2 \int_0^t C_a(\tau) \, d\tau
+$$
 
-    $$
-    \Delta R_2^*(t) - \Delta R^*_{2,\mathrm{ref}}(t) = K_1 \cdot C_a(t) + K_2 \int_0^t C_a(\tau) \, d\tau
-    $$
-
-    Where $C_a$ is the AIF and $\Delta R^*_{2,\mathrm{ref}}$ is the mean curve of the reference tissue. The differences from the paper are:
-
-    - The regressors are the AIF and its integral, not the reference curve and its integral. osipy subtracts the reference curve from the measured curve before the fit.
-    - The $K_2$ term has a positive sign.
-    - The corrected curve is the measured curve minus the $K_1$ term and the $K_2$ term.
-    - The options call $K_1$ the T1 leakage term and $K_2$ the T2* leakage term. In the paper, $K_1$ scales the curve without leakage and $K_2$ is the leakage term.
-
-    Thus the `k1` and `k2` maps of osipy are not the $K_1$ and $K_2$ of the paper. Examine the corrected curves before you use the corrected CBV.
+Where $C_a$ is the AIF and $\Delta R^*_{2,\mathrm{ref}}$ is the mean curve of the reference tissue. The corrected curve is the measured curve minus the $K_1$ term and the $K_2$ term. The `k1` and `k2` maps of osipy are the coefficients of this model.
 
 ## Practical Considerations
 

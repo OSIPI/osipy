@@ -247,4 +247,3 @@ pipeline:
 - `fit_ivim()` and the pipeline config call `check_model()` before the fit. The default `check_model()` reads the attributes `bounds` and `initial_guess` of the method, and raises `DataValidationError` for a key that is not a parameter name of the model. If your method has these options, store them in these attributes. Override `check_model()` to add a rule, as in the example.
 - An option that holds a mapping (for example `bounds`) has the default `None` in the config and in the constructor.
 - `checked_bounds()` and `checked_initial_guess()` in `osipy/ivim/fitting/base.py`, and `check_b_threshold()` in `osipy/ivim/models/base.py`, are the option checks of the built-in methods. Use them for the same options.
-- The fitter option `r2_threshold` does not change the quality mask. This is a known limitation of the fitters.

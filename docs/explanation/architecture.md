@@ -231,7 +231,7 @@ graph LR
     Q --> PM["CBF"]
 ```
 
-The ASL pipeline applies only the T1 recovery correction and the T2* correction of the selected M0 calibration method to the M0 image (`correct_m0()`). It does not call `calibrate()`.
+The ASL pipeline applies the T1 recovery correction and the T2* correction of the selected M0 calibration method to the M0 image (`correct_m0()`).
 
 ### IVIM
 

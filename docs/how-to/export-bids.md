@@ -2,10 +2,7 @@
 
 Export analysis results in Brain Imaging Data Structure (BIDS) derivatives format.
 
-!!! warning "Experimental Feature"
-
-    `export_bids()` writes the parameter maps and one sidecar file. It writes no R² map and no quality mask.
-    osipy does not check the output with the BIDS validator.
+`export_bids()` writes the parameter maps and one sidecar file. The export is experimental: check the output with the BIDS validator before you share it.
 
 The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.ArterialInputFunction` sampled at `time`.
 They also use `result = osipy.fit_model("extended_tofts", concentration, aif, time)` and `affine`, the 4 x 4 affine of the source image (for example `osipy.load_nifti(path).affine`).
@@ -33,8 +30,7 @@ They also use `result = osipy.fit_model("extended_tofts", concentration, aif, ti
 
 ## Export the Maps
 
-The maps of `fit_model()` and of the pipelines have an identity affine, not the affine of the source image.
-`export_bids()` writes the affine of each map. Thus set the affine first, or the files lose the voxel size, the position and the orientation.
+`export_bids()` writes the affine of each map. Set the affine of each map to the affine of the source image before the export:
 
 ```python
 import dataclasses
@@ -73,10 +69,7 @@ To save the R² map and the quality mask, use `save_nifti()` as the [DCE pipelin
 
 `export_bids()` writes `dataset_description.json` if the file does not exist. You can add `SourceDatasets` to this file.
 
-!!! warning "Use one call for each subject and session"
-
-    A second call for the same subject and session writes `*_perf.json` again, with only the maps of that call.
-    It does not remove the map files of the first call, and it replaces a map file that has the same key.
+Use one call for each subject and session. A second call for the same subject and session writes `*_perf.json` again, with only the maps of that call.
 
 ## Export Other Modalities
 

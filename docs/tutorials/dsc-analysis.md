@@ -156,7 +156,7 @@ print(f"Median CBV {np.median(cbv[valid]):.2f} mL/100g, CBF {np.median(cbf[valid
 Median CBV 3.40 mL/100g, CBF 46.0 mL/100g/min, MTT 6.56 s
 ```
 
-The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV and a CBF above 0 and a finite MTT. It is not an R² filter. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
+The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV and a CBF above 0 and a finite MTT. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
 
 ### Deconvolution Methods
 
@@ -230,10 +230,6 @@ plt.show()
 For more plots, see [How to Visualize Parameter Maps](../how-to/visualize-parameter-maps.md).
 
 ## Step 10: Export Results
-
-!!! warning
-
-    BIDS derivative export is experimental. It is possible that the output is not fully BIDS compliant.
 
 ```python
 osipy.export_bids(

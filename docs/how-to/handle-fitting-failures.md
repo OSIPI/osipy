@@ -263,19 +263,9 @@ Merge only the parameters that the two models share. For example, a voxel with a
 
 ## Find a Failed Run in the CLI Log
 
-The CLI gives no warning for a low R². Read the log lines `Quality:` and `Parameter statistics`, which the CLI prints without the `-v` option.
+Read the log lines `Quality:` and `Parameter statistics`, which the CLI prints without the `-v` option (see [Read the Output](run-pipeline-cli.md#read-the-output)).
 A parameter that has `std=0` and `min` equal to `max` is at a bound in each voxel: the fits failed.
-These lines are from a DCE run on a NIfTI file with a config that has no `t1_assumed`, `tr` and `flip_angles`:
-
-```text
-INFO osipy.cli.runner: Quality: 256 / 256 voxels valid (100.0%)
-INFO osipy.cli.runner: Parameter statistics (valid voxels only):
-INFO osipy.cli.runner:   Ktrans      mean=5  std=0  min=5  max=5  median=5  [1/min]
-INFO osipy.cli.runner:   ve          mean=1  std=0  min=1  max=1  median=1  [fraction]
-INFO osipy.cli.runner:   vp          mean=1  std=0  min=1  max=1  median=1  [fraction]
-```
-
-Other usual config errors are a wrong population AIF model (`aif.model`), a wrong `tr` or `flip_angles`, and no `mask`.
+Usual config errors are a wrong population AIF model (`aif.model`), a wrong `tr` or `flip_angles`, and no `mask`.
 For the config of a correct run, see [How to Run a Pipeline from YAML](run-pipeline-cli.md).
 
 ## See Also

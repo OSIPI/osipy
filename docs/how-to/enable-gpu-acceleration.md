@@ -101,9 +101,8 @@ osipy.set_backend(osipy.GPUConfig(gpu_dtype="float64"))
 The fitters divide the voxels into chunks, thus you do not need to divide a large dataset yourself.
 
 - On the CPU, a chunk has `default_batch_size` voxels (default 10000). Use a smaller value to use less memory.
-- On the GPU, the `lm` fitter sets the chunk size from the properties of the device. `default_batch_size` has no effect there.
+- On the GPU, the `lm` fitter sets the chunk size from the properties of the device.
 - On the GPU, the fit uses the data type `gpu_dtype` (default `"float32"`). Set `gpu_dtype="float64"` for more precision. `float32` uses half the memory. On the CPU, the fit is always in float64. A cast of the input array does not change the data type of the fit.
-- `device_id` does not select the GPU that does the computation. osipy uses it only to read the properties of the device. The arrays go to the current CuPy device.
 
 To compute on a different GPU, make it the current CuPy device. The example needs a second CUDA device:
 

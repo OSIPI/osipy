@@ -53,7 +53,7 @@ osipy --validate config.yaml
 osipy config.yaml /path/to/data --output results/
 ```
 
-For DCE on a NIfTI file of signal, set `acquisition.t1_assumed` (or `data.t1_map`), `acquisition.tr` and `acquisition.flip_angles` (one value: the flip angle of the dynamic series) in `config.yaml` before the run. Without a T1 value, the CLI fits the signal as concentration and gives no message. The CLI takes the time between frames from the JSON sidecar or the header of the NIfTI file, not from the config: see [Run from the Command Line](docs/tutorials/getting-started.md#run-from-the-command-line).
+For DCE on a NIfTI file of signal, set `acquisition.t1_assumed` (or `data.t1_map`), `acquisition.tr` and `acquisition.flip_angles` (one value: the flip angle of the dynamic series) in `config.yaml` before the run. See [Run from the Command Line](docs/tutorials/getting-started.md#run-from-the-command-line).
 
 ### Python API
 

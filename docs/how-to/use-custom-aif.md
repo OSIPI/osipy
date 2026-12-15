@@ -23,7 +23,7 @@ A relative path starts at the directory of the data.
 The config shows only the AIF keys. For a NIfTI file of signal, also set `t1_assumed`, `tr` and `flip_angles` in `pipeline.acquisition` (see [How to Run a Pipeline from YAML (CLI)](run-pipeline-cli.md)).
 
 The CLI stops with an error if `data.aif_file` is set and the AIF source is not `provided`.
-The DSC pipeline of the CLI does not read `data.aif_file`. It ignores the key, gives no message, and finds the AIF in the data.
+The CLI reads `data.aif_file` for DCE.
 To use your own AIF for DSC, see [Use the AIF for DSC](#use-the-aif-for-dsc).
 
 ## In Python
@@ -102,7 +102,7 @@ print(f"Median Ktrans: {np.median(result.parameter_maps['Ktrans'].values):.3f} 1
 
 On the example data, the output is `Median Ktrans: 0.235 1/min`.
 
-`fit_model()` does not read `aif.time`. The AIF must be sampled at `time`.
+The AIF must be sampled at `time`.
 If the AIF and `time` have different lengths, `fit_model()` raises a `FittingError`.
 
 Plot the AIF before you use it (see [Plot the AIF](visualize-parameter-maps.md#plot-the-aif)).

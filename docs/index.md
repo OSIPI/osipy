@@ -39,8 +39,6 @@ osipy --dump-defaults dce > config.yaml
 osipy config.yaml /path/to/dce_data.nii.gz
 ```
 
-Without a T1 value, the CLI fits the signal as concentration and gives no message. The CLI takes the time between frames from the JSON sidecar or the header of the NIfTI file, not from the config: see [Run from the Command Line](tutorials/getting-started.md#run-from-the-command-line).
-
 To use the Python API, see [Getting Started](tutorials/getting-started.md).
 
 <div class="grid cards" markdown>

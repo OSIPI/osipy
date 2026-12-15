@@ -101,7 +101,7 @@ The textbook segmented method has two steps:
     S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
     $$
 
-The `"segmented"` method of osipy is different. It uses the two segments only to compute the initial estimates. A log-linear fit of the b-values at or above `b_threshold` gives D and f, and the b-values below `b_threshold` give D*. Then the method fits all parameters to all b-values. It does not hold D constant. The `"full"` method does the same fit from different initial estimates.
+The `"segmented"` method of osipy uses the two segments to compute the initial estimates. A log-linear fit of the b-values at or above `b_threshold` gives D and f, and the b-values below `b_threshold` give D*. Then the method fits all parameters to all b-values. The `"full"` method does the same fit from different initial estimates.
 
 ### Full Fitting
 

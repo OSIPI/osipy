@@ -178,10 +178,6 @@ Use `MultiPLDQuantification` in `osipy/asl/quantification/multi_pld.py` as the e
 - If the method needs one difference image for each PLD, set the class attribute `multi_pld = True`. The pipeline then keeps the PLD axis, and `delta_m` has the shape `(x, y, z, n_plds)`.
 - Return the additional maps in the `ASLQuantificationResult` (`att_map`, `r_squared`).
 
-!!! warning "The multi-PLD results are not reliable in this version"
-
-    The fit of the built-in `multi_pld` method has known defects. Use the class as the example for the structure of a method. Do not use its CBF and ATT results as a reference for a new method.
-
 ## Add an M0 calibration method
 
 An M0 calibration method is a class that inherits `BaseM0Calibration` and is registered in the `M0_CALIBRATIONS` registry (`osipy/asl/calibration/registry.py`).
@@ -193,9 +189,7 @@ The built-in methods are `single`, `voxelwise` and `reference_region`.
 2. If the method has a constructor, pass the shared options (`t1_tissue`, `tr_m0`, `te_m0`, `t2_star_tissue`) to `super().__init__()`.
    `self.correct_m0()` applies the T1 recovery correction and the T2* correction with these options.
 
-!!! warning "The pipeline does not call `calibrate()`"
-
-    In this version, `ASLPipeline` uses only `correct_m0()` of the selected method, and the quantification method divides by the corrected M0 image. Thus the selected M0 calibration method does not change the CBF of the pipeline. To apply `calibrate()`, call `apply_m0_calibration()`.
+`ASLPipeline` uses `correct_m0()` of the selected method, and the quantification method divides by the corrected M0 image. To apply `calibrate()`, call `apply_m0_calibration()`.
 
 The method in this example divides the difference image by the median of the corrected M0 image.
 

@@ -108,10 +108,6 @@ print(f"Median Ktrans: {np.median(ktrans[result.quality_mask]):.3f} 1/min")
 
 For the example data, the block prints `Median Ktrans: 0.100 1/min`, which is the true value.
 
-!!! warning "Spelling of the modality"
-
-    A `modality` string that is not `dce`, `dsc`, `asl` or `ivim` selects the DCE pipeline and gives no message.
-
 ## Run the Pipeline of a Modality
 
 Each pipeline has a config class and a `run()` method.
@@ -138,9 +134,7 @@ A selection in a config is a registry name or the config of a component with its
     The population AIF starts at time 0, and the bolus of the example data arrives after the baseline frames. The block prints `Median delay: 17.5 s`.
     For the same option in `fit_model()` and for a fixed AIF shift, see [AIF Timing Mismatch](handle-fitting-failures.md#aif-timing-mismatch).
 
-    !!! warning "Signal without T1"
-
-        If you give no `t1_data`, no `t1_map` and no `t1_assumed`, the pipeline does not convert the signal. It fits the input as concentration and gives no message.
+    The input is signal when you give `t1_data`, `t1_map` or `t1_assumed`. Without them, the pipeline takes the input as concentration.
 
     To use a T1 map that you have, pass `t1_map=` to `run()`.
     To compute the T1 map from variable flip angle (VFA) data, pass `t1_data=`, `flip_angles=` and `tr=` to `run()`. For a DICOM study with VFA series, see [How to Load Perfusion Data](load-perfusion-data.md).

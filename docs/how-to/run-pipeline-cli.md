@@ -6,7 +6,7 @@ Run an osipy pipeline from the command line with a YAML config file.
 
 - The data: one 4D NIfTI file `(x, y, z, t)`, a DICOM directory, or a BIDS dataset.
 - The frame interval of a NIfTI file. The CLI takes it from the JSON sidecar (`RepetitionTimePreparation`, else `RepetitionTime`), else from the header (`pixdim[4]`). If the file has none of these, the interval is 1 s.
-- The files of the `data` block (`mask`, `m0_data`, `t1_map`, `aif_file`, `b_values_file`). A relative path starts at the folder of the data, not at the folder of the config. If the CLI does not find a mask or an M0 file, it logs a warning and continues without the file.
+- The files of the `data` block (`mask`, `m0_data`, `t1_map`, `aif_file`, `b_values_file`). A relative path starts at the folder of the data, not at the folder of the config.
 - A place for the output. The CLI writes to `osipy_output/` beside the data, or to the folder of the `-o` option.
 
 The commands of this page use `data.nii.gz`, a DCE series `(8, 8, 4, 60)` with a frame interval of 3.5 s, and `brain_mask.nii.gz`.
@@ -60,21 +60,15 @@ As an alternative, write a template with a comment on each key, and edit it. The
 osipy --dump-defaults dce > config.yaml
 ```
 
-!!! warning "DCE on a NIfTI file needs three keys"
-
-    For a NIfTI file, set `t1_assumed` (ms), `tr` (ms) and `flip_angles` in `pipeline.acquisition` before the run. As an alternative to `t1_assumed`, set `data.t1_map`.
-    The CLI does not compute a T1 map from a NIfTI file, and the `t1_mapping` block has no effect.
-    The template has the three keys as comments. If you run it as it is, the CLI fits the signal as if it were concentration and gives no message. The parameter maps are then wrong.
-
-    Give one value in `flip_angles`: the flip angle of the dynamic series. With a NIfTI file there is no VFA step, and the CLI uses the list for the dynamic series. The list of four VFA angles of the template comment gives wrong maps and no message.
+For a NIfTI file of signal, set `t1_assumed` (ms), `tr` (ms) and `flip_angles` in `pipeline.acquisition` before the run. As an alternative to `t1_assumed`, set `data.t1_map`.
+Give one value in `flip_angles`: the flip angle of the dynamic series.
+For a NIfTI file that holds concentration in mM, set `data.content: concentration`. The run then needs no T1 value.
 
 ## Edit the Config
 
 The `acquisition` block holds the values that the scan fixes.
 Each other block of `pipeline` selects a component with the `method` key, and holds the options of that component.
-The `pipeline` block rejects a key that is not in the schema.
-The blocks `data`, `output`, `backend` and `logging`, and the top level of the file, ignore an unknown key and give no message.
-Thus `osipy --validate` does not find a key with a spelling error in these blocks (for example `data.msk`).
+Each block rejects a key that is not in the schema, thus `osipy --validate` finds a key with a spelling error (for example `data.msk`).
 The [YAML Configuration Reference](../reference/cli-config.md) lists each key.
 
 === "DCE"
@@ -106,7 +100,7 @@ The [YAML Configuration Reference](../reference/cli-config.md) lists each key.
     The `detected` AIF source finds the AIF in the data. The `provided` AIF source reads the AIF from `data.aif_file`.
 
     For a DICOM directory with VFA series (`osipy config.yaml /path/to/dicom_dir/`), the CLI computes the T1 map.
-    It reads the TR and the flip angles of the VFA series and of the dynamic series from the DICOM headers. The keys `tr`, `flip_angles` and `t1_assumed` have no effect in this case:
+    It reads the TR and the flip angles of the VFA series and of the dynamic series from the DICOM headers. Thus the config needs no `tr`, `flip_angles` or `t1_assumed`:
 
     ```yaml
     modality: dce
@@ -216,20 +210,14 @@ The [YAML Configuration Reference](../reference/cli-config.md) lists each key.
     - `segmented` and `bayesian` have the option `b_threshold`: the b-value that separates the two segments of the initial estimates. `full` has no threshold.
     - `bayesian` also has `prior_scale`, `noise_std` and `compute_uncertainty`.
     - Each method has a nested `fitter` block that selects the fitter. The `lm` fitter has `max_iterations`, `tolerance` and `r2_threshold`. The `bayesian` fitter has `n_samples`, `noise_std`, `compute_uncertainty`, `tolerance` and `r2_threshold`. For the `bayesian` fitting method, the fitter does the first stage of the fit.
-    - `r2_threshold` does not change the quality mask today. This is a known limitation of the fitters.
     - Each method has `bounds` and `initial_guess`. The keys are the parameter names of the selected model: `S0`, `D`, `D*` and `f` for `biexponential`, and `S0`, `D` and `f` for `simplified`. A different key (for example `D_star`) is an error.
 
     `fitting.b_threshold` and `model.b_threshold` are two different options. Set each of them where you need a value that is not the default.
 
     The b-values are a property of the data. Give them with `data.b_values` or `data.b_values_file`.
     For a BIDS dataset, set `data.b_values_file` to the `_dwi.bval` file.
-    The loaders do not read the b-values from a `.bval` file or from DICOM headers.
 
-    !!! warning "Default b-values"
-
-        If you give no b-values and the image has a JSON sidecar, the CLI uses the b-values of the sidecar keys `bValues` or `DiffusionBValue`.
-        If the sidecar does not have these keys, the CLI uses a default list of 15 b-values and gives no message.
-        Always give the b-values in the `data` block.
+    If you give no b-values, the CLI reads them from the keys `bValues` or `DiffusionBValue` of the JSON sidecar.
 
     To add a signal model or a fitting method, see [How to add an IVIM component](add-ivim-component.md).
 
@@ -251,7 +239,7 @@ Give the config and the data:
 osipy config.yaml data.nii.gz -o results/
 ```
 
-Without `-o`, the output goes to `osipy_output/` beside the data. The `-v` option adds DEBUG lines to the log.
+Without `-o`, the output goes to `osipy_output/` beside the data. The run logs at `logging.level` of the config (default `INFO`). The `-v` option selects `DEBUG`.
 
 ## Read the Output
 
@@ -268,7 +256,7 @@ INFO osipy.cli.runner: Results saved to results
 ```
 
 The means are the values of the example data: Ktrans 0.10 1/min, ve 0.20, vp 0.02, and a delay of 17.5 s.
-The CLI gives no warning for a bad fit, thus read the statistics of each run.
+Read the statistics of each run.
 A parameter with `std=0` and `min` equal to `max` is at a bound in each voxel: the run failed.
 
 The folder `results/` holds one NIfTI file for each map, the quality mask, and the run record:
@@ -283,7 +271,6 @@ vp.nii.gz
 ```
 
 `osipy_run.json` holds the config of the run and the osipy version.
-The keys `output.format` and `logging.level` have no effect in this version: the output is always NIfTI, and the log level is `INFO`, or `DEBUG` with `-v`.
 
 ## See Also
 

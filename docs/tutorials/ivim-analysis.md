@@ -124,7 +124,7 @@ print(f"D {D[valid].mean() * 1e3:.3f}, D* {D_star[valid].mean() * 1e3:.1f} × 10
 D 0.998, D* 20.4 × 10⁻³ mm²/s, f 0.101
 ```
 
-The true values of the example data are near 1.0, 20 and 0.1. `quality_mask` holds the fitted voxels with values in range, for example a D* that is larger than D. It is not an R² filter. If a fit gives a D that is larger than D*, osipy exchanges the two values and removes the voxel from the quality mask.
+The true values of the example data are near 1.0, 20 and 0.1. `quality_mask` holds the fitted voxels with values in range, for example a D* that is larger than D. If a fit gives a D that is larger than D*, osipy exchanges the two values and removes the voxel from the quality mask.
 
 ### Fitting Methods
 
@@ -134,7 +134,7 @@ The true values of the example data are near 1.0, 20 and 0.1. `quality_mask` hol
 | `full` | Initial estimates from all b-values, then a fit of all parameters | High SNR data |
 | `bayesian` | Least-squares fit, then a MAP fit with priors from the first fit | Noisy data |
 
-To select a method, give `fitting="full"` or `fitting="bayesian"` to `fit_ivim`. The `bayesian` method computes uncertainty maps, but `fit_ivim()`, the pipeline and the CLI do not return them today. Only `BayesianIVIMFitting.fit()` returns the `{param}_std` maps.
+To select a method, give `fitting="full"` or `fitting="bayesian"` to `fit_ivim`. `BayesianIVIMFitting.fit()` also returns the uncertainty maps `{param}_std`.
 
 ## Step 5: Set Parameter Bounds (Optional)
 
@@ -178,10 +178,6 @@ plt.show()
 For more plots, see [How to Visualize Parameter Maps](../how-to/visualize-parameter-maps.md).
 
 ## Step 7: Export Results
-
-!!! warning
-
-    BIDS derivative export is experimental. It is possible that the output is not fully BIDS compliant.
 
 ```python
 osipy.export_bids(

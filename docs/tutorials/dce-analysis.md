@@ -195,7 +195,7 @@ To measure the AIF in an arterial region of your data, see [How to Use a Custom 
 
 The data has baseline frames before the contrast agent arrives. The population AIF has no baseline frames. `fit_delay=True` adds the arterial delay (in seconds) to the fitted parameters, which aligns the AIF with the bolus arrival in each voxel.
 
-The quality mask marks the fitted voxels. It does not apply an R² threshold, thus the block keeps the fitted voxels that also have R² >= 0.5.
+The quality mask marks the fitted voxels. The block keeps the fitted voxels that also have R² >= 0.5.
 
 ```python
 result = osipy.fit_model(
@@ -286,7 +286,7 @@ osipy.export_bids(
 )
 ```
 
-`export_bids` writes one file for each map in `parameter_maps`, and one JSON sidecar. It does not write the R² map or the quality mask. The output structure is:
+`export_bids` writes one file for each map in `parameter_maps`, and one JSON sidecar. The output structure is:
 
 ```text
 derivatives/osipy/
@@ -300,10 +300,6 @@ derivatives/osipy/
             ├── sub-01_ses-01_vp.nii.gz
             └── sub-01_ses-01_perf.json
 ```
-
-!!! warning "Experimental Feature"
-
-    BIDS derivative export is partially implemented and may not produce fully compliant output for all use cases.
 
 ## The Same Analysis in One Call
 

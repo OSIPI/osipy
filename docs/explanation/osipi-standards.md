@@ -131,7 +131,7 @@ osipy converts between these units. You give the time in seconds, and `fit_model
 
 ### Quality Mask and R²
 
-In DCE, `quality_mask` marks the voxels that osipy fitted. It is not an R² filter. In DSC, ASL and IVIM, the mask also removes voxels with values out of range (for example a CBF that is not positive, or D* not larger than D). No modality applies an R² limit. The R² of each voxel is in `r_squared_map` of a DCE fit result (`r_squared` in the ASL and IVIM results). To keep only the reliable voxels, apply the two conditions, for example `result.quality_mask & (result.r_squared_map >= 0.5)`. A usual R² limit is 0.5.
+In DCE, `quality_mask` marks the voxels that osipy fitted. In DSC, ASL and IVIM, the mask also removes voxels with values out of range (for example a CBF that is not positive, or D* not larger than D). The R² of each voxel is in `r_squared_map` of a DCE fit result (`r_squared` in the ASL and IVIM results). To keep only the reliable voxels, apply the two conditions, for example `result.quality_mask & (result.r_squared_map >= 0.5)`. A usual R² limit is 0.5.
 
 Voxels that osipy did not fit hold NaN or 0. Always apply the mask before you compute statistics of a parameter map.
 
@@ -140,7 +140,6 @@ Voxels that osipy did not fit hold NaN or 0. Always apply the mask before you co
 ### BIDS Derivatives
 
 `export_bids` writes the parameter maps in a [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html) layout: one NIfTI file for each map and one JSON sidecar for all maps.
-It does not write a quality mask file or an R² file.
 For the call and the folder layout, see [How to Export BIDS Results](../how-to/export-bids.md).
 
 ### Sidecar JSON
@@ -174,7 +173,7 @@ The sidecar holds the software version, the time of the export, and the units, m
 }
 ```
 
-The sidecar does not hold the options of the analysis, for example the AIF or the fitter settings. To record them, give a dictionary in the `metadata` argument. `export_bids` adds its keys to the sidecar.
+To record the options of the analysis (for example the AIF or the fitter settings), give a dictionary in the `metadata` argument. `export_bids` adds its keys to the sidecar.
 
 ## Interoperability
 
@@ -215,7 +214,6 @@ These tolerances are defined in `osipy.common.validation.comparison.DEFAULT_TOLE
 - [OSIPI Website](https://osipi.ismrm.org/)
 - [CAPLEX Lexicon](https://osipi.github.io/OSIPI_CAPLEX/)
 - [DCE-MRI DRO (OSF)](https://osf.io/u7a6f/)
-- ASL DRO (OSF): link pending verification
 - [OSIPI GitHub](https://github.com/OSIPI)
 
 ### OSIPI Publications

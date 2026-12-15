@@ -99,14 +99,11 @@ Use the loader that matches your input:
 | DICOM | `.dcm`, `.IMA`, enhanced | `discover_dicom()` + `load_dicom_series()` | Two steps, thus you see the series before the load |
 | BIDS | Directory | `load_bids()`, `load_bids_with_m0()`, `load_asl_context()` | Metadata from the sidecars |
 
-!!! warning "Time axis of a 4D NIfTI"
+The time axis of a 4D NIfTI file is the volume index multiplied by the `RepetitionTimePreparation` value of the sidecar.
+If that key is absent, the loader uses `RepetitionTime`. If the two keys are absent, it uses the time step of the NIfTI header.
 
-    The time axis is the volume index multiplied by the `RepetitionTimePreparation` value of the sidecar.
-    If that key is absent, the loader uses `RepetitionTime`. If the two keys are absent, it uses the time step of the NIfTI header.
-
-    For DCE data, make sure that this value is the time between two dynamic volumes. Examine `dataset.time_points[:3]`.
-    If the sidecar holds only the TR of the excitation pulse (for example `0.005`), the time axis of the dataset is wrong.
-    In that case, make the time array yourself, `time = np.arange(dataset.shape[-1]) * dt` with `dt` in seconds, and pass it as `time` to `fit_model()` or to the pipeline.
+For DCE data, this value must be the time between two dynamic volumes. Examine `dataset.time_points[:3]`.
+If the sidecar holds only the TR of the excitation pulse (for example `0.005`), make the time array yourself, `time = np.arange(dataset.shape[-1]) * dt` with `dt` in seconds, and pass it as `time` to `fit_model()` or to the pipeline.
 
 ## DICOM: Discover, Then Load
 
@@ -274,14 +271,9 @@ print(dataset.acquisition_params.b_values)  # [  0.  10.  50. 100. 400. 800.]
 Without `acquisition_params`, `load_nifti()` reads the b-values only from the sidecar keys `bValues` or `DiffusionBValue`. These keys are not part of BIDS.
 In the CLI, give the b-values with `data.b_values` or `data.b_values_file`.
 
-!!! warning "Default b-values"
-
-    If a sidecar is present and it has no b-values, `load_nifti()` uses a default list of 15 b-values and gives no message.
-    These values are not the b-values of your data. Always pass the b-values as the example shows.
-
 ## BIDS Batch Processing
 
-Find the subject directories and call `load_bids()` for each subject. osipy does not use `pybids`.
+Find the subject directories and call `load_bids()` for each subject.
 
 ```python
 from pathlib import Path
@@ -325,8 +317,8 @@ When you load NIfTI or BIDS data, osipy resolves metadata in this priority order
 4. Default values (lowest priority)
 
 When you load DICOM data, osipy reads TR, TE, flip angle, and field
-strength from the standard DICOM tags. osipy does not read vendor private
-tags for metadata. It reads only the Philips private scale tags, to scale
+strength from the standard DICOM tags.
+From the private tags, it reads only the Philips scale tags, to scale
 pixel values. For the tags that osipy reads, see the
 [Vendor DICOM Tag Reference](../reference/vendor-dicom-tags.md).
 
@@ -341,7 +333,7 @@ pixel values. For the tags that osipy reads, see the
 | `LabelingDuration` | Label duration in seconds | ASL |
 | `PostLabelingDelay` | PLD in seconds | ASL |
 | `M0Type` | `Included`, `Separate`, `Estimate`, `Absent` (BIDS 1.8+) | ASL |
-| `_dwi.bval` (sibling file) | b-values, space-delimited s/mm² (not a JSON field). osipy does not read this file, see [IVIM](#ivim) | IVIM/DWI |
+| `_dwi.bval` (sibling file) | b-values, space-delimited s/mm² (not a JSON field). To load them, see [IVIM](#ivim) | IVIM/DWI |
 
 ## Troubleshooting
 

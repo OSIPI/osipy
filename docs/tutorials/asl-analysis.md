@@ -157,7 +157,7 @@ print(f"CBF: {cbf[valid].mean():.1f} ± {cbf[valid].std():.1f} mL/100g/min")
 CBF: 60.0 ± 2.0 mL/100g/min
 ```
 
-The true CBF of the example data is 60 mL/100g/min. `quality_mask` holds the mask voxels with a CBF between 0 and 200 mL/100g/min. It is not an R² filter. A CBF out of this range usually shows incorrect labeling parameters, an incorrect M0 calibration or motion.
+The true CBF of the example data is 60 mL/100g/min. `quality_mask` holds the mask voxels with a CBF between 0 and 200 mL/100g/min. A CBF out of this range usually shows incorrect labeling parameters, an incorrect M0 calibration or motion.
 
 | Tissue | Typical CBF (mL/100g/min) |
 |--------|-------------------|
@@ -181,10 +181,6 @@ For more plots, see [How to Visualize Parameter Maps](../how-to/visualize-parame
 
 ## Step 6: Export Results
 
-!!! warning
-
-    BIDS derivative export is experimental. It is possible that the output is not fully BIDS compliant.
-
 ```python
 osipy.export_bids(
     parameter_maps={"CBF": cbf_result.cbf_map},
@@ -200,7 +196,7 @@ The call writes `derivatives/osipy/sub-01/ses-01/perf/sub-01_ses-01_CBF.nii.gz`,
 
 `osipy --dump-defaults asl > config.yaml` writes a config template, and `osipy config.yaml asl_data.nii.gz` runs it. The example data of this page needs two changes before the run:
 
-- Set `acquisition.label_control_order` to `control_first`. The template has `label_first`. With the incorrect order, the CLI gives no error and no voxel has a valid CBF.
+- Set `acquisition.label_control_order` to `control_first`. The template has `label_first`.
 - Remove the `#` from the `data.m0_data` line and set the value to `m0_calibration.nii.gz`. Without an M0 image, the CLI uses M0 = 1.
 
 The log then shows a mean CBF of 60 mL/100g/min. The CLI uses all voxels unless you set `data.mask`. For the other options, see [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md).

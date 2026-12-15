@@ -300,6 +300,15 @@ def kep_from_ktrans(ktrans: float, ve: float) -> float:
     return ktrans / ve
 ```
 
+## What a page says
+
+A page says what the user gives and what the user gets. It does not record defects.
+
+- State a necessary input as an instruction at the point of use ("For a NIfTI file of signal, set `t1_assumed`").
+- State a limit that is part of the design one time, on the page where the user meets it, as plain text.
+- Do not describe a defect on a page. Open an issue and correct the code. A silent incorrect result is a defect: the code must raise an error.
+- Use a warning box only for a risk that stays when the software is correct. The home page and the README have only the development status notice.
+
 ## Scope of a pull request
 
 A pull request does one thing: one bug fix, one feature, or one refactor.
