@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from osipy.common.exceptions import DataValidationError
+from osipy.common.exceptions import DataValidationError, FittingError
 
 if TYPE_CHECKING:
     from nibabel.spatialimages import SpatialImage
@@ -410,9 +410,21 @@ def _report_and_save(
     elapsed: float,
     output_dir: Path,
     affine: NDArray[np.floating[Any]] | None,
+    *,
+    require_valid: bool = True,
 ) -> None:
-    """Log the statistics of the parameter maps, then save the maps."""
+    """Log the statistics of the parameter maps, then save the maps.
+
+    Raises ``FittingError`` and saves nothing if no voxel is valid. With
+    ``require_valid=False``, the function saves the maps in that case.
+    """
     _log_parameter_stats(parameter_maps, quality_mask, elapsed)
+    if require_valid and quality_mask is not None and not np.any(quality_mask):
+        msg = (
+            "No voxel has a valid result, thus no map is saved. "
+            "Check the acquisition settings and the mask."
+        )
+        raise FittingError(msg)
     logger.info("Saving results...")
     _save_results(parameter_maps, quality_mask, output_dir, affine)
 
@@ -723,6 +735,9 @@ def _run_asl(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
         elapsed_fit,
         output_dir,
         affine,
+        # Without an M0 image the CBF is relative, and the quality mask,
+        # which is a range of absolute CBF, has no valid voxel.
+        require_valid=config.data.m0_data is not None,
     )
 
 

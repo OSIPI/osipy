@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from osipy.cli.config import PipelineConfig, dump_defaults, load_config
 from osipy.cli.runner import run_pipeline
+from osipy.common.exceptions import FittingError
 from tests.conftest import (
     generate_asl_multi_pld_signal,
     generate_asl_single_pld_signal,
@@ -185,21 +186,31 @@ class TestAcquisitionBlock:
         with pytest.raises(ValidationError, match="no equation for labeling_type"):
             load_config(config_path)
 
-    def test_label_control_order_changes_sign(self, tmp_path, asl_files) -> None:
+    def test_incorrect_label_control_order_raises(self, tmp_path, asl_files) -> None:
+        """The data is label first. The other order gives no valid voxel."""
         label_first = _run(
             tmp_path,
             asl_files["single"],
             {"acquisition": {"label_control_order": "label_first"}},
             tag="label_first",
         )
-        control_first = _run(
-            tmp_path,
-            asl_files["single"],
-            {"acquisition": {"label_control_order": "control_first"}},
-            tag="control_first",
-        )
         assert np.any(label_first["cbf"] > 0)
-        assert not np.any(control_first["cbf"] > 0)
+        with pytest.raises(FittingError, match="No voxel has a valid result"):
+            _run(
+                tmp_path,
+                asl_files["single"],
+                {"acquisition": {"label_control_order": "control_first"}},
+                tag="control_first",
+            )
+        assert not list((tmp_path / "control_first").glob("*.nii.gz"))
+
+    def test_run_without_m0_saves_the_relative_cbf(self, tmp_path, asl_files) -> None:
+        """Without M0 no voxel is in the valid CBF range. The map is saved."""
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text("modality: asl\ndata:\n  mask: mask.nii.gz\n")
+        run_pipeline(load_config(config_path), asl_files["single"], output_dir=tmp_path)
+        cbf = np.asarray(nib.load(str(tmp_path / "cbf.nii.gz")).dataobj)
+        assert np.any(cbf > 0)
 
     def test_method_and_pld_kind_are_checked_at_load(self, tmp_path) -> None:
         """The config is rejected when it is loaded, before any data is read."""
