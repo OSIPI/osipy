@@ -13,6 +13,21 @@ from typing import Any
 
 from osipy.common.types import Modality
 
+# DICOM keyword (also the BIDS sidecar key) of each standard acquisition
+# parameter, mapped to the osipy parameter name.
+DICOM_TO_PARAM: dict[str, str] = {
+    "RepetitionTime": "tr",
+    "EchoTime": "te",
+    "InversionTime": "ti",
+    "FlipAngle": "flip_angle",
+    "MagneticFieldStrength": "field_strength",
+}
+
+# MetadataMapper applies a value from these tables only to a parameter that is
+# in REQUIRED_PARAMS (validator.py) and is missing from the sidecar. For the
+# other parameters, MetadataMapper._create_params uses its own fallback values,
+# which can differ from the values here.
+
 # Default DCE parameters
 DEFAULT_DCE_PARAMS: dict[str, Any] = {
     "tr": 5.0,  # ms - typical for fast 3D GRE

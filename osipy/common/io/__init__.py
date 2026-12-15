@@ -15,7 +15,6 @@ Key functions:
 
 from osipy.common.io.bids import (
     export_bids,
-    get_bids_subjects,
     is_bids_dataset,
     load_asl_context,
     load_bids,
@@ -31,7 +30,6 @@ __all__ = [
     # DICOM discovery + loading
     "discover_dicom",
     "export_bids",
-    "get_bids_subjects",
     "is_bids_dataset",
     "load_asl_context",
     # BIDS I/O

@@ -203,20 +203,6 @@ print(f"B-values: {dataset.acquisition_params.b_values}")
   [dcm2niix issue #149](https://github.com/rordenlab/dcm2niix/issues/149).
 - ASL: 3D spiral pCASL product sequence common
 
-Extract GE vendor metadata:
-
-```python
-import pydicom
-from osipy.common.io.vendors import detect_vendor
-from osipy.common.io.vendors.detection import extract_vendor_metadata
-
-ds = pydicom.dcmread("ge_dicom.dcm")
-vendor = detect_vendor(ds)  # "GE"
-metadata = extract_vendor_metadata(ds)
-print(f"Vendor: {metadata.vendor}")
-print(f"TR: {metadata.tr} ms")
-```
-
 ### Siemens
 
 **DICOM Characteristics:**
@@ -295,10 +281,12 @@ class DCEAcquisitionParams:
 @dataclass
 class ASLAcquisitionParams:
     labeling_type: LabelingType
-    pld: float | list[float]
+    pld: float | tuple[float, ...]
     labeling_duration: float
     background_suppression: bool
     m0_scale: float | None
+    bolus_duration: float | None
+    label_control_order: str
 
 # IVIM
 @dataclass
@@ -310,13 +298,17 @@ class IVIMAcquisitionParams:
 
 ## Metadata Priority
 
-When loading data, metadata is resolved in this priority order:
+When you load NIfTI or BIDS data, osipy resolves metadata in this priority order:
 
-1. **Explicit `acquisition_params=` argument** (highest priority)
+1. **Explicit `acquisition_params=` argument** (highest priority, `load_nifti()` only)
 2. **BIDS sidecar JSON**
-3. **Vendor-specific DICOM tags**
-4. **Standard DICOM tags**
-5. **Default values** (lowest priority)
+3. **User prompt** for a missing required parameter, when `interactive=True`
+4. **Default values** (lowest priority)
+
+When you load DICOM data, osipy reads TR, TE, flip angle, and field
+strength from the standard DICOM tags. osipy does not read vendor private
+tags for metadata. It reads only the Philips private scale tags, to scale
+pixel values.
 
 ## Loading DICOM via the CLI
 
@@ -330,9 +322,10 @@ data:
 pipeline:
   model:
     method: extended_tofts
-  aif_source: population
-  population_aif:
-    name: parker
+  aif:
+    method: population
+    model:
+      method: parker
   acquisition:
     tr: 5.0
     flip_angles: [2, 5, 10, 15]

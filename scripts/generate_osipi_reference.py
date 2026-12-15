@@ -22,7 +22,7 @@ if not hasattr(np, "trapezoid"):
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from osipy.common.aif.population import ParkerAIF
-from osipy.dce.models import get_model
+from osipy.dce.models import DCE_MODELS
 
 OUTPUT_DIR = (
     Path(__file__).parent.parent / "tests" / "fixtures" / "osipi_codecollection" / "dce"
@@ -84,7 +84,7 @@ MODEL_CONFIGS = {
 
 def generate_reference(model_name: str, cases: list[dict]) -> dict:
     """Generate reference data for a single model."""
-    model = get_model(model_name)
+    model = DCE_MODELS.create(model_name)
     parker = ParkerAIF()
 
     # 300 seconds, 60 timepoints (OSIPI convention)

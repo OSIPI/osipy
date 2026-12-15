@@ -1,12 +1,21 @@
 """IVIM (Intravoxel Incoherent Motion) analysis module.
 
-This module provides tools for IVIM-DWI analysis, implementing bi-exponential
-signal models to separate diffusion from perfusion contributions.
+This module provides tools for IVIM-DWI analysis. It fits a signal model
+to multi-b-value data to separate the diffusion and the perfusion
+contributions.
+
+IVIM has two component types. Each one has a registry, a base class and
+config models:
+
+- Signal model: ``IVIM_MODELS``, ``IVIMModel``
+- Fitting method: ``IVIM_FITTING_METHODS``, ``BaseIVIMFittingMethod``
+
+The b-values come from the data.
 
 Functions
 ---------
 fit_ivim
-    Fit IVIM bi-exponential model to DWI data.
+    Fit an IVIM signal model to DWI data.
 
 References
 ----------
@@ -17,46 +26,39 @@ Federau C (2017). Intravoxel incoherent motion MRI as a means to measure
 in vivo perfusion: A review of the evidence. NMR Biomed 30(11):e3780.
 """
 
-# Models
-# Fitting
+# Fitting methods
 from osipy.ivim.fitting import (
-    FittingMethod,
-    IVIMFitParams,
+    IVIM_FITTING_METHODS,
+    BaseIVIMFittingMethod,
+    BayesianFittingConfig,
+    FullFittingConfig,
     IVIMFitResult,
+    SegmentedFittingConfig,
     fit_ivim,
 )
-from osipy.ivim.fitting.registry import (
-    get_ivim_fitter,
-    list_ivim_fitters,
-    register_ivim_fitter,
-)
+
+# Signal models
 from osipy.ivim.models import (
+    IVIM_MODELS,
     IVIMBiexponentialModel,
     IVIMModel,
     IVIMParams,
     IVIMSimplifiedModel,
-    get_ivim_model,
-    list_models,
-    register_ivim_model,
+    SimplifiedModelConfig,
 )
 
 __all__ = [
-    "FittingMethod",
+    "IVIM_FITTING_METHODS",
+    "IVIM_MODELS",
+    "BaseIVIMFittingMethod",
+    "BayesianFittingConfig",
+    "FullFittingConfig",
     "IVIMBiexponentialModel",
-    "IVIMFitParams",
     "IVIMFitResult",
-    # Models
     "IVIMModel",
     "IVIMParams",
     "IVIMSimplifiedModel",
-    # Fitting
+    "SegmentedFittingConfig",
+    "SimplifiedModelConfig",
     "fit_ivim",
-    "get_ivim_fitter",
-    # Registry
-    "get_ivim_model",
-    "list_ivim_fitters",
-    "list_models",
-    # IVIM fitter registry
-    "register_ivim_fitter",
-    "register_ivim_model",
 ]

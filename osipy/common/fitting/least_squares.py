@@ -17,13 +17,17 @@ Applied Mathematics, 11(2), 431-441.
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, override
 
-from osipy.common.backend.array_module import get_array_module
+from pydantic import Field
+
+from osipy.common.backend.array_module import get_array_module, ignore_fp_errors
 from osipy.common.backend.config import get_backend
+from osipy.common.config import MethodConfig
 from osipy.common.fitting.base import BaseFitter
-from osipy.common.fitting.registry import register_fitter
+from osipy.common.fitting.registry import FITTERS
 
 if TYPE_CHECKING:
     import numpy as np
@@ -34,7 +38,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@register_fitter("lm")
+class LMFitterConfig(MethodConfig):
+    """Configuration of the Levenberg-Marquardt fitter (``"lm"``)."""
+
+    method: Literal["lm"] = "lm"
+    max_iterations: int = Field(
+        default=100, gt=0, description="Maximum number of LM iterations per batch."
+    )
+    tolerance: float = Field(
+        default=1e-6,
+        gt=0.0,
+        description="Convergence tolerance for relative cost change.",
+    )
+    r2_threshold: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Minimum R-squared value for a valid fit.",
+    )
+
+
+@FITTERS.register("lm", config=LMFitterConfig)
 class LevenbergMarquardtFitter(BaseFitter):
     """Vectorized Levenberg-Marquardt fitter.
 
@@ -65,6 +89,12 @@ class LevenbergMarquardtFitter(BaseFitter):
     """
 
     fitting_method_name = "levenberg_marquardt"
+    name = "Levenberg-Marquardt"
+    reference = (
+        "Marquardt (1963). An Algorithm for Least-Squares Estimation of "
+        "Nonlinear Parameters. Journal of the Society for Industrial and "
+        "Applied Mathematics, 11(2), 431-441."
+    )
 
     def __init__(
         self,
@@ -84,304 +114,362 @@ class LevenbergMarquardtFitter(BaseFitter):
     # Core batch LM algorithm
     # ------------------------------------------------------------------
 
+    @override
     def fit_batch(
         self,
         model: FittableModel,
         observed_batch: NDArray[np.floating[Any]],
         bounds_override: dict[str, tuple[float, float]] | None = None,
     ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
-        """Fit a batch of voxels using vectorized Levenberg-Marquardt.
-
-        Parameters
-        ----------
-        model : FittableModel
-            Model with independent variables bound.
-        observed_batch : NDArray
-            Observed data, shape ``(n_observations, n_voxels)``.
-        bounds_override : dict, optional
-            Per-parameter bound overrides.
-
-        Returns
-        -------
-        params : NDArray
-            Fitted parameters, shape ``(n_params, n_voxels)``.
-        r2 : NDArray
-            R-squared values, shape ``(n_voxels,)``.
-        converged : NDArray
-            Convergence flags, shape ``(n_voxels,)``.
-        """
         xp = get_array_module(observed_batch)
-
-        _n_obs, n_voxels = observed_batch.shape
-        param_names = model.parameters
-        n_params = len(param_names)
         bounds = self._merge_bounds(model.get_bounds(), bounds_override)
-
-        # Pre-compute bound arrays for vectorized clipping
-        lower_bounds = xp.full((n_params, 1), -xp.inf, dtype=observed_batch.dtype)
-        upper_bounds = xp.full((n_params, 1), xp.inf, dtype=observed_batch.dtype)
-        for i, name in enumerate(param_names):
-            if name in bounds:
-                lower_bounds[i, 0] = bounds[name][0]
-                upper_bounds[i, 0] = bounds[name][1]
-
+        lower_bounds, upper_bounds = _bound_arrays(
+            model.parameters, bounds, observed_batch.dtype, xp
+        )
         # Use model's data-dependent initial guesses
         params = model.get_initial_guess_batch(observed_batch, xp)
         params = xp.clip(params, lower_bounds, upper_bounds)
+        return damped_least_squares(
+            model,
+            observed_batch,
+            params,
+            (lower_bounds, upper_bounds),
+            self.max_iterations,
+            self.tolerance,
+            xp,
+        )
 
-        # Levenberg-Marquardt damping parameter
-        lambda_lm = 1e-3 * xp.ones(n_voxels, dtype=observed_batch.dtype)
 
-        converged = xp.zeros(n_voxels, dtype=bool)
-        prev_cost = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
+def damped_least_squares(
+    model: FittableModel,
+    observed_batch: NDArray[np.floating[Any]],
+    params: NDArray[Any],
+    bounds: tuple[NDArray[Any], NDArray[Any]],
+    max_iterations: int,
+    tolerance: float,
+    xp: Any,
+    prior: tuple[NDArray[Any], NDArray[Any]] | None = None,
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+    """Run the batched Levenberg-Marquardt loop, with an optional Gaussian prior.
 
-        # Vectorized diagonal index for damping
-        diag_idx = xp.arange(n_params)
+    The LM fitter and the Bayesian MAP fitter share this loop. Without
+    ``prior``, the cost is the sum of squared residuals. With ``prior``, the
+    cost also has the penalty ``sum(weights * (params - mean) ** 2)``.
 
-        # Working-set arrays — compacted each iteration as voxels converge.
-        # active_idx maps working-set columns back to the full batch.
-        active_idx = xp.arange(n_voxels)
-        act_obs = observed_batch
-        act_params = params.copy()
-        act_lambda = lambda_lm.copy()
-        act_prev_cost = prev_cost.copy()
+    Parameters
+    ----------
+    model : FittableModel
+        Model with independent variables bound.
+    observed_batch : NDArray
+        Observed data, shape ``(n_observations, n_voxels)``.
+    params : NDArray
+        Start values inside the bounds, shape ``(n_params, n_voxels)``.
+        The function writes the result into this array.
+    bounds : tuple[NDArray, NDArray]
+        Lower and upper bounds as ``(n_params, 1)`` columns.
+    max_iterations : int
+        Maximum number of iterations.
+    tolerance : float
+        Convergence tolerance for relative cost change.
+    xp : module
+        Array module (numpy or cupy).
+    prior : tuple[NDArray, NDArray] | None
+        ``(weights, mean)`` of the Gaussian prior: the weights have shape
+        ``(n_params, 1)`` and the mean has shape ``(n_params, n_voxels)``.
 
-        for _iteration in range(self.max_iterations):
-            # --- Forward pass (active voxels only) ---
-            pred = model.predict_array_batch(act_params, xp)
-            residuals = act_obs - pred
-            cost = xp.sum(residuals**2, axis=0)
+    Returns
+    -------
+    params : NDArray
+        Fitted parameters, shape ``(n_params, n_voxels)``.
+    r2 : NDArray
+        R-squared values of the residuals (without the prior penalty),
+        shape ``(n_voxels,)``.
+    converged : NDArray
+        Convergence flags, shape ``(n_voxels,)``.
+    """
+    lower_bounds, upper_bounds = bounds
+    n_params, n_voxels = params.shape
+    converged = xp.zeros(n_voxels, dtype=bool)
 
-            # --- Convergence check ---
-            has_prev = xp.isfinite(act_prev_cost)
-            safe_prev = xp.where(has_prev, act_prev_cost, xp.ones_like(cost))
-            safe_cost = xp.where(has_prev, cost, xp.zeros_like(cost))
-            cost_change = xp.abs(safe_prev - safe_cost) / (xp.abs(safe_prev) + 1e-10)
-            newly_converged = cost_change < self.tolerance
+    # Vectorized diagonal index for damping
+    diag_idx = xp.arange(n_params)
 
-            # Integer indices of still-active voxels — 1 sync (index count)
-            still_active = xp.nonzero(~newly_converged)[0]
+    # Working-set arrays — compacted each iteration as voxels converge.
+    # active_idx maps working-set columns back to the full batch.
+    active_idx = xp.arange(n_voxels)
+    act_obs = observed_batch
+    act_params = params.copy()
+    if prior is not None:
+        prior_weights, act_mean = prior
+    # Levenberg-Marquardt damping parameter
+    act_lambda = 1e-3 * xp.ones(n_voxels, dtype=observed_batch.dtype)
+    act_prev_cost = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
 
-            # All converged? (.shape[0] is host-side metadata, no sync)
-            if still_active.shape[0] == 0:
-                # Write back final params for all remaining active voxels
-                params[:, active_idx] = act_params
-                converged[active_idx] = True
-                break
+    for _iteration in range(max_iterations):
+        # --- Forward pass (active voxels only) ---
+        pred = model.predict_array_batch(act_params, xp)
+        residuals = act_obs - pred
+        cost = xp.sum(residuals**2, axis=0)
+        if prior is not None:
+            cost = cost + xp.sum(prior_weights * (act_params - act_mean) ** 2, axis=0)
 
-            # Compact working set if any voxels converged this iteration
-            if still_active.shape[0] < act_params.shape[1]:
-                # Write back converged voxels' params to the master array
-                params[:, active_idx] = act_params
-                converged[active_idx] = converged[active_idx] | newly_converged
+        newly_converged = _relative_cost_change(act_prev_cost, cost, xp) < tolerance
 
-                # Compact all working-set arrays via integer indexing (no sync)
-                active_idx = active_idx[still_active]
-                act_obs = act_obs[:, still_active]
-                act_params = act_params[:, still_active]
-                act_lambda = act_lambda[still_active]
-                act_prev_cost = act_prev_cost[still_active]
+        # Integer indices of still-active voxels — 1 sync (index count)
+        still_active = xp.nonzero(~newly_converged)[0]
 
-                # Also compact already-computed arrays for this iteration
-                pred = pred[:, still_active]
-                residuals = residuals[:, still_active]
-                cost = cost[still_active]
+        # All converged? (.shape[0] is host-side metadata, no sync)
+        if still_active.shape[0] == 0:
+            # Write back final params for all remaining active voxels
+            params[:, active_idx] = act_params
+            converged[active_idx] = True
+            break
 
-            # --- Jacobian (active voxels only) ---
-            jacobian = model.compute_jacobian_batch(act_params, pred, xp)
-            if jacobian is None:
-                jacobian = self._compute_jacobian_numerical(model, act_params, pred, xp)
+        # Compact working set if any voxels converged this iteration
+        if still_active.shape[0] < act_params.shape[1]:
+            # Write back converged voxels' params to the master array
+            params[:, active_idx] = act_params
+            converged[active_idx] = converged[active_idx] | newly_converged
 
-            # --- LM update ---
-            jtr = xp.einsum("ptn,tn->pn", jacobian, residuals)
-            jtj = xp.einsum("ptn,qtn->pqn", jacobian, jacobian)
+            # Compact all working-set arrays via integer indexing (no sync)
+            active_idx = active_idx[still_active]
+            act_obs = act_obs[:, still_active]
+            act_params = act_params[:, still_active]
+            if prior is not None:
+                act_mean = act_mean[:, still_active]
+            act_lambda = act_lambda[still_active]
+            act_prev_cost = act_prev_cost[still_active]
 
-            # Vectorized damping
-            jtj[diag_idx, diag_idx, :] += act_lambda * (
-                jtj[diag_idx, diag_idx, :] + 1e-10
+            # Also compact already-computed arrays for this iteration
+            pred = pred[:, still_active]
+            residuals = residuals[:, still_active]
+            cost = cost[still_active]
+
+        # --- Jacobian (active voxels only) ---
+        jacobian = model.compute_jacobian_batch(act_params, pred, xp)
+        if jacobian is None:
+            jacobian = numerical_jacobian(model, act_params, pred, xp)
+
+        # --- LM update ---
+        jtr = xp.einsum("ptn,tn->pn", jacobian, residuals)
+        jtj = xp.einsum("ptn,qtn->pqn", jacobian, jacobian)
+        if prior is not None:
+            # Gradient and Hessian of the prior penalty
+            jtr -= prior_weights * (act_params - act_mean)
+            jtj[diag_idx, diag_idx, :] += prior_weights[:, 0].reshape(n_params, 1)
+
+        # Vectorized damping
+        jtj[diag_idx, diag_idx, :] += act_lambda * (jtj[diag_idx, diag_idx, :] + 1e-10)
+
+        delta_params = solve_normal_equations(jtj, jtr, xp)
+
+        # Bounds clipping
+        new_params = xp.clip(act_params + delta_params, lower_bounds, upper_bounds)
+
+        # Cost check for acceptance
+        pred_new = model.predict_array_batch(new_params, xp)
+        new_cost = xp.sum((act_obs - pred_new) ** 2, axis=0)
+        if prior is not None:
+            new_cost = new_cost + xp.sum(
+                prior_weights * (new_params - act_mean) ** 2, axis=0
             )
 
-            # Solve — all voxels in working set are active, pass all-False mask
-            no_conv = xp.zeros(act_params.shape[1], dtype=bool)
-            delta_params = self._batch_solve(jtj, jtr, no_conv, xp)
+        # Accept/reject per voxel
+        improved = new_cost < cost
+        act_params = xp.where(improved, new_params, act_params)
+        act_prev_cost = xp.where(improved, cost, act_prev_cost)
+        act_lambda = xp.where(improved, act_lambda * 0.5, act_lambda * 2.0)
+        act_lambda = xp.clip(act_lambda, 1e-10, 1e10)
 
-            # Bounds clipping
-            new_params = xp.clip(act_params + delta_params, lower_bounds, upper_bounds)
+    # Write back any remaining active (unconverged) voxels after loop exits
+    if active_idx.shape[0] > 0:
+        params[:, active_idx] = act_params
 
-            # Cost check for acceptance
-            pred_new = model.predict_array_batch(new_params, xp)
-            new_cost = xp.sum((act_obs - pred_new) ** 2, axis=0)
+    r2 = _r_squared(observed_batch, model.predict_array_batch(params, xp), xp)
+    return params, r2, converged
 
-            # Accept/reject per voxel
-            improved = new_cost < cost
-            act_params = xp.where(improved, new_params, act_params)
-            act_prev_cost = xp.where(improved, cost, act_prev_cost)
-            act_lambda = xp.where(improved, act_lambda * 0.5, act_lambda * 2.0)
-            act_lambda = xp.clip(act_lambda, 1e-10, 1e10)
 
-        # Write back any remaining active (unconverged) voxels after loop exits
-        if active_idx.shape[0] > 0:
-            params[:, active_idx] = act_params
+def numerical_jacobian(
+    model: FittableModel,
+    params: NDArray[Any],
+    pred: NDArray[Any],
+    xp: Any,
+) -> NDArray[Any]:
+    """Compute the Jacobian with forward finite differences.
 
-        # Compute final R-squared values
-        pred_final = model.predict_array_batch(params, xp)
-        ss_res = xp.sum((observed_batch - pred_final) ** 2, axis=0)
-        ss_tot = xp.sum((observed_batch - xp.mean(observed_batch, axis=0)) ** 2, axis=0)
-        if hasattr(xp, "errstate"):
-            with xp.errstate(divide="ignore", invalid="ignore"):
-                r2 = xp.where(ss_tot > 1e-10, 1.0 - ss_res / ss_tot, 0.0)
-        else:
-            r2 = xp.where(ss_tot > 1e-10, 1.0 - ss_res / ss_tot, 0.0)
+    Parameters
+    ----------
+    model : FittableModel
+        Model.
+    params : NDArray
+        Current parameters, shape ``(n_params, n_voxels)``.
+    pred : NDArray
+        Current predictions, shape ``(n_obs, n_voxels)``.
+    xp : module
+        Array module.
 
-        return params, r2, converged
+    Returns
+    -------
+    NDArray
+        Jacobian, shape ``(n_params, n_obs, n_voxels)``.
+    """
+    n_params = params.shape[0]
+    n_obs, n_voxels = pred.shape
 
-    # ------------------------------------------------------------------
-    # Batch helpers
-    # ------------------------------------------------------------------
+    jacobian = xp.zeros((n_params, n_obs, n_voxels), dtype=params.dtype)
 
-    def _compute_jacobian_numerical(
-        self,
-        model: FittableModel,
-        params: NDArray[Any],
-        pred: NDArray[Any],
-        xp: Any,
-    ) -> NDArray[Any]:
-        """Compute Jacobian via numerical finite differences.
+    eps = 1e-7
+    for p in range(n_params):
+        params_plus = params.copy()
+        params_plus[p, :] += eps
 
-        Parameters
-        ----------
-        model : FittableModel
-            Model.
-        params : NDArray
-            Current parameters, shape ``(n_params, n_voxels)``.
-        pred : NDArray
-            Current predictions, shape ``(n_obs, n_voxels)``.
-        xp : module
-            Array module.
+        pred_plus = model.predict_array_batch(params_plus, xp)
+        jacobian[p, :, :] = (pred_plus - pred) / eps
 
-        Returns
-        -------
-        NDArray
-            Jacobian, shape ``(n_params, n_obs, n_voxels)``.
-        """
-        n_params = params.shape[0]
-        n_obs, n_voxels = pred.shape
+    return jacobian
 
-        jacobian = xp.zeros((n_params, n_obs, n_voxels), dtype=params.dtype)
 
-        eps = 1e-7
-        for p in range(n_params):
-            params_plus = params.copy()
-            params_plus[p, :] += eps
+def solve_normal_equations(
+    jtj: NDArray[Any],
+    jtr: NDArray[Any],
+    xp: Any,
+) -> NDArray[Any]:
+    """Solve ``JtJ @ delta = Jtr`` for all voxels.
 
-            pred_plus = model.predict_array_batch(params_plus, xp)
-            jacobian[p, :, :] = (pred_plus - pred) / eps
+    Uses analytical matrix inversion for small matrices (2x2, 3x3)
+    which is more efficient than batched solve on GPU.
 
-        return jacobian
+    Parameters
+    ----------
+    jtj : NDArray
+        J^T @ J matrices, shape ``(n_params, n_params, n_voxels)``.
+    jtr : NDArray
+        J^T @ residuals, shape ``(n_params, n_voxels)``.
+    xp : module
+        Array module (numpy or cupy).
 
-    def _batch_solve(
-        self,
-        jtj: NDArray[Any],
-        jtr: NDArray[Any],
-        converged: NDArray[Any],
-        xp: Any,
-    ) -> NDArray[Any]:
-        """Solve JtJ @ delta = Jtr for all voxels.
+    Returns
+    -------
+    NDArray
+        Parameter updates, shape ``(n_params, n_voxels)``. For 4 or more
+        parameters, the update is 0 if the batched solve fails twice.
+    """
+    n_params = jtj.shape[0]
+    delta = xp.zeros_like(jtr)
 
-        Uses analytical matrix inversion for small matrices (2x2, 3x3)
-        which is more efficient than batched solve on GPU.
+    if n_params == 2:
+        # Analytical 2x2 inverse
+        a = jtj[0, 0, :]
+        b = jtj[0, 1, :]
+        c = jtj[1, 0, :]
+        d = jtj[1, 1, :]
 
-        Parameters
-        ----------
-        jtj : NDArray
-            J^T @ J matrices, shape ``(n_params, n_params, n_voxels)``.
-        jtr : NDArray
-            J^T @ residuals, shape ``(n_params, n_voxels)``.
-        converged : NDArray
-            Boolean mask of converged voxels.
-        xp : module
-            Array module (numpy or cupy).
+        det = a * d - b * c
+        det_safe = xp.where(xp.abs(det) > 1e-15, det, 1e-15)
 
-        Returns
-        -------
-        NDArray
-            Parameter updates, shape ``(n_params, n_voxels)``.
-        """
-        n_params = jtj.shape[0]
-        delta = xp.zeros_like(jtr)
+        delta[0, :] = (d * jtr[0, :] - b * jtr[1, :]) / det_safe
+        delta[1, :] = (-c * jtr[0, :] + a * jtr[1, :]) / det_safe
 
-        if n_params == 2:
-            # Analytical 2x2 inverse
-            a = jtj[0, 0, :]
-            b = jtj[0, 1, :]
-            c = jtj[1, 0, :]
-            d = jtj[1, 1, :]
+    elif n_params == 3:
+        # Analytical 3x3 inverse using cofactor expansion
+        a = jtj[0, 0, :]
+        b = jtj[0, 1, :]
+        c = jtj[0, 2, :]
+        d = jtj[1, 0, :]
+        e = jtj[1, 1, :]
+        f = jtj[1, 2, :]
+        g = jtj[2, 0, :]
+        h = jtj[2, 1, :]
+        i = jtj[2, 2, :]
 
-            det = a * d - b * c
-            det_safe = xp.where(xp.abs(det) > 1e-15, det, 1e-15)
+        det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+        det_safe = xp.where(xp.abs(det) > 1e-15, det, 1e-15)
 
-            delta[0, :] = (d * jtr[0, :] - b * jtr[1, :]) / det_safe
-            delta[1, :] = (-c * jtr[0, :] + a * jtr[1, :]) / det_safe
-            delta[:, converged] = 0.0
+        # Cofactor matrix (transpose = adjugate)
+        A = e * i - f * h
+        B = -(d * i - f * g)
+        C = d * h - e * g
+        D = -(b * i - c * h)
+        E = a * i - c * g
+        F = -(a * h - b * g)
+        G = b * f - c * e
+        H = -(a * f - c * d)
+        II = a * e - b * d
 
-        elif n_params == 3:
-            # Analytical 3x3 inverse using cofactor expansion
-            a = jtj[0, 0, :]
-            b = jtj[0, 1, :]
-            c = jtj[0, 2, :]
-            d = jtj[1, 0, :]
-            e = jtj[1, 1, :]
-            f = jtj[1, 2, :]
-            g = jtj[2, 0, :]
-            h = jtj[2, 1, :]
-            i = jtj[2, 2, :]
+        delta[0, :] = (A * jtr[0, :] + D * jtr[1, :] + G * jtr[2, :]) / det_safe
+        delta[1, :] = (B * jtr[0, :] + E * jtr[1, :] + H * jtr[2, :]) / det_safe
+        delta[2, :] = (C * jtr[0, :] + F * jtr[1, :] + II * jtr[2, :]) / det_safe
 
-            det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-            det_safe = xp.where(xp.abs(det) > 1e-15, det, 1e-15)
+    else:
+        # Vectorized batched solve for 4+ parameter models.
+        # Transpose from (n_params, n_params, n_voxels) to
+        # (n_voxels, n_params, n_params) for batched linalg.solve.
+        jtj_batch = jtj.transpose((2, 0, 1))
+        # (n_voxels, n_params, 1) — batched solve requires 3-D RHS
+        jtr_batch = jtr.T[:, :, None]
 
-            # Cofactor matrix (transpose = adjugate)
-            A = e * i - f * h
-            B = -(d * i - f * g)
-            C = d * h - e * g
-            D = -(b * i - c * h)
-            E = a * i - c * g
-            F = -(a * h - b * g)
-            G = b * f - c * e
-            H = -(a * f - c * d)
-            II = a * e - b * d
+        # Add small regularization to diagonal for numerical
+        # stability (handles near-singular matrices).
+        reg = 1e-12 * xp.eye(n_params, dtype=jtj.dtype)
+        jtj_batch = jtj_batch + reg
 
-            delta[0, :] = (A * jtr[0, :] + D * jtr[1, :] + G * jtr[2, :]) / det_safe
-            delta[1, :] = (B * jtr[0, :] + E * jtr[1, :] + H * jtr[2, :]) / det_safe
-            delta[2, :] = (C * jtr[0, :] + F * jtr[1, :] + II * jtr[2, :]) / det_safe
-            delta[:, converged] = 0.0
+        try:
+            delta[:] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
+        except xp.linalg.LinAlgError:
+            # If batched solve fails, increase regularization
+            # and retry once.
+            reg_large = 1e-6 * xp.eye(n_params, dtype=jtj.dtype)
+            jtj_batch = jtj_batch + reg_large
+            # If the retry also fails, delta stays zero for all voxels.
+            with contextlib.suppress(xp.linalg.LinAlgError):
+                delta[:] = xp.linalg.solve(jtj_batch, jtr_batch)[:, :, 0].T
 
-        else:
-            # Vectorized batched solve for 4+ parameter models.
-            # Transpose from (n_params, n_params, n_voxels) to
-            # (n_voxels, n_params, n_params) for batched linalg.solve.
-            active = ~converged
-            if xp.any(active):
-                jtj_act = jtj[:, :, active].transpose((2, 0, 1))
-                # (n_active, n_params, 1) — batched solve requires 3-D RHS
-                jtr_act = jtr[:, active].T[:, :, None]
+    return delta
 
-                # Add small regularization to diagonal for numerical
-                # stability (handles near-singular matrices).
-                reg = 1e-12 * xp.eye(n_params, dtype=jtj.dtype)
-                jtj_act = jtj_act + reg
 
-                try:
-                    delta_act = xp.linalg.solve(jtj_act, jtr_act)
-                    delta[:, active] = delta_act[:, :, 0].T
-                except xp.linalg.LinAlgError:
-                    # If batched solve fails, increase regularization
-                    # and retry once.
-                    reg_large = 1e-6 * xp.eye(n_params, dtype=jtj.dtype)
-                    jtj_act = jtj_act + reg_large
-                    try:
-                        delta_act = xp.linalg.solve(jtj_act, jtr_act)
-                        delta[:, active] = delta_act[:, :, 0].T
-                    except xp.linalg.LinAlgError:
-                        pass  # delta stays zero for all active voxels
+def _bound_arrays(
+    param_names: list[str],
+    bounds: dict[str, tuple[float, float]],
+    dtype: Any,
+    xp: Any,
+) -> tuple[NDArray[Any], NDArray[Any]]:
+    """Return the lower and upper bounds as ``(n_params, 1)`` columns.
 
-        return delta
+    A parameter without bounds gets ``-inf`` and ``inf``. The column shape
+    lets one ``xp.clip`` call clip all voxels.
+    """
+    n_params = len(param_names)
+    lower_bounds = xp.full((n_params, 1), -xp.inf, dtype=dtype)
+    upper_bounds = xp.full((n_params, 1), xp.inf, dtype=dtype)
+    for i, name in enumerate(param_names):
+        if name in bounds:
+            lower_bounds[i, 0] = bounds[name][0]
+            upper_bounds[i, 0] = bounds[name][1]
+    return lower_bounds, upper_bounds
+
+
+def _relative_cost_change(
+    prev_cost: NDArray[Any], cost: NDArray[Any], xp: Any
+) -> NDArray[Any]:
+    """Return ``|prev_cost - cost| / (|prev_cost| + 1e-10)`` for each voxel.
+
+    A voxel without a previous cost (``inf``, the first iteration) gets 1,
+    so that it does not converge before its first step.
+    """
+    has_prev = xp.isfinite(prev_cost)
+    safe_prev = xp.where(has_prev, prev_cost, xp.ones_like(cost))
+    safe_cost = xp.where(has_prev, cost, xp.zeros_like(cost))
+    return xp.abs(safe_prev - safe_cost) / (xp.abs(safe_prev) + 1e-10)
+
+
+def _r_squared(
+    observed: NDArray[Any], predicted: NDArray[Any], xp: Any
+) -> NDArray[Any]:
+    """Return the coefficient of determination of each voxel.
+
+    A voxel with a constant signal (total sum of squares <= 1e-10) gets 0.
+    """
+    ss_res = xp.sum((observed - predicted) ** 2, axis=0)
+    ss_tot = xp.sum((observed - xp.mean(observed, axis=0)) ** 2, axis=0)
+    with ignore_fp_errors(xp):
+        return xp.where(ss_tot > 1e-10, 1.0 - ss_res / ss_tot, 0.0)

@@ -50,7 +50,7 @@ COLORS = {
 }
 
 
-def _apply_style():
+def _apply_style() -> None:
     plt.rcParams.update(STYLE)
     plt.rcParams["axes.spines.top"] = False
     plt.rcParams["axes.spines.right"] = False

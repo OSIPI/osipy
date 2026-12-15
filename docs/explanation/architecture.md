@@ -72,7 +72,7 @@ graph TD
 Not every modality depends on every common submodule. The diagram above shows the actual dependency edges:
 
 - **All four modalities** use the shared Fitting engine (`LevenbergMarquardtFitter`) via the `FittableModel` protocol, plus Backend (array module), ParameterMap, Exceptions, and Types. Each modality wraps its signal model in a binding adapter (`BoundDCEModel`, `BoundIVIMModel`, `BoundASLModel`, `BoundDSCModel`, `BoundGammaVariateModel`) that fixes independent variables so the fitter only sees free parameters.
-- **All four modalities** share the `BaseSignalModel` base class from common/models (`BasePerfusionModel` for DCE, `IVIMModel` for IVIM, `BaseASLModel` for ASL, `DSCConvolutionModel` for DSC).
+- **All four modalities** share the `BaseSignalModel` base class from common/models (`BasePerfusionModel` for DCE, `IVIMModel` for IVIM, `BuxtonMultiPLDModel` for ASL, `DSCConvolutionModel` for DSC).
 - **DCE and DSC** use AIF utilities (population AIFs and automatic detection). DCE additionally uses Convolution functions (piecewise-linear, exponential, FFT).
 - **I/O, Validation, and Visualization** are used at the pipeline level and by end users, not by the modality internals directly.
 
@@ -92,14 +92,12 @@ osipy/
 │   ├── fitting/          # Model fitting algorithms (all modalities)
 │   ├── io/               # File I/O (NIfTI, DICOM, BIDS)
 │   ├── models/           # Base model classes + FittableModel protocol
-│   ├── signal/           # Signal processing
 │   ├── validation/       # DRO comparison
 │   ├── visualization/    # Plotting utilities
 │   ├── dataset.py        # PerfusionDataset container
 │   ├── parameter_map.py  # ParameterMap container
 │   ├── types.py          # Enums and type definitions
 │   ├── exceptions.py     # Custom exception hierarchy
-│   ├── caching.py        # Result caching utilities
 │   └── logging.py        # Logging configuration
 │
 ├── dce/                  # DCE-MRI analysis
@@ -109,14 +107,12 @@ osipy/
 │
 ├── dsc/                  # DSC-MRI analysis
 │   ├── concentration/    # Signal → ΔR2*
-│   ├── deconvolution/    # SVD methods + signal model + SVD fitters
-│   ├── leakage/          # BSW + bidirectional leakage correction
+│   ├── deconvolution/    # Deconvolution methods + signal model
+│   ├── leakage/          # Leakage correction methods (BSW, none)
 │   ├── parameters/       # CBV, CBF, MTT
-│   ├── arrival/          # Bolus arrival detection
-│   └── normalization.py  # Signal normalization
+│   └── normalization/    # Normalization to a reference region
 │
 ├── asl/                  # ASL analysis
-│   ├── labeling/         # Labeling schemes
 │   ├── calibration/      # M0 calibration
 │   └── quantification/   # CBF calculation
 │
@@ -225,6 +221,8 @@ Binding adapters per modality:
 
 Used by DCE for arterial input function selection and detection. Not used by DSC, ASL, or IVIM.
 
+The module has three registries in `osipy/common/aif/registry.py`: `POPULATION_AIFS` (population AIF models), `AIF_DETECTORS` (automatic detectors) and `AIF_SOURCES` (the ways a pipeline gets its AIF: `population`, `detected`, `provided`). The `population` source has a nested population AIF model. The `detected` source has a nested detector. An AIF that the caller passes to the pipeline has precedence over each source.
+
 !!! example "Population AIF classes and automatic detection"
 
     ```python
@@ -236,7 +234,7 @@ Used by DCE for arterial input function selection and detection. Not used by DSC
     class McGrathAIF(BaseAIF): ...  # Preclinical
 
     # Automatic detection
-    def detect_aif(dataset, params=None, roi_mask=None, method=None):
+    def detect_aif(dataset, detector="multi_criteria", roi_mask=None):
         """Automatically detect AIF from data."""
 
     # Arterial delay
@@ -295,12 +293,9 @@ The most coupled modality — uses shared Fitting (LM optimizer), AIF (populatio
 
 #### DSC Module
 
-DSC deconvolution is implemented via two paths:
+DSC deconvolution has one implementation path. `DSCConvolutionModel(BaseSignalModel)` defines the forward model C(t) = CBF * AIF ⊛ R(t). `BoundDSCModel(BaseBoundModel)` fixes the AIF and the time points, and pre-computes the SVD of the AIF convolution matrix. Each deconvolution method (`SSVDFitter`, `CSVDFitter`, `OSVDFitter`, `TikhonovFitter`) inherits `BaseDeconvolver`, which inherits `BaseFitter`, and is registered in the `DECONVOLUTION_METHODS` registry. A method implements `solve_residue()`. The base class gives the two entry points: `fit_image()` returns the CBF, MTT and `delay` (symbol Ta) parameter maps through the shared fitting infrastructure, and `deconvolve()` also returns the residue function.
 
-1. **Signal model path** (preferred): `DSCConvolutionModel(BaseSignalModel)` defines the forward model C(t) = CBF * AIF ⊛ R(t). `BoundDSCModel(BaseBoundModel)` fixes AIF and time, pre-computes SVD components. SVD fitter classes (`SSVDFitter`, `CSVDFitter`, `OSVDFitter`, `TikhonovFitter`) inherit from `BaseFitter` and use the shared fitting infrastructure.
-2. **Legacy deconvolver path**: `BaseDeconvolver` ABC with `SSVDDeconvolver`, `CSVDDeconvolver`, `OSVDDeconvolver` accessed via `get_deconvolver()`. Retained for backward compatibility.
-
-Gamma-variate fitting for recirculation removal uses the shared `LevenbergMarquardtFitter` via `BoundGammaVariateModel`. Leakage correction provides BSW and bidirectional correctors. Bolus arrival detection is also registry-driven.
+Gamma-variate fitting for recirculation removal uses the shared `LevenbergMarquardtFitter` via `BoundGammaVariateModel`. The `LEAKAGE_METHODS` registry holds the BSW correction and the pass-through method `none`. The `NORMALIZATION_METHODS` registry holds the methods that reduce a reference region to one value (`mean`, `median`, `robust_mean`).
 
 !!! example "DSC module key functions"
 
@@ -311,21 +306,24 @@ Gamma-variate fitting for recirculation removal uses the shared `LevenbergMarqua
     def signal_to_delta_r2(signal, te, baseline_end):
         """Convert DSC signal to ΔR2*."""
 
-    # Deconvolution (legacy path)
-    def get_deconvolver(method):
-        """Get a deconvolver by name (e.g., 'oSVD', 'cSVD')."""
+    # Deconvolution
+    DECONVOLUTION_METHODS.create(name)
+    # Make a deconvolution method from its name ('oSVD', 'cSVD', ...).
 
-    # Deconvolution (signal model path)
     class DSCConvolutionModel(BaseSignalModel):
         """Forward model C(t) = CBF * AIF ⊛ R(t)."""
 
     # Leakage correction
-    def correct_leakage(signal, delta_r2, method='bsw'):
-        """BSW or bidirectional leakage correction."""
+    def correct_leakage(delta_r2, aif, time, mask=None, method='bsw'):
+        """Leakage correction with a method of LEAKAGE_METHODS."""
 
     # Parameters
-    def compute_perfusion_maps(concentration, aif, time):
+    def compute_perfusion_maps(delta_r2, aif, time, mask=None, deconvolution='oSVD'):
         """Calculate CBV, CBF, MTT, TTP, Tmax."""
+
+    # Normalization
+    def normalize_to_white_matter(parameter_map, white_matter_mask, method='mean'):
+        """Relative map with a method of NORMALIZATION_METHODS."""
     ```
 
 ### Pipeline Layer
@@ -385,9 +383,10 @@ graph LR
 ```mermaid
 graph LR
     CL["Control / Label"] --> DIFF["Control − Label"]
-    DIFF --> CAL["apply_m0_calibration()"]
+    DIFF --> CAL["M0 correction<br/>correct_m0()"]
     M0["M0 Image"] --> CAL
-    CAL --> Q["quantify_cbf()<br/>pCASL model"]
+    ACQ["ASLAcquisitionParams"] --> Q
+    CAL --> Q["quantify_cbf()<br/>single_pld or multi_pld"]
     Q --> PM["CBF"]
 ```
 
@@ -426,7 +425,7 @@ graph LR
 
 ## Class Hierarchy
 
-All registered components inherit from `BaseComponent(ABC)`, which provides `name` and `reference` properties. The full hierarchy:
+All registered components inherit from `BaseComponent(ABC)`, which requires the `name` and `reference` attributes. The full hierarchy:
 
 ```text
 BaseComponent (osipy.common.models.base) — name + reference
@@ -435,33 +434,35 @@ BaseComponent (osipy.common.models.base) — name + reference
 │   │   ├── ToftsModel, ExtendedToftsModel, PatlakModel
 │   │   ├── TwoCompartmentModel (2CXM)
 │   │   └── TwoCompartmentUptakeModel (2CUM)
-│   ├── IVIMModel (ivim/models/biexponential) — IVIM signal models
+│   ├── IVIMModel (ivim/models/base) — IVIM signal models
 │   │   ├── IVIMBiexponentialModel
 │   │   └── IVIMSimplifiedModel
-│   ├── BaseASLModel (asl/quantification/base) — ASL signal models
-│   │   ├── PCASLSinglePLDModel, PASLSinglePLDModel, CASLSinglePLDModel
-│   │   └── BuxtonMultiPLDModel
+│   ├── BuxtonMultiPLDModel (asl/quantification/multi_pld) — ASL kinetic model
 │   └── DSCConvolutionModel (dsc/deconvolution/signal_model) — DSC forward model
 ├── BaseFitter (common/fitting/base) — + fit_batch(), fit_image()
 │   ├── LevenbergMarquardtFitter — iterative parametric (all modalities)
 │   ├── BayesianFitter — MAP estimation
-│   ├── SSVDFitter — standard SVD truncation
-│   ├── CSVDFitter — circular SVD truncation
-│   ├── OSVDFitter — oscillation-index SVD
-│   └── TikhonovFitter — Tikhonov regularization
+│   └── BaseDeconvolver (dsc/deconvolution/base) — + solve_residue(), deconvolve()
+│       ├── SSVDFitter — standard SVD truncation
+│       ├── CSVDFitter — circular SVD truncation
+│       ├── OSVDFitter — oscillation-index SVD
+│       └── TikhonovFitter — Tikhonov regularization
 ├── BaseLeakageCorrector — DSC leakage correction
 │   ├── BSWCorrector — Boxerman-Schmainda-Weisskoff
-│   └── BidirectionalCorrector
+│   └── NoLeakageCorrection — pass-through
+├── BaseNormalizer — DSC normalization to a reference region
+│   ├── MeanNormalizer, MedianNormalizer, RobustMeanNormalizer
 ├── BaseM0Calibration — ASL M0 calibration
 │   ├── SingleM0Calibration, VoxelwiseM0Calibration, ReferenceRegionM0Calibration
-├── BaseArrivalDetector — DSC bolus arrival detection
-│   └── ResiduePeakDetector
+├── BaseDifferenceMethod — ASL control-label difference
+│   ├── PairwiseDifference, SurroundDifference, MeanDifference
+├── BaseQuantificationMethod — ASL CBF quantification
+│   ├── SinglePLDQuantification (equation per labeling type of the acquisition)
+│   └── MultiPLDQuantification (Buxton fit, CBF and ATT)
 ├── BaseAIFDetector — AIF detection from image data
 │   └── MultiCriteriaAIFDetector
-├── BaseAIF — population AIF models
-│   ├── ParkerAIF, GeorgiouAIF, FritzHansenAIF, WeinmannAIF, McGrathAIF
-└── BaseDeconvolver — DSC deconvolution (legacy interface)
-    ├── StandardSVDDeconvolver, CircularSVDDeconvolver, OscillationSVDDeconvolver
+└── BaseAIF — population AIF models
+    ├── ParkerAIF, GeorgiouAIF, FritzHansenAIF, WeinmannAIF, McGrathAIF
 
 FittableModel protocol (common/models/fittable)
 └── BaseBoundModel — shared fixed-param logic
@@ -476,28 +477,39 @@ FittableModel protocol (common/models/fittable)
 
 ## Extension Points
 
-All extension points use the registry pattern — one file, one decorator. 17+ registries span all modalities:
+All extension points use the registry pattern: one file, one decorator. There are 15 registries:
 
-| Extension | Decorator | Lookup | List |
-|-----------|-----------|--------|------|
-| DCE PK model | `@register_model("name")` | `get_model("name")` | `list_models()` |
-| IVIM signal model | `@register_ivim_model("name")` | `get_ivim_model("name")` | `list_ivim_models()` |
-| DSC deconvolver | `@register_deconvolver("name")` | `get_deconvolver("name")` | `list_deconvolvers()` |
-| DSC leakage corrector | `@register_leakage_corrector("name")` | `get_leakage_corrector("name")` | `list_leakage_correctors()` |
-| DSC normalizer | `@register_normalizer("name")` | `get_normalizer("name")` | `list_normalizers()` |
-| DSC arrival detector | `@register_arrival_detector("name")` | `get_arrival_detector("name")` | `list_arrival_detectors()` |
-| ASL quantification model | `@register_quantification_model("name")` | `get_quantification_model("name")` | `list_quantification_models()` |
-| ASL ATT model | `@register_att_model("name")` | `get_att_model("name")` | `list_att_models()` |
-| ASL difference method | `@register_difference_method("name")` | `get_difference_method("name")` | `list_difference_methods()` |
-| M0 calibration method | `@register_m0_calibration("name")` | `get_m0_calibration("name")` | `list_m0_calibrations()` |
-| Population AIF | `@register_aif("name")` | `get_population_aif("name")` | `list_aifs()` |
-| AIF detector | `@register_aif_detector("name")` | `get_aif_detector("name")` | `list_aif_detectors()` |
-| Fitter | `@register_fitter("name")` | `get_fitter("name")` | `list_fitters()` |
-| T1 mapping method | `@register_t1_method("name")` | `get_t1_method("name")` | `list_t1_methods()` |
-| Concentration model | `@register_concentration_model("name")` | `get_concentration_model("name")` | `list_concentration_models()` |
-| IVIM fitting strategy | `@register_ivim_fitter("name")` | `get_ivim_fitter("name")` | `list_ivim_fitters()` |
+| Component type | Registry | Import from |
+|----------------|----------|-------------|
+| DCE PK model | `DCE_MODELS` | `osipy.dce` |
+| IVIM signal model | `IVIM_MODELS` | `osipy.ivim` |
+| DSC deconvolution method | `DECONVOLUTION_METHODS` | `osipy.dsc` |
+| DSC leakage correction method | `LEAKAGE_METHODS` | `osipy.dsc` |
+| DSC normalization method | `NORMALIZATION_METHODS` | `osipy.dsc` |
+| ASL quantification method | `QUANTIFICATION_METHODS` | `osipy.asl` |
+| ASL difference method | `DIFFERENCE_METHODS` | `osipy.asl` |
+| M0 calibration method | `M0_CALIBRATIONS` | `osipy.asl` |
+| Population AIF | `POPULATION_AIFS` | `osipy.common.aif` |
+| AIF detector | `AIF_DETECTORS` | `osipy.common.aif` |
+| AIF source | `AIF_SOURCES` | `osipy.common.aif` |
+| Fitter | `FITTERS` | `osipy.common.fitting` |
+| T1 mapping method | `T1_METHODS` | `osipy.dce` |
+| Concentration model | `CONCENTRATION_MODELS` | `osipy.dce` |
+| IVIM fitting method | `IVIM_FITTING_METHODS` | `osipy.ivim` |
 
-All registries use `DataValidationError` for unknown names and `logging.getLogger(__name__)` with warnings for overwrites.
+Each registry has the same operations:
+
+| Operation | Use |
+|-----------|-----|
+| `@REGISTRY.register("name", config=XConfig)` | Add a component. Omit `config` for a component without options. |
+| `REGISTRY.names()` | List the registered names. |
+| `REGISTRY.create(name_or_config)` | Make the component. |
+| `REGISTRY.to_config(name_or_config)` | Get the config instance of a selection. |
+| `REGISTRY.choice(default=...)` | Declare a config field that selects a component. |
+
+All registries, the population AIF registry included, use `DataValidationError` for unknown names and `logging.getLogger(__name__)` with warnings for overwrites.
+
+All registries are instances of the generic `Registry` class (`osipy/common/registry.py`): the fitter registry, the three ASL registries (M0 calibration, difference method, quantification method), the three DCE registries (pharmacokinetic model, T1 mapping method, concentration model), the three AIF registries (population AIF model, AIF detector, AIF source), the three DSC registries (deconvolution method, leakage correction method, normalization method) and the two IVIM registries (signal model, fitting method). `Registry` stores each class together with its config model, checks that the config fields agree with the constructor parameters, and makes a component from a name or a config with `create()`. Each component inherits `BaseComponent` through the base class of its registry (for example `BaseFitter`, `BaseM0Calibration`, `BasePerfusionModel`, `BaseT1Method`, `BaseConcentrationModel`, `BaseAIF`, `BaseAIFDetector`, `BaseAIFSource`, `BaseDeconvolver`, `BaseLeakageCorrector`, `BaseNormalizer`, `IVIMModel`, `BaseIVIMFittingMethod`), and thus has the `name` and `reference` attributes. See [How to add a fitter](../how-to/add-fitter.md), [How to add an ASL component](../how-to/add-asl-quantification-model.md), [How to add a DCE component](../how-to/add-pharmacokinetic-model.md), [How to add a DSC component](../how-to/add-dsc-component.md) and [How to add an IVIM component](../how-to/add-ivim-component.md).
 
 Each selectable component also declares a pydantic `MethodConfig`, so the CLI
 config, interactive wizard, and `--dump-defaults` templates are generated
@@ -509,14 +521,16 @@ plus a config model turns a component into a validated, wired CLI toggle.
 
 1. Create class inheriting from `BasePerfusionModel`
 2. Implement `_predict()` using xp pattern
-3. Decorate with `@register_model("name")`
+3. Decorate with `@DCE_MODELS.register("name")`
 
 See [How to Add a New Model](../how-to/add-pharmacokinetic-model.md).
 
 ### Adding a New AIF
 
 1. Create class inheriting from `BaseAIF`
-2. Decorate with `@register_aif("name")`
+2. Decorate with `@POPULATION_AIFS.register("name")`
+
+See [How to add a DCE component](../how-to/add-pharmacokinetic-model.md#add-a-population-aif).
 
 ### Adding a New Pipeline
 
@@ -609,7 +623,6 @@ tests/
 | nibabel | NIfTI I/O | Yes |
 | pydicom | DICOM I/O | Yes |
 | matplotlib | Visualization | Yes |
-| dcm2niix | DICOM→NIfTI conversion (bundled binary) | Yes |
 
 ### Optional Dependencies
 
@@ -623,7 +636,7 @@ tests/
 |---------|---------|
 | pytest | Testing |
 | ruff | Linting |
-| mypy | Type checking |
+| ty | Type checking |
 | mkdocs | Documentation |
 
 ## See Also

@@ -4,8 +4,10 @@ This module implements M0 calibration methods for absolute CBF quantification
 in ASL imaging. The equilibrium magnetization (M0) is reported in arbitrary
 units (a.u.) per the OSIPI ASL Lexicon.
 
+Each method is a ``BaseM0Calibration`` subclass in the ``M0_CALIBRATIONS``
+registry, with a ``MethodConfig`` that declares its options.
+
 GPU/CPU agnostic using the xp array module pattern.
-NO scipy dependency - uses custom morphological operations.
 
 References
 ----------
@@ -18,234 +20,154 @@ References
    Magn Reson Med 63(5):1357-1365.
 """
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal, override
 
 import numpy as np
+from pydantic import Field
 
 from osipy.asl.calibration.base import BaseM0Calibration
-from osipy.asl.calibration.registry import get_m0_calibration, register_m0_calibration
+from osipy.asl.calibration.registry import M0_CALIBRATIONS
 from osipy.common.backend.array_module import get_array_module, to_numpy
+from osipy.common.config import MethodConfig
 from osipy.common.exceptions import DataValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
 
 
-@dataclass
-class M0CalibrationParams:
-    """Parameters for M0 calibration.
+class _M0CorrectionConfig(MethodConfig):
+    """Options of the M0 corrections that each M0 calibration method shares.
 
-    Attributes
-    ----------
-    method : str
-        Calibration method: 'single', 'voxelwise', or 'reference_region'.
-    reference_region : str
-        Reference region for calibration: 'csf', 'white_matter', or 'custom'.
-    t1_tissue : float
-        T1 of calibration tissue in milliseconds.
-    t2_star_tissue : float | None
-        T2* of calibration tissue in milliseconds (for GRE).
-    tr_m0 : float
-        TR of M0 acquisition in milliseconds.
-    te_m0 : float
-        TE of M0 acquisition in milliseconds.
+    ``BaseM0Calibration.correct_m0`` reads these options.
     """
 
-    method: str = "single"
-    reference_region: str = "csf"
-    t1_tissue: float = 1330.0  # ms (gray matter at 3T)
-    t2_star_tissue: float | None = None
-    tr_m0: float = 6000.0  # ms (long TR for full recovery)
-    te_m0: float = 13.0  # ms
+    t1_tissue: float = Field(
+        default=1330.0, gt=0.0, description="ms, T1 of calibration tissue (M0 recovery)"
+    )
+    tr_m0: float = Field(
+        default=6000.0, gt=0.0, description="ms, TR of the M0 acquisition"
+    )
+    te_m0: float = Field(
+        default=13.0,
+        ge=0.0,
+        description="ms, TE of the M0 acquisition (used only with t2_star_tissue)",
+    )
+    t2_star_tissue: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="ms, T2* of calibration tissue (omit for no T2* correction)",
+    )
+
+
+class SingleM0Config(_M0CorrectionConfig):
+    """Configuration of the single (mean) M0 calibration (``"single"``)."""
+
+    method: Literal["single"] = "single"
+
+
+class VoxelwiseM0Config(_M0CorrectionConfig):
+    """Configuration of the voxel-by-voxel M0 calibration (``"voxelwise"``)."""
+
+    method: Literal["voxelwise"] = "voxelwise"
+
+
+class ReferenceRegionM0Config(_M0CorrectionConfig):
+    """Configuration of the reference-region M0 calibration.
+
+    The registry name is ``"reference_region"``.
+    """
+
+    method: Literal["reference_region"] = "reference_region"
+    reference_region: Literal["csf", "white_matter", "custom"] = Field(
+        default="csf", description="reference tissue for the single M0 value"
+    )
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers (used by strategy classes)
+# Reference region selection
 # ---------------------------------------------------------------------------
 
 
-def _correct_m0_t1_recovery(
-    m0: "NDArray[np.floating[Any]]",
-    params: M0CalibrationParams,
-) -> "NDArray[np.floating[Any]]":
-    """Correct M0 for incomplete T1 recovery.
-
-    Parameters
-    ----------
-    m0 : NDArray
-        Raw M0 image.
-    params : M0CalibrationParams
-        Calibration parameters.
-
-    Returns
-    -------
-    NDArray
-        T1-corrected M0.
-    """
-    xp = get_array_module(m0)
-
-    tr_s = params.tr_m0 / 1000.0
-    t1_s = params.t1_tissue / 1000.0
-
-    # Full recovery factor
-    recovery_factor = 1.0 / (1.0 - xp.exp(-tr_s / t1_s))
-
-    return m0 * recovery_factor
-
-
-def _correct_m0_t2_star(
-    m0: "NDArray[np.floating[Any]]",
-    params: M0CalibrationParams,
-) -> "NDArray[np.floating[Any]]":
-    """Correct M0 for T2* decay.
-
-    Parameters
-    ----------
-    m0 : NDArray
-        M0 image (already T1 corrected).
-    params : M0CalibrationParams
-        Calibration parameters.
-
-    Returns
-    -------
-    NDArray
-        T2*-corrected M0.
-    """
-    if params.t2_star_tissue is None:
-        return m0
-
-    xp = get_array_module(m0)
-
-    te_s = params.te_m0 / 1000.0
-    t2_star_s = params.t2_star_tissue / 1000.0
-
-    # Correct for T2* decay
-    t2_factor = xp.exp(te_s / t2_star_s)
-
-    return m0 * t2_factor
-
-
-def _get_reference_m0(
-    m0: "NDArray[np.floating[Any]]",
-    mask: "NDArray[np.bool_]",
-    params: M0CalibrationParams,
-) -> float:
-    """Get reference M0 value from specified region.
-
-    Parameters
-    ----------
-    m0 : NDArray
-        M0 image.
-    mask : NDArray
-        Brain mask.
-    params : M0CalibrationParams
-        Calibration parameters.
-
-    Returns
-    -------
-    float
-        Reference M0 value.
-    """
-    xp = get_array_module(m0)
-
+def _csf_region(
+    m0: NDArray[np.floating[Any]], mask: NDArray[np.bool_]
+) -> NDArray[np.bool_]:
+    """Select the voxels above the 95th percentile (CSF has a high M0)."""
     # Percentile requires numpy (reduction op, convert if on GPU)
-    m0_np = to_numpy(m0)
-    mask_np = to_numpy(mask)
-
-    if params.reference_region == "csf":
-        # Use high-intensity voxels (CSF has high M0)
-        threshold = float(np.percentile(m0_np[mask_np], 95))
-        ref_mask = mask & (m0 > threshold)
-    elif params.reference_region == "white_matter":
-        # Use mid-range intensity voxels
-        p25 = float(np.percentile(m0_np[mask_np], 25))
-        p50 = float(np.percentile(m0_np[mask_np], 50))
-        ref_mask = mask & (m0 > p25) & (m0 < p50)
-    else:
-        # Use all brain voxels
-        ref_mask = mask
-
-    if xp.sum(ref_mask) == 0:
-        ref_mask = mask
-
-    return float(to_numpy(xp.mean(m0[ref_mask])))
+    threshold = float(np.percentile(to_numpy(m0)[to_numpy(mask)], 95))
+    region: NDArray[np.bool_] = mask & (m0 > threshold)
+    return region
 
 
-def _prepare_m0(
-    m0_image: "NDArray[np.floating[Any]]",
-    params: M0CalibrationParams,
-) -> "NDArray[np.floating[Any]]":
-    """Apply T1 recovery and optional T2* corrections to M0.
+def _white_matter_region(
+    m0: NDArray[np.floating[Any]], mask: NDArray[np.bool_]
+) -> NDArray[np.bool_]:
+    """Select the voxels between the 25th and the 50th percentile."""
+    values = to_numpy(m0)[to_numpy(mask)]
+    p25 = float(np.percentile(values, 25))
+    p50 = float(np.percentile(values, 50))
+    region: NDArray[np.bool_] = mask & (m0 > p25) & (m0 < p50)
+    return region
+
+
+def _whole_mask_region(
+    m0: NDArray[np.floating[Any]], mask: NDArray[np.bool_]
+) -> NDArray[np.bool_]:
+    """Select all voxels of the mask."""
+    return mask
+
+
+# The region ``custom`` has no mask input of its own, thus it uses the whole
+# brain mask.
+_REFERENCE_REGIONS: dict[
+    str,
+    Callable[[NDArray[np.floating[Any]], NDArray[np.bool_]], NDArray[np.bool_]],
+] = {
+    "csf": _csf_region,
+    "white_matter": _white_matter_region,
+    "custom": _whole_mask_region,
+}
+
+
+# ---------------------------------------------------------------------------
+# Registered M0 calibration methods
+# ---------------------------------------------------------------------------
+
+
+@M0_CALIBRATIONS.register("voxelwise", config=VoxelwiseM0Config)
+class VoxelwiseM0Calibration(BaseM0Calibration):
+    """Voxel-by-voxel M0 calibration.
 
     Parameters
     ----------
-    m0_image : NDArray
-        Raw M0 image.
-    params : M0CalibrationParams
-        Calibration parameters.
-
-    Returns
-    -------
-    NDArray
-        Corrected M0 image.
+    t1_tissue : float
+        T1 of the calibration tissue in milliseconds.
+    tr_m0 : float
+        Repetition time of the M0 acquisition in milliseconds.
+    te_m0 : float
+        Echo time of the M0 acquisition in milliseconds.
+    t2_star_tissue : float | None
+        T2* of the calibration tissue in milliseconds. If None, the method
+        does not apply the T2* decay correction.
     """
-    m0_corrected = _correct_m0_t1_recovery(m0_image, params)
-    if params.t2_star_tissue is not None and params.te_m0 > 0:
-        m0_corrected = _correct_m0_t2_star(m0_corrected, params)
-    return m0_corrected
 
+    name = "voxelwise"
+    reference = "Alsop DC et al. MRM 2015;73(1):102-116."
 
-# ---------------------------------------------------------------------------
-# Registered M0 calibration strategies (E6)
-# ---------------------------------------------------------------------------
-
-
-@register_m0_calibration("voxelwise")
-class VoxelwiseM0Calibration(BaseM0Calibration):
-    """Voxel-by-voxel M0 calibration."""
-
-    @property
-    def name(self) -> str:
-        """Return calibration method name."""
-        return "voxelwise"
-
-    @property
-    def reference(self) -> str:
-        """Return literature reference for this method."""
-        return "Alsop DC et al. MRM 2015;73(1):102-116."
-
+    @override
     def calibrate(
         self,
-        asl_data: "NDArray[np.floating[Any]]",
-        m0_image: "NDArray[np.floating[Any]]",
-        params: Any,
-        mask: "NDArray[np.bool_] | None" = None,
-    ) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
-        """Calibrate ASL data by dividing each voxel by its corrected M0 value.
-
-        Parameters
-        ----------
-        asl_data : NDArray
-            ASL difference images.
-        m0_image : NDArray
-            M0 calibration image.
-        params : Any
-            M0 calibration parameters.
-        mask : NDArray[np.bool_] | None
-            Brain mask.
-
-        Returns
-        -------
-        calibrated : NDArray
-            Calibrated ASL data (delta-M / M0).
-        m0_corrected : NDArray
-            M0 after T1 recovery and T2* corrections.
-        """
+        asl_data: NDArray[np.floating[Any]],
+        m0_image: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
         xp = get_array_module(asl_data, m0_image)
         if mask is None:
             mask = xp.ones(asl_data.shape, dtype=bool)
-        m0_corrected = _prepare_m0(m0_image, params)
+        m0_corrected = self.correct_m0(m0_image)
         m0_safe = xp.where(m0_corrected > 0, m0_corrected, 1.0)
         calibrated = asl_data / m0_safe
         calibrated = xp.where(mask & (m0_corrected > 0), calibrated, 0.0)
@@ -253,102 +175,109 @@ class VoxelwiseM0Calibration(BaseM0Calibration):
         return calibrated, m0_corrected
 
 
-@register_m0_calibration("reference_region")
+@M0_CALIBRATIONS.register("reference_region", config=ReferenceRegionM0Config)
 class ReferenceRegionM0Calibration(BaseM0Calibration):
-    """Reference region M0 calibration."""
+    """Reference region M0 calibration.
 
-    @property
-    def name(self) -> str:
-        """Return calibration method name."""
-        return "reference_region"
+    Parameters
+    ----------
+    reference_region : str
+        Reference tissue for the single M0 value: ``"csf"`` (voxels above
+        the 95th percentile of M0 in the mask), ``"white_matter"`` (voxels
+        between the 25th and the 50th percentile), or ``"custom"`` (all
+        voxels of the mask).
+    t1_tissue : float
+        T1 of the calibration tissue in milliseconds.
+    tr_m0 : float
+        Repetition time of the M0 acquisition in milliseconds.
+    te_m0 : float
+        Echo time of the M0 acquisition in milliseconds.
+    t2_star_tissue : float | None
+        T2* of the calibration tissue in milliseconds. If None, the method
+        does not apply the T2* decay correction.
 
-    @property
-    def reference(self) -> str:
-        """Return literature reference for this method."""
-        return "Alsop DC et al. MRM 2015;73(1):102-116."
+    Raises
+    ------
+    DataValidationError
+        If ``reference_region`` is not one of the values above.
+    """
 
+    name = "reference_region"
+    reference = "Alsop DC et al. MRM 2015;73(1):102-116."
+
+    def __init__(
+        self,
+        reference_region: str = "csf",
+        t1_tissue: float = 1330.0,
+        tr_m0: float = 6000.0,
+        te_m0: float = 13.0,
+        t2_star_tissue: float | None = None,
+    ) -> None:
+        super().__init__(
+            t1_tissue=t1_tissue,
+            tr_m0=tr_m0,
+            te_m0=te_m0,
+            t2_star_tissue=t2_star_tissue,
+        )
+        if reference_region not in _REFERENCE_REGIONS:
+            valid = ", ".join(sorted(_REFERENCE_REGIONS))
+            msg = f"Unknown reference region '{reference_region}'. Valid: {valid}"
+            raise DataValidationError(msg)
+        self.reference_region = reference_region
+
+    @override
     def calibrate(
         self,
-        asl_data: "NDArray[np.floating[Any]]",
-        m0_image: "NDArray[np.floating[Any]]",
-        params: Any,
-        mask: "NDArray[np.bool_] | None" = None,
-    ) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
-        """Calibrate ASL data using a single M0 value from a reference region.
-
-        Parameters
-        ----------
-        asl_data : NDArray
-            ASL difference images.
-        m0_image : NDArray
-            M0 calibration image.
-        params : Any
-            M0 calibration parameters.
-        mask : NDArray[np.bool_] | None
-            Brain mask.
-
-        Returns
-        -------
-        calibrated : NDArray
-            Calibrated ASL data (delta-M / M0_ref).
-        m0_corrected : NDArray
-            M0 after T1 recovery and T2* corrections.
-        """
+        asl_data: NDArray[np.floating[Any]],
+        m0_image: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
         xp = get_array_module(asl_data, m0_image)
         if mask is None:
             mask = xp.ones(asl_data.shape, dtype=bool)
-        m0_corrected = _prepare_m0(m0_image, params)
-        m0_ref = _get_reference_m0(m0_corrected, mask, params)
+        m0_corrected = self.correct_m0(m0_image)
+
+        ref_mask = _REFERENCE_REGIONS[self.reference_region](m0_corrected, mask)
+        if xp.sum(ref_mask) == 0:
+            ref_mask = mask
+        m0_ref = float(to_numpy(xp.mean(m0_corrected[ref_mask])))
+
         calibrated = asl_data / m0_ref
         calibrated = xp.nan_to_num(calibrated, nan=0.0, posinf=0.0, neginf=0.0)
         return calibrated, m0_corrected
 
 
-@register_m0_calibration("single")
+@M0_CALIBRATIONS.register("single", config=SingleM0Config)
 class SingleM0Calibration(BaseM0Calibration):
-    """Single (mean) M0 calibration."""
+    """Single (mean) M0 calibration.
 
-    @property
-    def name(self) -> str:
-        """Return calibration method name."""
-        return "single"
+    Parameters
+    ----------
+    t1_tissue : float
+        T1 of the calibration tissue in milliseconds.
+    tr_m0 : float
+        Repetition time of the M0 acquisition in milliseconds.
+    te_m0 : float
+        Echo time of the M0 acquisition in milliseconds.
+    t2_star_tissue : float | None
+        T2* of the calibration tissue in milliseconds. If None, the method
+        does not apply the T2* decay correction.
+    """
 
-    @property
-    def reference(self) -> str:
-        """Return literature reference for this method."""
-        return "Alsop DC et al. MRM 2015;73(1):102-116."
+    name = "single"
+    reference = "Alsop DC et al. MRM 2015;73(1):102-116."
 
+    @override
     def calibrate(
         self,
-        asl_data: "NDArray[np.floating[Any]]",
-        m0_image: "NDArray[np.floating[Any]]",
-        params: Any,
-        mask: "NDArray[np.bool_] | None" = None,
-    ) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
-        """Calibrate ASL data using the mean M0 across masked voxels.
-
-        Parameters
-        ----------
-        asl_data : NDArray
-            ASL difference images.
-        m0_image : NDArray
-            M0 calibration image.
-        params : Any
-            M0 calibration parameters.
-        mask : NDArray[np.bool_] | None
-            Brain mask.
-
-        Returns
-        -------
-        calibrated : NDArray
-            Calibrated ASL data (delta-M / mean(M0)).
-        m0_corrected : NDArray
-            M0 after T1 recovery and T2* corrections.
-        """
+        asl_data: NDArray[np.floating[Any]],
+        m0_image: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
         xp = get_array_module(asl_data, m0_image)
         if mask is None:
             mask = xp.ones(asl_data.shape, dtype=bool)
-        m0_corrected = _prepare_m0(m0_image, params)
+        m0_corrected = self.correct_m0(m0_image)
         m0_mean = xp.mean(m0_corrected[mask])
         calibrated = asl_data / m0_mean
         calibrated = xp.nan_to_num(calibrated, nan=0.0, posinf=0.0, neginf=0.0)
@@ -361,11 +290,11 @@ class SingleM0Calibration(BaseM0Calibration):
 
 
 def apply_m0_calibration(
-    asl_data: "NDArray[np.floating[Any]]",
-    m0_image: "NDArray[np.floating[Any]]",
-    params: M0CalibrationParams | None = None,
-    mask: "NDArray[np.bool_] | None" = None,
-) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
+    asl_data: NDArray[np.floating[Any]],
+    m0_image: NDArray[np.floating[Any]],
+    method: str | MethodConfig = "single",
+    mask: NDArray[np.bool_] | None = None,
+) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
     """Apply M0 calibration to ASL data.
 
     Parameters
@@ -374,8 +303,10 @@ def apply_m0_calibration(
         ASL difference images (ΔM), shape (...).
     m0_image : NDArray[np.floating]
         M0 calibration image, shape (...).
-    params : M0CalibrationParams | None
-        Calibration parameters.
+    method : str | MethodConfig
+        M0 calibration method: a name in the ``M0_CALIBRATIONS`` registry
+        (``"single"``, ``"voxelwise"``, ``"reference_region"``), or the
+        config of a method with its options. A name selects the default options.
     mask : NDArray[np.bool_] | None
         Brain mask.
 
@@ -386,64 +317,26 @@ def apply_m0_calibration(
     m0_corrected : NDArray[np.floating]
         M0 values after T1/T2* corrections.
 
+    Raises
+    ------
+    DataValidationError
+        If the shapes of ``asl_data`` and ``m0_image`` differ, or if
+        ``method`` does not select a registered M0 calibration.
+
     Examples
     --------
     >>> import numpy as np
-    >>> from osipy.asl.calibration import apply_m0_calibration
+    >>> from osipy.asl import VoxelwiseM0Config, apply_m0_calibration
     >>> asl_data = np.random.rand(64, 64, 20) * 100
     >>> m0_image = np.random.rand(64, 64, 20) * 1000 + 500
     >>> calibrated, m0 = apply_m0_calibration(asl_data, m0_image)
+    >>> calibrated, m0 = apply_m0_calibration(
+    ...     asl_data, m0_image, VoxelwiseM0Config(tr_m0=4000.0)
+    ... )
     """
-    params = params or M0CalibrationParams()
-
     if asl_data.shape != m0_image.shape:
         msg = f"Shape mismatch: ASL {asl_data.shape} vs M0 {m0_image.shape}"
         raise DataValidationError(msg)
 
-    # Dispatch via registry
-    strategy = get_m0_calibration(params.method)
-    return strategy.calibrate(asl_data, m0_image, params, mask)
-
-
-def compute_m0_from_pd(
-    pd_image: "NDArray[np.floating[Any]]",
-    t1_tissue: float = 1330.0,
-    t2_tissue: float = 80.0,
-    tr: float = 6000.0,
-    te: float = 13.0,
-) -> "NDArray[np.floating[Any]]":
-    """Compute M0 from proton density image.
-
-    Parameters
-    ----------
-    pd_image : NDArray[np.floating]
-        Proton density weighted image.
-    t1_tissue : float
-        T1 of tissue in milliseconds.
-    t2_tissue : float
-        T2 of tissue in milliseconds.
-    tr : float
-        TR of PD acquisition in milliseconds.
-    te : float
-        TE of PD acquisition in milliseconds.
-
-    Returns
-    -------
-    NDArray[np.floating]
-        Estimated M0 values.
-    """
-    xp = get_array_module(pd_image)
-
-    # Correct for T1 saturation
-    t1_s = t1_tissue / 1000.0
-    tr_s = tr / 1000.0
-    t1_factor = 1.0 / (1.0 - xp.exp(-tr_s / t1_s))
-
-    # Correct for T2 decay
-    t2_s = t2_tissue / 1000.0
-    te_s = te / 1000.0
-    t2_factor = xp.exp(te_s / t2_s)
-
-    m0 = pd_image * t1_factor * t2_factor
-
-    return m0
+    calibration = M0_CALIBRATIONS.create(method)
+    return calibration.calibrate(asl_data, m0_image, mask)

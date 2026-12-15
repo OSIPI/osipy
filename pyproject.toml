@@ -40,7 +40,6 @@ dependencies = [
     "matplotlib>=3.8.0",
     "pydantic>=2.5.0",
     "pyyaml>=6.0",
-    "dcm2niix>=1.0.20260416",
 ]
 
 [project.optional-dependencies]
@@ -50,7 +49,7 @@ gpu = [
 dev = [
     "pytest>=9.0.2",
     "pytest-cov>=4.1.0",
-    "mypy>=1.8.0",
+    "ty>=1.4.0",
     "ruff>=0.1.9",
     "pre-commit>=4.5.1",
 ]
@@ -58,6 +57,7 @@ docs = [
     "mkdocs>=1.6.0",
     "mkdocs-material>=9.5.0",
     "mkdocstrings[python]>=0.24.0",
+    "griffe-inherited-docstrings>=1.1.0",
     "mkdocs-gen-files>=0.5.0",
     "mkdocs-literate-nav>=0.6.0",
     "mkdocs-jupyter>=0.25.0",
@@ -93,6 +93,7 @@ markers = [
     "dro: marks tests that require OSIPI DRO fixtures",
     "localdata: marks tests that require local data in data/ (run with '-m localdata')",
     "generate_figures: generate compliance figures in output/compliance/",
+    "regression: golden-output comparison with a captured baseline (see tests/regression)",
 ]
 filterwarnings = [
     "error",
@@ -116,32 +117,16 @@ exclude_lines = [
 fail_under = 50
 show_missing = true
 
-# T004: mypy strict mode configuration
-[tool.mypy]
-python_version = "3.12"
-strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-disallow_untyped_decorators = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
-warn_unreachable = true
+# Type checker: ty (https://docs.astral.sh/ty/). The pre-commit hook runs it.
+[tool.ty.src]
+include = ["osipy"]
 
-[[tool.mypy.overrides]]
-module = [
-    "nibabel.*",
-    "pydicom.*",
-    # scipy.* removed - scipy is BANNED for numerical operations
-    "matplotlib.*",
-    "cupy.*",  # CuPy for GPU acceleration
-    "cupyx.*",  # CuPy scipy-compatible interfaces (if ever needed)
-]
-ignore_missing_imports = true
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.analysis]
+# cupy is an optional dependency (GPU extra).
+allowed-unresolved-imports = ["cupy", "cupy.**", "cupyx", "cupyx.**"]
 
 # T005: ruff linter and formatter configuration
 [tool.ruff]
@@ -166,6 +151,7 @@ select = [
     "NPY",    # numpy-specific rules
     "RUF",    # ruff-specific rules
     "D",      # pydocstyle
+    "ANN",    # flake8-annotations (ty does not report missing annotations)
 ]
 ignore = [
     # --- Global (style preferences) ---
@@ -174,7 +160,7 @@ ignore = [
     "RUF001", # Ambiguous unicode character in string (scientific notation)
     "RUF002", # Ambiguous unicode character in docstring (Greek letters)
     "RUF003", # Ambiguous unicode character in comment
-    "UP038",  # Use X | Y in isinstance (deprecated rule, tuple form is fine)
+    "ANN401", # typing.Any is permitted (array module, vendor metadata)
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -184,6 +170,7 @@ ignore = [
     "ARG",    # Unused arguments common in fixtures/mocks
     "E402",   # Import order (conftest, conditional imports)
     "NPY002", # Legacy np.random calls (test helpers)
+    "ANN",    # Annotations are not mandatory in tests
 ]
 # Source: relax rules for ABCs/protocols and conditional imports
 "osipy/**" = [
@@ -205,6 +192,10 @@ ignore = [
 "docs/**" = [
     "D",      # No docstring requirements in doc scripts
 ]
+
+[tool.ruff.lint.flake8-type-checking]
+# Pydantic reads the field annotations at runtime.
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "osipy.common.config.MethodConfig"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"

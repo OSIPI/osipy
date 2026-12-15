@@ -24,61 +24,73 @@ import numpy as np
 
 from osipy.common.dataset import PerfusionDataset
 from osipy.ivim import (
-    FittingMethod,
-    IVIMFitParams,
+    IVIM_FITTING_METHODS,
+    IVIM_MODELS,
     IVIMFitResult,
     fit_ivim,
 )
+from osipy.pipeline._progress import progress_step
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from osipy.common.config import MethodConfig
+    from osipy.common.parameter_map import ParameterMap
 
 
 @dataclass
 class IVIMPipelineConfig:
     """Configuration for IVIM pipeline.
 
+    Each selection field accepts a registry name or the config of a
+    component. A name selects the component with its default options.
+    ``__post_init__`` replaces each selection with the validated config
+    instance. The b-values come from the data and are an argument of
+    ``IVIMPipeline.run``.
+
     Attributes
     ----------
-    fitting_method : FittingMethod
-        IVIM fitting method.
-    signal_model : str
-        Registered IVIM signal model name (``"biexponential"`` or
-        ``"simplified"``). Selects the forward model used during fitting.
-    b_threshold : float
-        b-value threshold for segmented fitting (s/mm²).
+    model : str | MethodConfig
+        Signal model from the ``IVIM_MODELS`` registry
+        (``biexponential``/``simplified``), with its options (``b_threshold``
+        for ``simplified``).
+    fitting : str | MethodConfig
+        Fitting method from the ``IVIM_FITTING_METHODS`` registry
+        (``segmented``/``full``/``bayesian``), with its options
+        (``b_threshold``, ``bounds``, ``initial_guess``, the nested
+        ``fitter``, and for ``bayesian`` also ``prior_scale``,
+        ``noise_std`` and ``compute_uncertainty``).
     normalize_signal : bool
         Whether to normalize signal by b=0.
-    output_dir : Path | None
-        Output directory for results.
-    bounds : dict[str, tuple[float, float]] | None
-        Custom parameter bounds, e.g. ``{"D": (1e-4, 5e-3)}``.
-    initial_guess : dict[str, float] | None
-        Custom initial parameter estimates, e.g. ``{"D": 1e-3}``. Seeds the
-        optimizer's starting values; threaded through to ``IVIMFitParams``.
-    max_iterations : int
-        Maximum iterations for optimization.
-    tolerance : float
-        Convergence tolerance.
-    bayesian_params : dict | None
-        Bayesian-specific parameters (keys: ``prior_std``,
-        ``noise_std``, ``compute_uncertainty``). Only used when
-        ``fitting_method`` is ``FittingMethod.BAYESIAN``.
+
+    Raises
+    ------
+    DataValidationError
+        If a selection does not name a registered component, if a config
+        does not belong to the registry of its field, or if ``bounds`` or
+        ``initial_guess`` of the fitting method names a parameter that the
+        selected model does not have.
+    TypeError
+        If a selection is not a name or a ``MethodConfig`` (for example
+        ``fitting=None`` or a dict).
     """
 
-    fitting_method: FittingMethod = FittingMethod.SEGMENTED
-    signal_model: str = "biexponential"
-    b_threshold: float = 200.0
+    model: str | MethodConfig = "biexponential"
+    fitting: str | MethodConfig = "segmented"
     normalize_signal: bool = True
-    output_dir: Path | None = None
-    bounds: dict[str, tuple[float, float]] | None = None
-    initial_guess: dict[str, float] | None = None
-    max_iterations: int = 500
-    tolerance: float = 1e-6
-    bayesian_params: Any = None
+
+    def __post_init__(self) -> None:
+        """Validate the selections and change them into config instances."""
+        self.model = IVIM_MODELS.to_config(self.model)
+        self.fitting = IVIM_FITTING_METHODS.to_config(self.fitting)
+
+        # A wrong parameter name in ``bounds`` or ``initial_guess`` fails
+        # here, before the pipeline runs.
+        IVIM_FITTING_METHODS.create(self.fitting).check_model(
+            IVIM_MODELS.create(self.model)
+        )
 
 
 @dataclass
@@ -96,19 +108,36 @@ class IVIMPipelineResult:
     fit_result: IVIMFitResult
     config: IVIMPipelineConfig
 
+    @property
+    def parameter_maps(self) -> dict[str, ParameterMap]:
+        """Return the parameter maps of the result by OSIPI symbol.
+
+        Returns
+        -------
+        dict[str, ParameterMap]
+            ``D`` and ``D*`` (mm^2/s), ``f`` (dimensionless) and ``S0``
+            (a.u.).
+        """
+        fit = self.fit_result
+        return {"D": fit.d_map, "D*": fit.d_star_map, "f": fit.f_map, "S0": fit.s0_map}
+
 
 class IVIMPipeline:
     """End-to-end IVIM-DWI analysis pipeline.
 
     This pipeline performs:
     1. Signal normalization (optional)
-    2. IVIM bi-exponential model fitting
+    2. IVIM signal model fitting
     3. Parameter map generation (D, D*, f)
 
     Examples
     --------
+    >>> from osipy.ivim import SegmentedFittingConfig
     >>> from osipy.pipeline import IVIMPipeline, IVIMPipelineConfig
-    >>> config = IVIMPipelineConfig(fitting_method=FittingMethod.SEGMENTED)
+    >>> config = IVIMPipelineConfig(
+    ...     model="biexponential",
+    ...     fitting=SegmentedFittingConfig(b_threshold=150.0),
+    ... )
     >>> pipeline = IVIMPipeline(config)
     >>> result = pipeline.run(dwi_data, b_values)
     """
@@ -151,49 +180,25 @@ class IVIMPipeline:
         # Extract data array
         signal = dwi_data.data if isinstance(dwi_data, PerfusionDataset) else dwi_data
 
-        # Step 1: Preprocessing
-        if progress_callback:
-            progress_callback("Preprocessing", 0.0)
+        with progress_step(progress_callback, "Preprocessing"):
+            if self.config.normalize_signal:
+                # Normalize by b=0 signal
+                b0_idx = np.argmin(b_values)
+                s0 = signal[..., b0_idx : b0_idx + 1]
+                s0 = np.maximum(s0, 1e-10)
+                signal_normalized = signal / s0
+            else:
+                signal_normalized = signal
 
-        if self.config.normalize_signal:
-            # Normalize by b=0 signal
-            b0_idx = np.argmin(b_values)
-            s0 = signal[..., b0_idx : b0_idx + 1]
-            s0 = np.maximum(s0, 1e-10)
-            signal_normalized = signal / s0
-        else:
-            signal_normalized = signal
-
-        if progress_callback:
-            progress_callback("Preprocessing", 1.0)
-
-        # Step 2: IVIM fitting
-        if progress_callback:
-            progress_callback("IVIM Fitting", 0.0)
-
-        fit_params = IVIMFitParams(
-            method=self.config.fitting_method,
-            signal_model=self.config.signal_model,
-            b_threshold=self.config.b_threshold,
-            bounds=self.config.bounds,
-            initial_guess=self.config.initial_guess,
-            max_iterations=self.config.max_iterations,
-            tolerance=self.config.tolerance,
-            bayesian_params=self.config.bayesian_params,
-        )
-
-        fit_result = fit_ivim(
-            signal=signal_normalized,
-            b_values=b_values,
-            mask=mask,
-            params=fit_params,
-            progress_callback=lambda p: (
-                progress_callback("IVIM Fitting", p) if progress_callback else None
-            ),
-        )
-
-        if progress_callback:
-            progress_callback("IVIM Fitting", 1.0)
+        with progress_step(progress_callback, "IVIM Fitting") as report:
+            fit_result = fit_ivim(
+                signal=signal_normalized,
+                b_values=b_values,
+                mask=mask,
+                model=self.config.model,
+                fitting=self.config.fitting,
+                progress_callback=report,
+            )
 
         return IVIMPipelineResult(
             fit_result=fit_result,

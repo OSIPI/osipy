@@ -7,7 +7,9 @@ acquiring missing acquisition parameters from the user.
 
 import logging
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from osipy.common.io.metadata.defaults import (
     PARAM_DESCRIPTIONS,
@@ -15,6 +17,9 @@ from osipy.common.io.metadata.defaults import (
     get_default_value,
 )
 from osipy.common.types import Modality
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +46,7 @@ class ParameterPrompter:
         modality: Modality,
         interactive: bool = True,
         use_defaults: bool = True,
-    ):
+    ) -> None:
         """Initialize the prompter.
 
         Parameters
@@ -86,7 +91,9 @@ class ParameterPrompter:
         # Non-interactive mode: return default
         if not self.interactive:
             if default is not None:
-                logger.info(f"Using default {param_name}={default}")
+                # The b-value default is a long list, thus log it at DEBUG.
+                log_level = logging.DEBUG if param_name == "b_values" else logging.INFO
+                logger.log(log_level, f"Using default {param_name}={default}")
             return default
 
         # Check if stdin is available for interactive input
@@ -130,21 +137,9 @@ class ParameterPrompter:
             return default
 
     def _parse_value(self, value_str: str, expected_type: type, param_name: str) -> Any:
-        """Parse string value to expected type.
+        """Parse a user input string to the expected type.
 
-        Parameters
-        ----------
-        value_str : str
-            String value from user input.
-        expected_type : type
-            Expected type.
-        param_name : str
-            Parameter name (for special handling).
-
-        Returns
-        -------
-        Any
-            Parsed value.
+        Some parameters get special handling by ``param_name``.
         """
         # Special handling for certain parameters
         if param_name == "labeling_type":
@@ -169,18 +164,7 @@ class ParameterPrompter:
             return None
 
     def _parse_labeling_type(self, value_str: str) -> str:
-        """Parse ASL labeling type string.
-
-        Parameters
-        ----------
-        value_str : str
-            User input string.
-
-        Returns
-        -------
-        str
-            Normalized labeling type.
-        """
+        """Normalize an ASL labeling type string from user input."""
         value_upper = value_str.upper().strip()
 
         # Map common variants
@@ -197,21 +181,11 @@ class ParameterPrompter:
         else:
             return value_str.upper()
 
-    def _parse_b_values(self, value_str: str) -> list[float]:
-        """Parse b-values from comma-separated string.
+    def _parse_b_values(self, value_str: str) -> "NDArray[np.float64] | None":
+        """Parse b-values from a comma-separated string.
 
-        Parameters
-        ----------
-        value_str : str
-            Comma-separated b-values.
-
-        Returns
-        -------
-        list[float]
-            List of b-values.
+        Returns the sorted b-values, or None if a value is not a number.
         """
-        import numpy as np
-
         # Handle various separators
         value_str = value_str.replace(";", ",").replace(" ", ",")
         parts = [p.strip() for p in value_str.split(",") if p.strip()]
@@ -224,18 +198,7 @@ class ParameterPrompter:
             return None
 
     def _parse_bool(self, value_str: str) -> bool:
-        """Parse boolean from string.
-
-        Parameters
-        ----------
-        value_str : str
-            User input.
-
-        Returns
-        -------
-        bool
-            Parsed boolean.
-        """
+        """Parse boolean from a user input string."""
         return value_str.lower() in ["true", "yes", "y", "1", "on"]
 
     def prompt_for_missing(
@@ -268,18 +231,7 @@ class ParameterPrompter:
         return updated
 
     def _get_expected_type(self, param_name: str) -> type:
-        """Get expected type for a parameter.
-
-        Parameters
-        ----------
-        param_name : str
-            Parameter name.
-
-        Returns
-        -------
-        type
-            Expected type.
-        """
+        """Get expected type for a parameter."""
         # Map parameters to types
         type_map = {
             "tr": float,

@@ -5,12 +5,13 @@ analysis following OSIPI CAPLEX naming conventions, including:
 
 - Signal-to-concentration conversion via delta-R2* (OSIPI: Q.EL1.009)
 - Leakage correction (OSIPI: P.LC1.001) with K1/K2 estimation
-- SVD deconvolution (sSVD, cSVD, oSVD) for residue function recovery
+- SVD deconvolution (sSVD, cSVD, oSVD, Tikhonov) for residue function recovery
 - Perfusion parameter maps: CBF (Q.PH1.003), MTT (Q.PH1.006),
   TTP (Q.CD1.010), and arterial delay Ta (Q.PH1.007)
+- Normalization to a reference region (rCBV, rCBF)
 
-Use ``get_deconvolver()`` and ``get_leakage_corrector()`` for
-registry-driven dispatch to deconvolution and leakage methods.
+Each component type has one registry: ``DECONVOLUTION_METHODS``,
+``LEAKAGE_METHODS`` and ``NORMALIZATION_METHODS``.
 
 References
 ----------
@@ -24,12 +25,6 @@ References
 """
 
 # Signal to concentration
-# Bolus arrival time detection
-from osipy.dsc.arrival import (
-    get_arrival_detector,
-    list_arrival_detectors,
-    register_arrival_detector,
-)
 from osipy.dsc.concentration import (
     delta_r2_to_concentration,
     gamma_variate_fit,
@@ -38,29 +33,32 @@ from osipy.dsc.concentration import (
 
 # Deconvolution
 from osipy.dsc.deconvolution import (
+    DECONVOLUTION_METHODS,
+    BaseDeconvolver,
+    CSVDConfig,
     DeconvolutionResult,
-    SVDDeconvolutionParams,
-    get_deconvolver,
-    list_deconvolvers,
+    OSVDConfig,
+    SSVDConfig,
+    TikhonovConfig,
 )
 
 # Leakage correction
 from osipy.dsc.leakage import (
-    LeakageCorrectionParams,
+    LEAKAGE_METHODS,
+    BaseLeakageCorrector,
+    BSWConfig,
     LeakageCorrectionResult,
     correct_leakage,
-    get_leakage_corrector,
-    list_leakage_correctors,
 )
 
 # Normalization
 from osipy.dsc.normalization import (
+    NORMALIZATION_METHODS,
+    BaseNormalizer,
     NormalizationResult,
+    RobustMeanNormalizerConfig,
     compute_relative_cbv,
-    get_normalizer,
-    list_normalizers,
     normalize_to_white_matter,
-    register_normalizer,
 )
 
 # Perfusion parameters
@@ -72,35 +70,29 @@ from osipy.dsc.parameters import (
 )
 
 __all__ = [
+    "DECONVOLUTION_METHODS",
+    "LEAKAGE_METHODS",
+    "NORMALIZATION_METHODS",
+    "BSWConfig",
+    "BaseDeconvolver",
+    "BaseLeakageCorrector",
+    "BaseNormalizer",
+    "CSVDConfig",
     "DSCPerfusionMaps",
     "DeconvolutionResult",
-    "LeakageCorrectionParams",
     "LeakageCorrectionResult",
     "NormalizationResult",
-    # Deconvolution
-    "SVDDeconvolutionParams",
+    "OSVDConfig",
+    "RobustMeanNormalizerConfig",
+    "SSVDConfig",
+    "TikhonovConfig",
     "compute_cbv",
     "compute_mtt",
-    # Parameters
     "compute_perfusion_maps",
     "compute_relative_cbv",
-    # Leakage correction
     "correct_leakage",
     "delta_r2_to_concentration",
     "gamma_variate_fit",
-    "get_arrival_detector",
-    "get_deconvolver",
-    "get_leakage_corrector",
-    "get_normalizer",
-    "list_arrival_detectors",
-    "list_deconvolvers",
-    "list_leakage_correctors",
-    "list_normalizers",
-    # Normalization
     "normalize_to_white_matter",
-    # Arrival detection
-    "register_arrival_detector",
-    "register_normalizer",
-    # Signal/Concentration
     "signal_to_delta_r2",
 ]

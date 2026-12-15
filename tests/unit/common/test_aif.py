@@ -3,22 +3,23 @@
 Tests for population AIFs and automatic AIF detection.
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 
 from osipy.common.aif import (
+    POPULATION_AIFS,
     ArterialInputFunction,
+    BaseAIF,
     FritzHansenAIF,
     GeorgiouAIF,
     GeorgiouAIFParams,
     ParkerAIF,
     ParkerAIFParams,
-    PopulationAIFType,
-    get_population_aif,
-    list_aifs,
 )
 from osipy.common.aif.population import McGrathAIF, McGrathAIFParams
-from osipy.common.exceptions import AIFError
+from osipy.common.exceptions import AIFError, DataValidationError
 from osipy.common.types import AIFType
 
 
@@ -161,32 +162,23 @@ class TestGetPopulationAIF:
 
     def test_get_parker(self) -> None:
         """Test getting Parker AIF by name."""
-        aif = get_population_aif("parker")
+        aif = POPULATION_AIFS.create("parker")
         assert isinstance(aif, ParkerAIF)
 
     def test_get_georgiou(self) -> None:
         """Test getting Georgiou AIF by name."""
-        aif = get_population_aif("georgiou")
+        aif = POPULATION_AIFS.create("georgiou")
         assert isinstance(aif, GeorgiouAIF)
 
     def test_get_fritz_hansen(self) -> None:
         """Test getting Fritz-Hansen AIF by name."""
-        aif = get_population_aif("fritz_hansen")
+        aif = POPULATION_AIFS.create("fritz_hansen")
         assert isinstance(aif, FritzHansenAIF)
 
-        # Also test hyphenated version
-        aif2 = get_population_aif("fritz-hansen")
-        assert isinstance(aif2, FritzHansenAIF)
-
-    def test_get_by_enum(self) -> None:
-        """Test getting AIF by enum."""
-        aif = get_population_aif(PopulationAIFType.PARKER)
-        assert isinstance(aif, ParkerAIF)
-
-    def test_invalid_type_raises(self) -> None:
-        """Test that invalid type raises error."""
-        with pytest.raises(AIFError, match="Unknown AIF type"):
-            get_population_aif("invalid")
+    def test_alias_is_not_registered(self) -> None:
+        """The hyphenated alias of main is removed."""
+        with pytest.raises(DataValidationError, match="Unknown population AIF"):
+            POPULATION_AIFS.create("fritz-hansen")
 
 
 class TestArterialInputFunction:
@@ -353,17 +345,7 @@ class TestMcGrathAIF:
 
     def test_get_mcgrath(self) -> None:
         """Test getting McGrath AIF via factory function."""
-        aif = get_population_aif("mcgrath")
-        assert isinstance(aif, McGrathAIF)
-
-    def test_list_aifs_includes_mcgrath(self) -> None:
-        """Test that list_aifs includes mcgrath."""
-        names = list_aifs()
-        assert "mcgrath" in names
-
-    def test_mcgrath_enum(self) -> None:
-        """Test getting McGrath AIF via enum."""
-        aif = get_population_aif(PopulationAIFType.MCGRATH)
+        aif = POPULATION_AIFS.create("mcgrath")
         assert isinstance(aif, McGrathAIF)
 
 
@@ -391,3 +373,73 @@ class TestOSIPIReferenceAIF:
 
         # Parker AIF AUC over 6 minutes (depends on sigmoid modulation)
         assert 3.0 < auc < 40.0, f"AUC {auc} mM*min outside expected range"
+
+
+class TestBaseAIFDefaults:
+    """Tests for the constructor and the parameter methods of BaseAIF."""
+
+    @pytest.mark.parametrize("name", POPULATION_AIFS.names())
+    def test_defaults_come_from_params_class(self, name: str) -> None:
+        """A population AIF uses the defaults of its parameter dataclass."""
+        aif = POPULATION_AIFS.create(name)
+        defaults = dataclasses.asdict(type(aif).params_class())
+
+        assert list(aif.get_parameters()) == [
+            f.name for f in dataclasses.fields(type(aif).params_class)
+        ]
+        assert aif.get_parameters() == defaults
+        t = np.linspace(0, 300, 30)
+        np.testing.assert_array_equal(aif.get_concentration(t), aif(t).concentration)
+
+    def test_given_params_are_used(self) -> None:
+        """The constructor keeps the parameters that it gets."""
+        params = ParkerAIFParams(a1=1.0)
+        aif = ParkerAIF(params)
+
+        assert aif.params is params
+        assert aif.get_parameters()["a1"] == 1.0
+
+    def test_subclass_without_params_class(self) -> None:
+        """A subclass without params_class can be made without arguments."""
+
+        class ConstantAIF(BaseAIF):
+            @property
+            def name(self) -> str:
+                return "constant"
+
+            @property
+            def reference(self) -> str:
+                return "No literature reference"
+
+            def __call__(self, t: np.ndarray) -> ArterialInputFunction:
+                return ArterialInputFunction(
+                    time=t, concentration=np.ones_like(t), aif_type=AIFType.POPULATION
+                )
+
+            def get_parameters(self) -> dict[str, float]:
+                return {}
+
+        aif = ConstantAIF()
+
+        assert aif.params is None
+        np.testing.assert_array_equal(aif.get_concentration(np.zeros(3)), np.ones(3))
+
+    def test_get_parameters_without_params_raises(self) -> None:
+        """The default get_parameters needs params."""
+
+        class NoParamsAIF(BaseAIF):
+            @property
+            def name(self) -> str:
+                return "no params"
+
+            @property
+            def reference(self) -> str:
+                return "No literature reference"
+
+            def __call__(self, t: np.ndarray) -> ArterialInputFunction:
+                return ArterialInputFunction(
+                    time=t, concentration=np.ones_like(t), aif_type=AIFType.POPULATION
+                )
+
+        with pytest.raises(NotImplementedError, match="override get_parameters"):
+            NoParamsAIF().get_parameters()

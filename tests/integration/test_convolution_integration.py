@@ -10,7 +10,7 @@ import numpy as np
 from osipy.common.convolution import convolve_aif
 from osipy.dce.models.extended_tofts import ExtendedToftsModel, ExtendedToftsParams
 from osipy.dce.models.tofts import ToftsModel, ToftsParams
-from osipy.dsc.deconvolution import get_deconvolver
+from osipy.dsc.deconvolution import DECONVOLUTION_METHODS
 
 
 class TestConvolutionWithDCEModels:
@@ -26,7 +26,7 @@ class TestConvolutionWithDCEModels:
         aif = 5.0 * np.exp(-t / 0.5) + 2.0 * np.exp(-t / 2.0)
 
         # Model parameters
-        params = ToftsParams(ktrans=0.1, ve=0.2)
+        params = ToftsParams(Ktrans=0.1, ve=0.2)
 
         # Get model prediction
         model = ToftsModel()
@@ -49,7 +49,7 @@ class TestConvolutionWithDCEModels:
 
         aif = 5.0 * np.exp(-t / 0.5) + 2.0 * np.exp(-t / 2.0)
 
-        params = ExtendedToftsParams(ktrans=0.1, ve=0.2, vp=0.05)
+        params = ExtendedToftsParams(Ktrans=0.1, ve=0.2, vp=0.05)
 
         model = ExtendedToftsModel()
         ct_model = model.predict(t_sec, aif, params)
@@ -60,7 +60,7 @@ class TestConvolutionWithDCEModels:
         # Extended Tofts should have vascular contribution
         # so signal at t=0 should be higher than standard Tofts
         tofts_model = ToftsModel()
-        ct_tofts = tofts_model.predict(t_sec, aif, ToftsParams(ktrans=0.1, ve=0.2))
+        ct_tofts = tofts_model.predict(t_sec, aif, ToftsParams(Ktrans=0.1, ve=0.2))
 
         # At early times, extended Tofts should be higher due to vp
         early_idx = 5
@@ -92,7 +92,7 @@ class TestDeconvolutionWithDSCModels:
         tissue = tissue.reshape(1, 1, 1, n_time)  # 4D shape
 
         # Run SVD deconvolution via registry
-        deconvolver = get_deconvolver("oSVD")
+        deconvolver = DECONVOLUTION_METHODS.create("oSVD")
         result = deconvolver.deconvolve(tissue, aif, t)
 
         # Check result structure

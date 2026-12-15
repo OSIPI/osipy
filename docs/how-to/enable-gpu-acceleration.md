@@ -177,8 +177,8 @@ Configure GPU behavior:
     # Configure GPU settings
     config = osipy.GPUConfig(
         device_id=0,                # GPU device to use
-        force_cpu=False,            # Don't force CPU
-        memory_limit_fraction=0.9   # Use up to 90% of available GPU memory
+        force_cpu=False,            # Do not force CPU
+        gpu_dtype="float32",        # Fit on the GPU in float32
     )
 
     osipy.set_backend(config)

@@ -7,7 +7,7 @@ use without knowing about DCE-specific context.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from osipy.common.backend.array_module import get_array_module
 from osipy.common.models.fittable import BaseBoundModel
@@ -35,7 +35,14 @@ class BoundDCEModel(BaseBoundModel):
         Arterial input function concentration.
     fixed : dict[str, float] | None
         Parameters to fix at constant values during fitting.
+    initial_guess : dict[str, float] | None
+        Per-parameter start values for the fit. A free parameter named here
+        starts at the given value in all voxels, in place of the data-driven
+        estimate. A parameter that is not named keeps its data-driven
+        estimate.
     """
+
+    _model: BasePerfusionModel[Any]
 
     def __init__(
         self,
@@ -43,15 +50,16 @@ class BoundDCEModel(BaseBoundModel):
         t: NDArray[np.floating[Any]],
         aif: NDArray[np.floating[Any]],
         fixed: dict[str, float] | None = None,
+        initial_guess: dict[str, float] | None = None,
     ) -> None:
         super().__init__(model, fixed)
+        self._initial_guess = initial_guess or {}
         xp = get_array_module(t, aif)
         self._t = xp.asarray(t)
         self._aif = xp.asarray(aif)
-        self._dce_model: BasePerfusionModel[Any] = model
 
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer time and AIF arrays to the target device."""
         super().ensure_device(xp)
         self._t = xp.asarray(self._t)
         self._aif = xp.asarray(self._aif)
@@ -76,7 +84,7 @@ class BoundDCEModel(BaseBoundModel):
             Predicted concentrations, shape ``(n_time, n_voxels)``.
         """
         full_params = self._expand_params(free_params_batch, xp)
-        return self._dce_model.predict_batch(self._t, self._aif, full_params, xp)
+        return self._model.predict_batch(self._t, self._aif, full_params, xp)
 
     def get_initial_guess_batch(
         self,
@@ -101,28 +109,18 @@ class BoundDCEModel(BaseBoundModel):
             Initial guesses, shape ``(n_free, n_voxels)``.
         """
         # Get full initial guesses from model
-        full_guess = self._dce_model.get_initial_guess_batch(
+        full_guess = self._model.get_initial_guess_batch(
             observed_batch,
             self._aif,
             self._t,
             xp,
         )
 
-        if not self._fixed:
-            return full_guess
+        free_guess = self._select_free(full_guess, xp)
 
-        # Filter to free params only
-        n_voxels = observed_batch.shape[1]
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
+        # Start values from the caller replace the data-driven estimates.
+        if self._initial_guess:
+            for free_idx, name in enumerate(self._free_params):
+                if name in self._initial_guess:
+                    free_guess[free_idx, :] = self._initial_guess[name]
         return free_guess
-
-    def compute_jacobian_batch(
-        self,
-        params_batch: NDArray[np.floating[Any]],
-        predicted: NDArray[np.floating[Any]],
-        xp: Any,
-    ) -> NDArray[np.floating[Any]] | None:
-        """DCE uses numerical Jacobian (convolution models)."""
-        return None

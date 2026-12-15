@@ -10,7 +10,7 @@ optimization.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from osipy.common.backend.array_module import get_array_module
 from osipy.common.models.fittable import BaseBoundModel
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from osipy.ivim.models.biexponential import IVIMModel
+    from osipy.ivim.models.base import IVIMModel
 
 
 class BoundIVIMModel(BaseBoundModel):
@@ -37,12 +37,23 @@ class BoundIVIMModel(BaseBoundModel):
     fixed : dict[str, float] | None
         Parameters to fix at constant values during fitting.
     b_threshold : float
-        b-value threshold for segmented initial guess estimation.
+        b-value in s/mm^2 that splits the data for the initial estimates
+        (D and f from the b-values at or above it, D* from the b-values
+        below it). The Jacobian of a model without ``D*`` uses it as the
+        cutoff only if the model has no ``b_threshold`` of its own.
     initial_guess : dict[str, float] | None
         Per-parameter overrides for the optimizer's starting values
         (e.g. ``{"D": 1e-3, "f": 0.1}``). Any free parameter named here
         seeds the fit with the given value in place of the data-driven
         estimate; unspecified parameters keep their data-driven guess.
+
+    Notes
+    -----
+    The analytical Jacobian is that of the bi-exponential model, or of the
+    simplified model (with the cutoff ``model.b_threshold``, else
+    ``b_threshold``) when the model has no ``D*``. A model without ``S0``
+    (a model of the normalized signal) is also supported: the initial
+    estimates then have no ``S0`` row, and the Jacobian uses S0 = 1.
     """
 
     def __init__(
@@ -57,11 +68,11 @@ class BoundIVIMModel(BaseBoundModel):
         xp = get_array_module(b_values)
         self._b_values = xp.asarray(b_values, dtype=xp.float64)
         self._ivim_model: IVIMModel = model
-        self._b_threshold = b_threshold
+        self._split_b_value = b_threshold
         self._initial_guess = initial_guess or {}
 
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer b-values array to the target device."""
         super().ensure_device(xp)
         self._b_values = xp.asarray(self._b_values)
 
@@ -124,26 +135,13 @@ class BoundIVIMModel(BaseBoundModel):
         signal_norm = observed_batch / s0[xp.newaxis, :]
         signal_norm = xp.maximum(signal_norm, 1e-10)
 
-        # Log-linear fit at high b-values for D
-        high_b_mask = b >= self._b_threshold
+        # Log-linear fit at high b-values for D: log(S/S0) = -b*D + log(1-f)
+        high_b_mask = b >= self._split_b_value
         n_high = int(xp.sum(high_b_mask))
 
         if n_high >= 2:
-            b_high = b[high_b_mask]
-            s_high = signal_norm[high_b_mask, :]  # (n_high, n_voxels)
-            log_s = xp.log(s_high)
-
-            # Normal equations for log(S/S0) = -b*D + log(1-f)
-            sum_b = xp.sum(b_high)
-            sum_b2 = xp.sum(b_high**2)
-            sum_log_s = xp.sum(log_s, axis=0)
-            sum_b_log_s = xp.sum(b_high[:, xp.newaxis] * log_s, axis=0)
-
-            denom = n_high * sum_b2 - sum_b**2
-            denom = xp.maximum(xp.abs(denom), 1e-10) * xp.sign(denom + 1e-20)
-            d_init = -(n_high * sum_b_log_s - sum_b * sum_log_s) / denom
-
-            intercept = (sum_b2 * sum_log_s - sum_b * sum_b_log_s) / denom
+            log_s = xp.log(signal_norm[high_b_mask, :])  # (n_high, n_voxels)
+            d_init, intercept = _log_linear_fit(b[high_b_mask], log_s, xp)
             intercept = xp.clip(intercept, -20.0, 20.0)
             f_init = 1.0 - xp.exp(intercept)
         else:
@@ -157,7 +155,7 @@ class BoundIVIMModel(BaseBoundModel):
 
         # D* initial guess: log-linear fit on low b-value perfusion signal
         ds_bounds = bounds.get("D*", (2e-3, 100e-3))
-        low_b_mask = b < self._b_threshold
+        low_b_mask = b < self._split_b_value
         n_low = int(xp.sum(low_b_mask))
 
         if n_low >= 2:
@@ -177,14 +175,7 @@ class BoundIVIMModel(BaseBoundModel):
             log_perf = xp.log(perf_signal)
 
             # Log-linear fit: log(perf) = -b*D* + intercept
-            sum_b = xp.sum(b_low)
-            sum_b2 = xp.sum(b_low**2)
-            sum_lp = xp.sum(log_perf, axis=0)
-            sum_b_lp = xp.sum(b_low[:, xp.newaxis] * log_perf, axis=0)
-
-            denom = n_low * sum_b2 - sum_b**2
-            denom = xp.maximum(xp.abs(denom), 1e-10) * xp.sign(denom + 1e-20)
-            d_star_init = -(n_low * sum_b_lp - sum_b * sum_lp) / denom
+            d_star_init, _ = _log_linear_fit(b_low, log_perf, xp)
 
             # Enforce D* > 2*D, clip to bounds
             d_star_init = xp.maximum(d_star_init, 2.0 * d_init)
@@ -202,13 +193,7 @@ class BoundIVIMModel(BaseBoundModel):
             d_star_idx = all_params.index("D*")
             full_guess[d_star_idx, :] = d_star_init
 
-        if not self._fixed:
-            free_guess = full_guess
-        else:
-            # Filter to free params only
-            free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-            for free_idx, all_idx in enumerate(self._free_indices):
-                free_guess[free_idx, :] = full_guess[all_idx, :]
+        free_guess = self._select_free(full_guess, xp)
 
         # Apply user-supplied initial-guess overrides (keyed by free param
         # name): seed the optimizer with the given constant in place of the
@@ -252,6 +237,7 @@ class BoundIVIMModel(BaseBoundModel):
         for i, name in enumerate(all_params):
             param_dict[name] = full_params[i, :]  # (n_voxels,)
 
+        # A model without S0 is a model of the normalized signal: S0 = 1.
         s0 = param_dict.get(
             "S0", xp.ones(full_params.shape[1], dtype=full_params.dtype)
         )
@@ -284,10 +270,41 @@ class BoundIVIMModel(BaseBoundModel):
             #   b <= threshold:  S = S0 * ((1-f) * exp(-b*D) + f)
             # so dS/df = S0 * (-exp(-b*D))            for b >  threshold
             #    dS/df = S0 * (-exp(-b*D) + 1)        for b <= threshold
-            threshold = getattr(self._ivim_model, "b_threshold", self._b_threshold)
+            threshold = getattr(self._ivim_model, "b_threshold", self._split_b_value)
             low_b = (self._b_values <= threshold)[:, xp.newaxis]  # (n_b, 1)
             df = -exp_d + xp.where(low_b, 1.0, 0.0)
             all_cols["f"] = s0[xp.newaxis, :] * df
 
         # Select only free parameter columns
-        return xp.stack([all_cols[p] for p in self._free_params])
+        jacobian: NDArray[np.floating[Any]] = xp.stack(
+            [all_cols[p] for p in self._free_params]
+        )
+        return jacobian
+
+
+def _log_linear_fit(
+    b: NDArray[np.floating[Any]],
+    log_y: NDArray[np.floating[Any]],
+    xp: Any,
+) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
+    """Fit ``log_y = intercept - b * rate`` for each voxel by least squares.
+
+    ``b`` is in s/mm^2, shape ``(n_b,)``, and ``log_y`` has shape
+    ``(n_b, n_voxels)``. The results are the decay rate in mm^2/s and the
+    intercept, each shape ``(n_voxels,)``.
+    """
+    n = b.shape[0]
+    sum_b = xp.sum(b)
+    sum_b2 = xp.sum(b**2)
+    sum_y = xp.sum(log_y, axis=0)
+    sum_b_y = xp.sum(b[:, xp.newaxis] * log_y, axis=0)
+
+    # Keep |denom| at 1e-10 or more. A denominator of 0 counts as positive.
+    denom = n * sum_b2 - sum_b**2
+    denom = xp.maximum(xp.abs(denom), 1e-10) * xp.sign(denom + 1e-20)
+    rate = -(n * sum_b_y - sum_b * sum_y) / denom
+    intercept = (sum_b2 * sum_y - sum_b * sum_b_y) / denom
+    return rate, intercept
+
+
+__all__ = ["BoundIVIMModel"]

@@ -31,15 +31,20 @@ References
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from osipy.common.backend.config import get_backend
+
 # NumPy 2.0 renamed trapz -> trapezoid. Ensure compatibility with NumPy <2.0.
 if not hasattr(np, "trapezoid"):
-    np.trapezoid = np.trapz  # type: ignore[attr-defined] # noqa: NPY201
+    np.trapezoid = np.trapz  # noqa: NPY201
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
     from numpy.typing import ArrayLike, NDArray
 
 # Cache the CuPy module to avoid repeated imports
@@ -48,13 +53,7 @@ _cupy_available: bool | None = None
 
 
 def _get_cupy() -> Any:
-    """Get the CuPy module, caching the result.
-
-    Returns
-    -------
-    module or None
-        The CuPy module if available, None otherwise.
-    """
+    """Get the CuPy module (cached), or None if it is not available."""
     global _cupy_module, _cupy_available
 
     if _cupy_available is None:
@@ -63,7 +62,7 @@ def _get_cupy() -> Any:
 
             # CuPy < 14 uses trapz; ensure trapezoid alias exists
             if not hasattr(cp, "trapezoid") and hasattr(cp, "trapz"):
-                cp.trapezoid = cp.trapz  # type: ignore[attr-defined]
+                cp.trapezoid = cp.trapz
 
             _cupy_module = cp
             _cupy_available = True
@@ -96,9 +95,10 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     -----
     This function checks:
     1. If the backend is forced to CPU mode → returns NumPy
-    2. If any input has `__cuda_array_interface__` → returns CuPy
-    3. If CuPy's `get_array_module` is available → uses it
-    4. Otherwise → returns NumPy
+    2. If CuPy is not installed → returns NumPy
+    3. If any input has `__cuda_array_interface__` → returns CuPy
+    4. Otherwise → returns the result of CuPy's `get_array_module`, or
+       NumPy if that function raises `TypeError`
 
     Example
     -------
@@ -108,9 +108,6 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     >>> xp.__name__
     'numpy'
     """
-    # Import here to avoid circular imports
-    from osipy.common.backend.config import get_backend
-
     config = get_backend()
 
     # If forced to CPU, always return NumPy
@@ -130,12 +127,11 @@ def get_array_module(*arrays: ArrayLike) -> Any:
         if hasattr(arr, "__cuda_array_interface__"):
             return cp
 
-    # Use CuPy's get_array_module if available (handles edge cases)
-    if hasattr(cp, "get_array_module"):
-        try:
-            return cp.get_array_module(*[a for a in arrays if a is not None])
-        except TypeError:
-            pass
+    # CuPy's get_array_module handles the other array types.
+    try:
+        return cp.get_array_module(*[a for a in arrays if a is not None])
+    except TypeError:
+        pass
 
     # Default to NumPy
     return np
@@ -210,9 +206,6 @@ def to_gpu(array: ArrayLike) -> Any:
     >>> gpu_data = to_gpu(data)
     >>> # Returns CuPy array if GPU available, else NumPy array
     """
-    # Import here to avoid circular imports
-    from osipy.common.backend.config import get_backend
-
     config = get_backend()
 
     # If forced to CPU, return as NumPy
@@ -234,3 +227,25 @@ def to_gpu(array: ArrayLike) -> Any:
     except Exception:
         # Fallback to NumPy if GPU transfer fails
         return to_numpy(array)
+
+
+def ignore_fp_errors(xp: Any) -> AbstractContextManager[Any]:
+    """Return a context that ignores divide and invalid floating-point errors.
+
+    Use it around a division whose result is cleaned afterwards (for example
+    with ``xp.where`` or ``xp.nan_to_num``).
+
+    Parameters
+    ----------
+    xp : module
+        Array module (numpy or cupy).
+
+    Returns
+    -------
+    AbstractContextManager
+        ``xp.errstate(divide="ignore", invalid="ignore")``, or a context that
+        does nothing if ``xp`` has no ``errstate``.
+    """
+    if hasattr(xp, "errstate"):
+        return xp.errstate(divide="ignore", invalid="ignore")
+    return contextlib.nullcontext()

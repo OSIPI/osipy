@@ -10,7 +10,7 @@ NIfTI-1 Data Format: https://nifti.nimh.nih.gov/
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import nibabel as nib
 import numpy as np
@@ -18,14 +18,21 @@ import numpy as np
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
 from osipy.common.exceptions import IOError as OsipyIOError
+from osipy.common.io._sidecar import read_sidecar, sidecar_path_for
 from osipy.common.types import AcquisitionParams, Modality
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
+    from nibabel.spatialimages import SpatialImage
+    from numpy.typing import DTypeLike, NDArray
 
     from osipy.common.parameter_map import ParameterMap
 
 logger = logging.getLogger(__name__)
+
+# BIDS stores RepetitionTime in seconds. A sidecar that does not obey BIDS can
+# hold milliseconds. Thus load_nifti takes a TR at or above this value to be
+# in milliseconds and converts it to seconds.
+_TR_MILLISECONDS_FROM = 100
 
 
 def load_nifti(
@@ -84,12 +91,10 @@ def load_nifti(
 
     >>> dataset = load_nifti(
     ...     "asl.nii.gz",
-    ...     modality="ASL",
+    ...     modality=Modality.ASL,
     ...     sidecar_json="asl.json",
     ... )
     """
-    import json
-
     path = Path(path)
 
     if not path.exists():
@@ -100,7 +105,7 @@ def load_nifti(
         raise OsipyIOError(msg)
 
     try:
-        img = nib.load(path)
+        img = cast("SpatialImage", nib.load(path))
     except Exception as e:
         msg = f"Failed to load NIfTI file: {e}"
         raise OsipyIOError(msg) from e
@@ -126,32 +131,17 @@ def load_nifti(
         if candidate.exists():
             sidecar_path = candidate
     else:
-        auto = (
-            Path(str(path)[:-7] + ".json")
-            if path.name.endswith(".nii.gz")
-            else path.with_suffix(".json")
-        )
+        auto = sidecar_path_for(path)
         if auto.exists():
             sidecar_path = auto
     if sidecar_path is not None:
-        with sidecar_path.open(encoding="utf-8") as f:
-            sidecar = json.load(f)
+        sidecar = read_sidecar(sidecar_path)
         logger.info("Loaded NIfTI sidecar: %s", sidecar_path)
 
     # Build time vector.
     time_points = None
     if data.ndim == 4:
-        n_volumes = data.shape[3]
-        tr = sidecar.get("RepetitionTimePreparation") or sidecar.get("RepetitionTime")
-        if tr is not None:
-            tr_sec = float(tr) if float(tr) < 100 else float(tr) / 1000.0
-            time_points = np.arange(n_volumes, dtype=np.float64) * tr_sec
-        else:
-            zooms = img.header.get_zooms()
-            if len(zooms) > 3 and zooms[3] > 0:
-                time_points = np.arange(n_volumes, dtype=np.float64) * float(zooms[3])
-            else:
-                time_points = np.arange(n_volumes, dtype=np.float64)
+        time_points = _time_points(data.shape[3], sidecar, img.header.get_zooms())
 
     if modality is None:
         modality = Modality.DCE
@@ -181,7 +171,7 @@ def save_nifti(
     data: "NDArray[Any] | ParameterMap | PerfusionDataset",
     path: str | Path,
     affine: "NDArray[Any] | None" = None,
-    dtype: np.dtype | None = None,
+    dtype: "DTypeLike | None" = None,
 ) -> Path:
     """Save data as a NIfTI file with proper orientation preservation.
 
@@ -200,8 +190,8 @@ def save_nifti(
     affine : NDArray | None
         4x4 affine transformation matrix. Required if data is a numpy array.
         Ignored if data is a ParameterMap or PerfusionDataset.
-    dtype : np.dtype | None
-        Output data type. Defaults to float32 for parameter maps.
+    dtype : DTypeLike | None
+        Output data type. Defaults to float32 for every input type.
 
     Returns
     -------
@@ -210,10 +200,11 @@ def save_nifti(
 
     Raises
     ------
-    ValueError
-        If data is a numpy array and affine is not provided.
     IOError
-        If saving fails.
+        If data is a numpy array and affine is not provided, if the affine
+        is not 4x4, or if saving fails.
+    TypeError
+        If data is not a numpy array, ParameterMap or PerfusionDataset.
 
     Examples
     --------
@@ -240,21 +231,15 @@ def save_nifti(
     if isinstance(data, ParameterMap):
         array_data = data.values
         output_affine = data.affine
-        if dtype is None:
-            dtype = np.float32
     elif isinstance(data, PerfusionDataset):
         array_data = data.data
         output_affine = data.affine
-        if dtype is None:
-            dtype = np.float32
     elif isinstance(data, np.ndarray):
         array_data = data
         if affine is None:
             msg = "affine parameter is required when saving numpy array"
             raise OsipyIOError(msg)
         output_affine = affine
-        if dtype is None:
-            dtype = np.float32
     else:
         msg = f"Unsupported data type: {type(data)}"
         raise TypeError(msg)
@@ -274,7 +259,8 @@ def save_nifti(
         )
 
     # Convert data type
-    array_data = np.asarray(array_data, dtype=dtype)
+    out_dtype = np.float32 if dtype is None else dtype
+    array_data = np.asarray(array_data, dtype=out_dtype)
 
     # Create NIfTI image
     nifti_img = nib.Nifti1Image(array_data, output_affine)
@@ -292,3 +278,20 @@ def save_nifti(
         raise OsipyIOError(msg) from e
 
     return path
+
+
+def _time_points(
+    n_volumes: int, sidecar: dict[str, Any], zooms: tuple[float, ...]
+) -> "NDArray[np.float64]":
+    """Build the time vector of a 4D NIfTI file, in seconds.
+
+    The volume spacing is the sidecar TR (``RepetitionTimePreparation``,
+    else ``RepetitionTime``), else the temporal header zoom, else 1.
+    """
+    tr = sidecar.get("RepetitionTimePreparation") or sidecar.get("RepetitionTime")
+    if tr is not None:
+        tr_sec = float(tr) if float(tr) < _TR_MILLISECONDS_FROM else float(tr) / 1000.0
+        return np.arange(n_volumes, dtype=np.float64) * tr_sec
+    if len(zooms) > 3 and zooms[3] > 0:
+        return np.arange(n_volumes, dtype=np.float64) * float(zooms[3])
+    return np.arange(n_volumes, dtype=np.float64)

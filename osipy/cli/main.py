@@ -26,8 +26,6 @@ import sys
 
 logger = logging.getLogger(__name__)
 
-VALID_MODALITIES = ("dce", "dsc", "asl", "ivim")
-
 
 def _get_version() -> str:
     """Read version without importing the full osipy package."""
@@ -64,7 +62,6 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dump-defaults",
         metavar="MODALITY",
-        choices=VALID_MODALITIES,
         help="Print a default YAML template for the given modality and exit.",
     )
 
@@ -112,7 +109,10 @@ def main() -> None:
     if args.dump_defaults is not None:
         from osipy.cli.config import dump_defaults
 
-        print(dump_defaults(args.dump_defaults))
+        try:
+            print(dump_defaults(args.dump_defaults))
+        except ValueError as exc:
+            parser.error(str(exc))
         return
 
     # --help-me-pls: interactive wizard

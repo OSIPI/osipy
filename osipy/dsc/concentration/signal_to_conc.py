@@ -25,7 +25,11 @@ References
 
 from typing import TYPE_CHECKING, Any
 
-from osipy.common.backend.array_module import get_array_module, to_numpy
+from osipy.common.backend.array_module import (
+    get_array_module,
+    ignore_fp_errors,
+    to_numpy,
+)
 from osipy.common.exceptions import DataValidationError
 
 if TYPE_CHECKING:
@@ -117,10 +121,7 @@ def signal_to_delta_r2(
     signal_clipped = xp.maximum(signal, 1e-10)
 
     # Calculate ΔR2*: -ln(S/S0) / TE
-    if hasattr(xp, "errstate"):
-        with xp.errstate(divide="ignore", invalid="ignore"):
-            delta_r2 = -xp.log(signal_clipped / s0) / te_sec
-    else:
+    with ignore_fp_errors(xp):
         delta_r2 = -xp.log(signal_clipped / s0) / te_sec
 
     # Handle invalid values
@@ -287,3 +288,6 @@ def gamma_variate_fit(
         }
 
     return to_numpy(first_pass), params_dict
+
+
+__all__ = ["delta_r2_to_concentration", "gamma_variate_fit", "signal_to_delta_r2"]

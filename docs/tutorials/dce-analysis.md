@@ -8,7 +8,7 @@ DCE-MRI workflow: data loading, T1 mapping, signal-to-concentration conversion, 
 - DCE-MRI data with known acquisition parameters
 - VFA data for T1 mapping (or pre-computed T1 map)
 
-**Using the CLI?** Generate a config with `osipy --dump-defaults dce > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The PK model, T1 mapping method, concentration model, and population AIF are each selectable config blocks — for example set `t1_mapping_method.fit_method: nonlinear` for LM-refined VFA T1, or `concentration.method: linear` for the linear signal-to-concentration approximation. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
+**Using the CLI?** Generate a config with `osipy --dump-defaults dce > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The PK model, T1 mapping method, concentration model, and population AIF are each selectable config blocks — for example set `t1_mapping.fit_method: nonlinear` for a VFA T1 fit that the fitter refines, or `concentration.method: linear` for the linear signal-to-concentration approximation. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
 
 ## Background
 
@@ -421,7 +421,7 @@ import osipy
 from osipy.common.io import save_nifti
 from osipy.dce import DCEAcquisitionParams
 from osipy.dce.concentration import signal_to_concentration
-from osipy.dce.t1_mapping import compute_t1_vfa
+from osipy.dce.t1_mapping import compute_t1_map
 
 DATA_DIR = Path("/path/to/dce_dicom_dir")
 OUT = Path("osipy_output_stepwise")
@@ -438,11 +438,11 @@ vfa = osipy.load_dicom_series(
 )
 
 # 2. VFA T1 mapping (linear SPGR solve).
-t1_result = compute_t1_vfa(
+t1_result = compute_t1_map(
     signal=vfa.data,
     flip_angles=vfa.acquisition_params.flip_angles,
     tr=vfa.acquisition_params.tr,
-    method="linear",
+    method="vfa",
 )
 t1_map = t1_result.t1_map
 
@@ -467,7 +467,7 @@ aif = aif_model(perf.time_points)
 
 # 5. Extended Tofts fit.
 fit_result = osipy.fit_model(
-    model_name="extended_tofts",
+    model="extended_tofts",
     concentration=concentration,
     aif=aif,
     time=perf.time_points,

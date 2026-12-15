@@ -4,17 +4,18 @@ Select the appropriate population-based arterial input function for DCE-MRI anal
 
 ## Via CLI (YAML Config)
 
-Set the `population_aif` block in your pipeline config. The AIF is selected by
-its `name`:
+Set the `aif` block in your pipeline config. The `population` AIF source has a
+nested `model` block. The `method` key of that block selects the population AIF model:
 
 ```yaml
 modality: dce
 pipeline:
   model:
     method: extended_tofts
-  aif_source: population
-  population_aif:
-    name: parker  # or georgiou, fritz_hansen, weinmann, mcgrath
+  aif:
+    method: population
+    model:
+      method: parker  # or georgiou, fritz_hansen, weinmann, mcgrath
 ```
 
 Available names: `parker`, `georgiou`, `fritz_hansen`, `weinmann`, `mcgrath`. See the characteristics table below to choose.
@@ -39,10 +40,10 @@ georgiou = osipy.GeorgiouAIF()(time)
 fritz_hansen = osipy.FritzHansenAIF()(time)
 
 # Weinmann AIF (classic bi-exponential)
-weinmann = osipy.get_population_aif("weinmann")(time)
+weinmann = osipy.POPULATION_AIFS.create("weinmann")(time)
 
 # McGrath AIF (preclinical, small animal)
-mcgrath = osipy.get_population_aif("mcgrath")(time)
+mcgrath = osipy.POPULATION_AIFS.create("mcgrath")(time)
 ```
 
 ## Compare AIF Shapes
@@ -91,10 +92,10 @@ aif = osipy.GeorgiouAIF()(time)
 aif = osipy.FritzHansenAIF()(time)
 
 # Classic Gd-DTPA reference
-aif = osipy.get_population_aif("weinmann")(time)
+aif = osipy.POPULATION_AIFS.create("weinmann")(time)
 
 # Preclinical (small animal) studies
-aif = osipy.get_population_aif("mcgrath")(time)
+aif = osipy.POPULATION_AIFS.create("mcgrath")(time)
 ```
 
 ### Use Parker AIF When:

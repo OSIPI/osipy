@@ -6,6 +6,7 @@ AIFs, and residue functions.
 
 from typing import TYPE_CHECKING, Any
 
+import matplotlib.pyplot as plt
 import numpy as np
 
 from osipy.common.exceptions import DataValidationError
@@ -14,14 +15,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from osipy.common.aif import ArterialInputFunction
-
-# Check for matplotlib availability
-try:
-    import matplotlib.pyplot as plt
-
-    HAS_MATPLOTLIB = True
-except ImportError:
-    HAS_MATPLOTLIB = False
 
 
 def plot_time_course(
@@ -62,10 +55,6 @@ def plot_time_course(
     matplotlib.axes.Axes
         The axes with the plot.
     """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
     if ax is None:
         _fig, ax = plt.subplots(figsize=figsize)
 
@@ -114,20 +103,16 @@ def plot_aif(
 
     Returns
     -------
-    matplotlib.figure.Figure or matplotlib.axes.Axes
-        The figure or axes with the plot.
+    matplotlib.figure.Figure
+        The figure with the plot. If ``ax`` is given, this is ``ax.figure``.
     """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
     from osipy.common.aif import ArterialInputFunction
 
     if isinstance(aif, ArterialInputFunction):
         t = aif.time
         conc = aif.concentration
-        if aif.model_name:
-            title = f"AIF ({aif.model_name})"
+        if aif.population_model:
+            title = f"AIF ({aif.population_model})"
     else:
         if time is None:
             msg = "time is required when aif is an array"
@@ -197,13 +182,9 @@ def plot_residue_function(
 
     Returns
     -------
-    matplotlib.figure.Figure or matplotlib.axes.Axes
-        The figure or axes with the plot.
+    matplotlib.figure.Figure
+        The figure with the plot. If ``ax`` is given, this is ``ax.figure``.
     """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
     else:
@@ -290,10 +271,6 @@ def plot_multi_curves(
     matplotlib.axes.Axes
         The axes with the plot.
     """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
     if ax is None:
         _fig, ax = plt.subplots(figsize=figsize)
 
@@ -301,7 +278,7 @@ def plot_multi_curves(
         labels = [f"Curve {i + 1}" for i in range(len(curves))]
 
     if colors is None:
-        colors = plt.cm.tab10.colors[: len(curves)]
+        colors = plt.cm.tab10.colors[: len(curves)]  # ty: ignore[missing-attribute]
 
     for curve, label, color in zip(curves, labels, colors, strict=False):
         ax.plot(time, curve, label=label, color=color)

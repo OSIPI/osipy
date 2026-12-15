@@ -1,6 +1,6 @@
 """ASL M0 calibration module.
 
-This module provides functions for M0 calibration in ASL CBF quantification.
+This module provides the M0 calibration methods for ASL CBF quantification.
 M0 (equilibrium magnetization) is expressed in arbitrary units (a.u.) per the
 OSIPI ASL Lexicon.
 
@@ -11,22 +11,26 @@ References
 
 from osipy.asl.calibration.base import BaseM0Calibration
 from osipy.asl.calibration.m0 import (
-    M0CalibrationParams,
+    ReferenceRegionM0Calibration,
+    ReferenceRegionM0Config,
+    SingleM0Calibration,
+    SingleM0Config,
+    VoxelwiseM0Calibration,
+    VoxelwiseM0Config,
     apply_m0_calibration,
-    compute_m0_from_pd,
 )
 from osipy.asl.calibration.registry import (
-    get_m0_calibration,
-    list_m0_calibrations,
-    register_m0_calibration,
+    M0_CALIBRATIONS,
 )
 
 __all__ = [
+    "M0_CALIBRATIONS",
     "BaseM0Calibration",
-    "M0CalibrationParams",
+    "ReferenceRegionM0Calibration",
+    "ReferenceRegionM0Config",
+    "SingleM0Calibration",
+    "SingleM0Config",
+    "VoxelwiseM0Calibration",
+    "VoxelwiseM0Config",
     "apply_m0_calibration",
-    "compute_m0_from_pd",
-    "get_m0_calibration",
-    "list_m0_calibrations",
-    "register_m0_calibration",
 ]

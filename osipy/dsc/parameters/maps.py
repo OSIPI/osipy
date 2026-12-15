@@ -26,17 +26,27 @@ References
    91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from osipy.common.backend.array_module import get_array_module, to_numpy
+from osipy.common.backend.array_module import (
+    get_array_module,
+    ignore_fp_errors,
+    to_numpy,
+)
 from osipy.common.exceptions import DataValidationError
 from osipy.common.parameter_map import ParameterMap
+from osipy.dsc.deconvolution.registry import DECONVOLUTION_METHODS
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+    from osipy.common.config import MethodConfig
+    from osipy.dsc.deconvolution.base import BaseDeconvolver
 
 
 @dataclass
@@ -67,18 +77,16 @@ class DSCPerfusionMaps:
     ttp: ParameterMap | None = None
     tmax: ParameterMap | None = None
     delay: ParameterMap | None = None
-    quality_mask: "NDArray[np.bool_] | None" = None
+    quality_mask: NDArray[np.bool_] | None = None
 
 
 def compute_perfusion_maps(
-    delta_r2: "NDArray[np.floating[Any]]",
-    aif: "NDArray[np.floating[Any]]",
-    time: "NDArray[np.floating[Any]]",
-    mask: "NDArray[np.bool_] | None" = None,
+    delta_r2: NDArray[np.floating[Any]],
+    aif: NDArray[np.floating[Any]],
+    time: NDArray[np.floating[Any]],
+    mask: NDArray[np.bool_] | None = None,
     deconvolve: bool = True,
-    deconvolution_method: str = "oSVD",
-    svd_threshold: float = 0.2,
-    fitter: Any = None,
+    deconvolution: str | MethodConfig = "oSVD",
     density: float = 1.04,
     hematocrit_ratio: float = 0.73,
 ) -> DSCPerfusionMaps:
@@ -99,12 +107,14 @@ def compute_perfusion_maps(
     mask : NDArray[np.bool_] | None
         Brain mask.
     deconvolve : bool
-        If True, use SVD deconvolution for CBF estimation.
+        If True, use deconvolution for CBF estimation.
         If False, estimate CBF from peak height.
-    deconvolution_method : str
-        Deconvolution method name from the deconvolver registry (default "oSVD").
-    svd_threshold : float
-        SVD truncation threshold for deconvolution.
+    deconvolution : str | MethodConfig
+        Deconvolution method from the ``DECONVOLUTION_METHODS`` registry
+        (``"sSVD"``, ``"cSVD"``, ``"oSVD"``, ``"tikhonov"``): a name
+        (default settings) or the config of a method, for example
+        ``SSVDConfig(threshold=0.1)``. It has an effect only when
+        ``deconvolve`` is True.
     density : float
         Brain tissue density in g/ml (default 1.04).
     hematocrit_ratio : float
@@ -114,6 +124,11 @@ def compute_perfusion_maps(
     -------
     DSCPerfusionMaps
         Perfusion parameter maps.
+
+    Raises
+    ------
+    DataValidationError
+        If ``deconvolution`` does not select a registered method.
 
     References
     ----------
@@ -134,153 +149,61 @@ def compute_perfusion_maps(
     """
     xp = get_array_module(delta_r2, aif, time)
     spatial_shape = delta_r2.shape[:-1]
-    n_timepoints = delta_r2.shape[-1]
 
     if mask is None:
         mask = xp.ones(spatial_shape, dtype=bool)
 
-    # Compute CBV
     cbv_data = compute_cbv(delta_r2, aif, time, hematocrit_ratio)
 
-    # Compute CBF and MTT
     if deconvolve:
-        from osipy.common.fitting.registry import FITTER_REGISTRY
-
-        if deconvolution_method in FITTER_REGISTRY:
-            # New fitter-based path
-            from osipy.dsc.deconvolution.signal_model import (
-                BoundDSCModel,
-                DSCConvolutionModel,
-            )
-
-            dsc_model = DSCConvolutionModel()
-            matrix_type = "toeplitz" if deconvolution_method == "sSVD" else "circulant"
-            bound = BoundDSCModel(dsc_model, aif, time, matrix_type=matrix_type)
-            # Use an explicitly-constructed fitter (carrying its config) when
-            # provided; otherwise fall back to a default-constructed one.
-            if fitter is None:
-                fitter = FITTER_REGISTRY[deconvolution_method]()
-
-            # Reshape to 4D for fit_image: (x, y, z, t)
-            original_shape = delta_r2.shape
-            spatial_shape_4d = original_shape[:-1]
-            # Ensure at least 3 spatial dims for fit_image
-            if len(spatial_shape_4d) < 3:
-                padded = list(spatial_shape_4d) + [1] * (3 - len(spatial_shape_4d))
-                data_4d = delta_r2.reshape(*padded, n_timepoints)
-                mask_3d = mask.reshape(*padded) if mask is not None else None
-            else:
-                data_4d = delta_r2
-                mask_3d = mask
-
-            result_maps = fitter.fit_image(bound, data_4d, mask=mask_3d)
-
-            # Extract arrays from ParameterMap results
-            cbf_data = xp.asarray(result_maps["CBF"].values)
-            mtt_data = xp.asarray(result_maps["MTT"].values)
-            delay_data = xp.asarray(result_maps["Ta"].values)
-
-            # Reshape back to original spatial shape
-            if len(spatial_shape_4d) < 3:
-                cbf_data = cbf_data.reshape(spatial_shape)
-                mtt_data = mtt_data.reshape(spatial_shape)
-                delay_data = delay_data.reshape(spatial_shape)
-
-            tmax_data = delay_data
-        else:
-            # Legacy deconvolver path
-            from osipy.dsc.deconvolution import get_deconvolver
-
-            deconvolver = get_deconvolver(deconvolution_method)
-            deconv_result = deconvolver.deconvolve(delta_r2, aif, time, mask=mask)
-
-            cbf_data = deconv_result.cbf
-            mtt_data = deconv_result.mtt
-            delay_data = deconv_result.delay
-            tmax_data = deconv_result.delay  # Tmax from residue function peak
+        cbf_data, mtt_data, delay_data = _deconvolved_maps(
+            DECONVOLUTION_METHODS.create(deconvolution), delta_r2, aif, time, mask
+        )
     else:
         # Simple estimation without deconvolution
         cbf_data = _estimate_cbf_simple(delta_r2, aif, mask)
         mtt_data = compute_mtt(cbv_data, cbf_data)
         delay_data = None
-        tmax_data = None
 
     # Time to peak (from raw signal)
     ttp_data = _compute_time_to_peak(delta_r2, time, mask)
 
-    # Create default affine if not provided
+    # Identity affine: the input has no geometry.
     affine = np.eye(4)
+    # One host copy of the mask for all maps
+    mask_host = to_numpy(mask)
 
-    # Create parameter maps
-    cbv_map = ParameterMap(
-        values=to_numpy(cbv_data * 100 / density),  # Convert to ml/100g
-        name="CBV",
-        symbol="CBV",
-        units="ml/100g",
-        affine=affine,
-        quality_mask=to_numpy(mask),
-    )
-
-    # CBF in ml/100g/min
-    # Scaling factor accounts for density and time units
-    cbf_scale = 60.0 / density * 100  # Convert to ml/100g/min
-    cbf_map = ParameterMap(
-        values=to_numpy(cbf_data * cbf_scale),
-        name="CBF",
-        symbol="CBF",
-        units="ml/100g/min",
-        affine=affine,
-        quality_mask=to_numpy(mask),
-    )
-
-    mtt_map = ParameterMap(
-        values=to_numpy(mtt_data),
-        name="MTT",
-        symbol="MTT",
-        units="s",
-        affine=affine,
-        quality_mask=to_numpy(mask),
-    )
-
-    ttp_map = ParameterMap(
-        values=to_numpy(ttp_data),
-        name="TTP",
-        symbol="TTP",
-        units="s",
-        affine=affine,
-        quality_mask=to_numpy(mask),
-    )
-
-    tmax_map = None
-    if tmax_data is not None:
-        tmax_map = ParameterMap(
-            values=to_numpy(tmax_data),
-            name="Tmax",
-            symbol="Tmax",
-            units="s",
+    def _map(
+        values: NDArray[np.floating[Any]], name: str, symbol: str, units: str
+    ) -> ParameterMap:
+        return ParameterMap(
+            values=to_numpy(values),
+            name=name,
+            symbol=symbol,
+            units=units,
             affine=affine,
-            quality_mask=to_numpy(mask),
+            quality_mask=mask_host,
         )
 
+    # CBV in ml/100g; CBF in ml/100g/min (the scale holds density and the
+    # conversion from 1/s to 1/min).
+    cbf_scale = 60.0 / density * 100
+    tmax_map = None
     delay_map = None
     if delay_data is not None:
-        delay_map = ParameterMap(
-            values=to_numpy(delay_data),
-            name="Delay",
-            symbol="Ta",
-            units="s",
-            affine=affine,
-            quality_mask=to_numpy(mask),
-        )
+        # Tmax is the time of the residue maximum. With the residue that the
+        # deconvolution gives, this is the arterial delay.
+        tmax_map = _map(delay_data, "Tmax", "Tmax", "s")
+        delay_map = _map(delay_data, "Delay", "Ta", "s")
 
     # Quality mask: valid CBF and CBV
     quality = mask & (cbf_data > 0) & (cbv_data > 0) & xp.isfinite(mtt_data)
 
     return DSCPerfusionMaps(
-        cbv=cbv_map,
-        cbf=cbf_map,
-        mtt=mtt_map,
-        ttp=ttp_map,
+        cbv=_map(cbv_data * 100 / density, "CBV", "CBV", "ml/100g"),
+        cbf=_map(cbf_data * cbf_scale, "CBF", "CBF", "ml/100g/min"),
+        mtt=_map(mtt_data, "MTT", "MTT", "s"),
+        ttp=_map(ttp_data, "TTP", "TTP", "s"),
         tmax=tmax_map,
         delay=delay_map,
         quality_mask=to_numpy(quality),
@@ -288,11 +211,11 @@ def compute_perfusion_maps(
 
 
 def compute_cbv(
-    delta_r2: "NDArray[np.floating[Any]]",
-    aif: "NDArray[np.floating[Any]]",
-    time: "NDArray[np.floating[Any]]",
+    delta_r2: NDArray[np.floating[Any]],
+    aif: NDArray[np.floating[Any]],
+    time: NDArray[np.floating[Any]],
     hematocrit_ratio: float = 0.73,
-) -> "NDArray[np.floating[Any]]":
+) -> NDArray[np.floating[Any]]:
     """Compute cerebral blood volume from delta-R2* curves.
 
     CBV is proportional to the ratio of the integrals of tissue
@@ -344,9 +267,9 @@ def compute_cbv(
 
 
 def compute_mtt(
-    cbv: "NDArray[np.floating[Any]]",
-    cbf: "NDArray[np.floating[Any]]",
-) -> "NDArray[np.floating[Any]]":
+    cbv: NDArray[np.floating[Any]],
+    cbf: NDArray[np.floating[Any]],
+) -> NDArray[np.floating[Any]]:
     """Compute mean transit time from CBV and CBF.
 
     Uses the central volume principle (OSIPI: Q.PH1.006):
@@ -370,10 +293,7 @@ def compute_mtt(
     """
     xp = get_array_module(cbv, cbf)
 
-    if hasattr(xp, "errstate"):
-        with xp.errstate(divide="ignore", invalid="ignore"):
-            mtt = cbv / cbf
-    else:
+    with ignore_fp_errors(xp):
         mtt = cbv / cbf
 
     # Handle invalid values
@@ -382,26 +302,57 @@ def compute_mtt(
     return mtt
 
 
+def _deconvolved_maps(
+    deconvolver: BaseDeconvolver,
+    delta_r2: NDArray[np.floating[Any]],
+    aif: NDArray[np.floating[Any]],
+    time: NDArray[np.floating[Any]],
+    mask: NDArray[np.bool_],
+) -> tuple[
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+]:
+    """Return the CBF, MTT and delay arrays of ``deconvolver``.
+
+    ``delta_r2`` has shape (..., n_timepoints), ``aif`` (arterial delta-R2*) has
+    shape (n_timepoints,), ``time`` is in seconds and ``mask`` has shape (...).
+    Each result has the spatial shape of ``delta_r2``. CBF is not scaled.
+    """
+    xp = get_array_module(delta_r2, aif, time)
+    bound = deconvolver.bind(aif, time)
+
+    # fit_image needs 3 spatial dimensions.
+    spatial_shape = delta_r2.shape[:-1]
+    needs_padding = len(spatial_shape) < 3
+    if needs_padding:
+        padded = list(spatial_shape) + [1] * (3 - len(spatial_shape))
+        data_4d = delta_r2.reshape(*padded, delta_r2.shape[-1])
+        mask_3d = mask.reshape(*padded)
+    else:
+        data_4d = delta_r2
+        mask_3d = mask
+
+    result_maps = deconvolver.fit_image(bound, data_4d, mask=mask_3d)
+    cbf = xp.asarray(result_maps["CBF"].values)
+    mtt = xp.asarray(result_maps["MTT"].values)
+    delay = xp.asarray(result_maps["delay"].values)
+
+    if needs_padding:
+        cbf = cbf.reshape(spatial_shape)
+        mtt = mtt.reshape(spatial_shape)
+        delay = delay.reshape(spatial_shape)
+    return cbf, mtt, delay
+
+
 def _estimate_cbf_simple(
-    delta_r2: "NDArray[np.floating[Any]]",
-    aif: "NDArray[np.floating[Any]]",
-    mask: "NDArray[np.bool_]",
-) -> "NDArray[np.floating[Any]]":
-    """Simple CBF estimation from peak height ratio.
+    delta_r2: NDArray[np.floating[Any]],
+    aif: NDArray[np.floating[Any]],
+    mask: NDArray[np.bool_],
+) -> NDArray[np.floating[Any]]:
+    """Estimate CBF (arbitrary units) from the peak height ratio of ΔR2*.
 
-    Parameters
-    ----------
-    delta_r2 : NDArray
-        Tissue ΔR2* data.
-    aif : NDArray
-        Arterial ΔR2*.
-    mask : NDArray
-        Brain mask.
-
-    Returns
-    -------
-    NDArray
-        CBF estimate (arbitrary units).
+    ``delta_r2`` is the tissue ΔR2* and ``aif`` is the arterial ΔR2*.
     """
     xp = get_array_module(delta_r2, aif, mask)
     spatial_shape = delta_r2.shape[:-1]
@@ -424,25 +375,14 @@ def _estimate_cbf_simple(
 
 
 def _compute_time_to_peak(
-    delta_r2: "NDArray[np.floating[Any]]",
-    time: "NDArray[np.floating[Any]]",
-    mask: "NDArray[np.bool_]",
-) -> "NDArray[np.floating[Any]]":
+    delta_r2: NDArray[np.floating[Any]],
+    time: NDArray[np.floating[Any]],
+    mask: NDArray[np.bool_],
+) -> NDArray[np.floating[Any]]:
     """Compute time to peak of delta-R2* curve (OSIPI: Q.CD1.010).
 
-    Parameters
-    ----------
-    delta_r2 : NDArray
-        Delta-R2* data, shape (..., n_timepoints).
-    time : NDArray
-        Time points.
-    mask : NDArray
-        Brain mask.
-
-    Returns
-    -------
-    NDArray
-        Time to peak map in seconds.
+    ``delta_r2`` has shape (..., n_timepoints). The result is the time to peak
+    map in seconds.
     """
     xp = get_array_module(delta_r2, time, mask)
 
@@ -456,3 +396,11 @@ def _compute_time_to_peak(
     ttp = xp.where(mask, ttp, 0)
 
     return ttp
+
+
+__all__ = [
+    "DSCPerfusionMaps",
+    "compute_cbv",
+    "compute_mtt",
+    "compute_perfusion_maps",
+]

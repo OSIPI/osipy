@@ -5,16 +5,12 @@ fitting infrastructure. A ``FittableModel`` is a model with all
 independent variables bound (time, AIF, b-values, PLDs, etc.) so that
 only free parameters remain.
 
-Each modality provides a wrapper class that creates a ``FittableModel``
-from its domain-specific signal model:
-
-- DCE: ``BoundDCEModel(model, t, aif)``
-- IVIM: ``BoundIVIMModel(model, b_values)``
-- ASL: ``BoundASLModel(plds, m0, params)``
-- DSC: ``BoundGammaVariateModel(time)``
-
-The ``BaseBoundModel`` base class handles fixed-parameter logic shared
-across all wrappers.
+Each modality provides wrapper classes that create a ``FittableModel``
+from a domain-specific signal model, for example ``BoundDCEModel`` (DCE),
+``BoundIVIMModel`` (IVIM), ``BoundASLModel`` (ASL) and
+``BoundGammaVariateModel`` (DSC). Every wrapper is a subclass of
+``BaseBoundModel``, which handles the fixed-parameter logic shared across
+all wrappers.
 """
 
 from __future__ import annotations
@@ -35,6 +31,10 @@ class FittableModel(Protocol):
     All independent variables are bound; only free parameters remain.
     The fitter interacts exclusively through this interface and never
     needs to know about modality-specific context (time, AIF, b-values).
+
+    ``BaseBoundModel`` is the base class of every implementation in osipy.
+    It also provides ``ensure_device``, which is optional: the fitters call
+    it before the fit only if the model has it.
 
     Shapes
     ------
@@ -69,7 +69,7 @@ class FittableModel(Protocol):
         ...
 
     def get_initial_guess_batch(
-        self, observed_batch: NDArray[np.floating[Any]], xp: Any
+        self, observed_batch: NDArray[np.floating[Any]], xp: Any, /
     ) -> NDArray[np.floating[Any]]:
         """Compute initial parameter guesses from observed data.
 
@@ -88,7 +88,7 @@ class FittableModel(Protocol):
         ...
 
     def predict_array_batch(
-        self, params_batch: NDArray[np.floating[Any]], xp: Any
+        self, params_batch: NDArray[np.floating[Any]], xp: Any, /
     ) -> NDArray[np.floating[Any]]:
         """Predict signal from parameter values.
 
@@ -111,6 +111,7 @@ class FittableModel(Protocol):
         params_batch: NDArray[np.floating[Any]],
         predicted: NDArray[np.floating[Any]],
         xp: Any,
+        /,
     ) -> NDArray[np.floating[Any]] | None:
         """Return analytical Jacobian or None for numerical fallback.
 
@@ -210,17 +211,8 @@ class BaseBoundModel:
     ) -> NDArray[np.floating[Any]]:
         """Expand free params to full param array by injecting fixed values.
 
-        Parameters
-        ----------
-        free_batch : NDArray
-            Free parameter values, shape ``(n_free, n_voxels)``.
-        xp : module
-            Array module (numpy or cupy).
-
-        Returns
-        -------
-        NDArray
-            Full parameter array, shape ``(n_all, n_voxels)``.
+        ``free_batch`` has the shape ``(n_free, n_voxels)``, the result
+        ``(n_all, n_voxels)``.
         """
         if not self._fixed:
             return free_batch
@@ -233,10 +225,28 @@ class BaseBoundModel:
             full[all_idx, :] = free_batch[free_idx, :]
 
         # Place fixed params
-        for fixed_idx, all_idx in enumerate(self._fixed_indices):
-            full[all_idx, :] = self._fixed_values[fixed_idx]
+        for all_idx, value in zip(self._fixed_indices, self._fixed_values, strict=True):
+            full[all_idx, :] = value
 
         return full
+
+    def _select_free(
+        self, full_batch: NDArray[np.floating[Any]], xp: Any
+    ) -> NDArray[np.floating[Any]]:
+        """Return the rows of the free parameters (inverse of ``_expand_params``).
+
+        ``full_batch`` has the shape ``(n_all, n_voxels)``, the result
+        ``(n_free, n_voxels)``. The result is ``full_batch`` itself if no
+        parameter is fixed.
+        """
+        if not self._fixed:
+            return full_batch
+
+        n_voxels = full_batch.shape[1]
+        free_batch = xp.zeros((self._n_free, n_voxels), dtype=full_batch.dtype)
+        for free_idx, all_idx in enumerate(self._free_indices):
+            free_batch[free_idx, :] = full_batch[all_idx, :]
+        return free_batch
 
     def ensure_device(self, xp: Any) -> None:
         """Transfer stored arrays to the device associated with *xp*.
@@ -265,6 +275,7 @@ class BaseBoundModel:
         params_batch: NDArray[np.floating[Any]],
         predicted: NDArray[np.floating[Any]],
         xp: Any,
+        /,
     ) -> NDArray[np.floating[Any]] | None:
         """Return analytical Jacobian or None for numerical fallback.
 
@@ -272,3 +283,20 @@ class BaseBoundModel:
         Subclasses with analytical Jacobians should override.
         """
         return None
+
+
+def _move_to_device(model: FittableModel, xp: Any) -> None:
+    """Call ``model.ensure_device(xp)`` if the model has that method.
+
+    ``ensure_device`` is not part of the ``FittableModel`` protocol, thus a
+    model without it is valid and keeps its arrays where they are.
+    """
+    ensure_device = getattr(model, "ensure_device", None)
+    if callable(ensure_device):
+        ensure_device(xp)
+
+
+__all__ = [
+    "BaseBoundModel",
+    "FittableModel",
+]

@@ -1,95 +1,132 @@
-"""SVD-based fitters for DSC deconvolution.
+"""SVD-based deconvolution methods for DSC-MRI.
 
-These fitters work with ``BoundDSCModel`` which pre-computes the SVD
-of the AIF convolution matrix. Each fitter implements a different
-regularization strategy.
+Each method is a ``BaseDeconvolver`` subclass in the
+``DECONVOLUTION_METHODS`` registry, with a ``MethodConfig`` that declares its
+options. The methods work with ``BoundDSCModel``, which pre-computes the SVD of
+the AIF convolution matrix. Each method has a different regularization
+strategy.
+
+References
+----------
+.. [1] Ostergaard L et al. MRM 1996;36(5):715-725.
+.. [2] Wu O et al. MRM 2003;50(1):164-174.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, cast, override
+
+from pydantic import Field
 
 from osipy.common.backend.array_module import get_array_module, to_numpy
-from osipy.common.fitting.base import BaseFitter
-from osipy.common.fitting.registry import register_fitter
+from osipy.common.checks import check_fraction, check_positive
+from osipy.common.config import MethodConfig
+from osipy.dsc.deconvolution.base import (
+    BaseDeconvolver,
+    _compute_r2,
+    _extract_perfusion_params,
+)
+from osipy.dsc.deconvolution.registry import DECONVOLUTION_METHODS
+from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
     from osipy.common.models.fittable import FittableModel
+    from osipy.dsc.deconvolution.signal_model import BoundDSCModel
 
 
-def _extract_perfusion_params(
-    residue_batch: NDArray[np.floating[Any]],
-    dt: float,
-    xp: Any,
-) -> tuple[
-    NDArray[np.floating[Any]],
-    NDArray[np.floating[Any]],
-    NDArray[np.floating[Any]],
-]:
-    """Extract CBF, MTT, Ta from residue functions.
+#: Type of a truncation threshold: a fraction of the largest singular value.
+_Fraction = Annotated[float, Field(gt=0.0, lt=1.0, allow_inf_nan=False)]
+
+
+class SSVDConfig(MethodConfig):
+    """Standard truncated-SVD deconvolution (single global threshold)."""
+
+    method: Literal["sSVD"] = "sSVD"
+    threshold: _Fraction = Field(
+        default=0.2, description="SVD truncation threshold (fraction of max)"
+    )
+
+
+class CSVDConfig(MethodConfig):
+    """Block-circulant SVD deconvolution (delay-insensitive)."""
+
+    method: Literal["cSVD"] = "cSVD"
+    threshold: _Fraction = Field(
+        default=0.2, description="SVD truncation threshold (fraction of max)"
+    )
+
+
+class OSVDConfig(MethodConfig):
+    """Oscillation-index SVD deconvolution (per-voxel adaptive threshold)."""
+
+    method: Literal["oSVD"] = "oSVD"
+    oscillation_index: float = Field(
+        default=0.035,
+        gt=0.0,
+        allow_inf_nan=False,
+        description="target oscillation index (Wu et al. 2003)",
+    )
+    default_threshold: _Fraction = Field(
+        default=0.2, description="fallback truncation threshold"
+    )
+
+
+class TikhonovConfig(MethodConfig):
+    """Tikhonov-regularized deconvolution (one lambda for the image)."""
+
+    method: Literal["tikhonov"] = "tikhonov"
+    lambda_: float = Field(
+        default=0.1,
+        gt=0.0,
+        allow_inf_nan=False,
+        description=(
+            "regularization parameter, in the units of the singular values "
+            "of the AIF matrix"
+        ),
+    )
+
+
+class _TruncatedSVDFitter(BaseDeconvolver):
+    """Deconvolution with one truncation threshold for all voxels.
+
+    A subclass gives the convolution matrix type (``matrix_type``), the
+    name and the reference.
+    """
+
+    def __init__(self, threshold: float = 0.2) -> None:
+        self.threshold = check_fraction("threshold", threshold)
+
+    @override
+    def solve_residue(
+        self,
+        model: BoundDSCModel,
+        observed_batch: NDArray[np.floating[Any]],
+    ) -> tuple[NDArray[np.floating[Any]], float | None]:
+        xp = get_array_module(observed_batch)
+        residue = _truncated_solve(model, observed_batch, self.threshold, xp)
+        return residue, self.threshold
+
+
+@DECONVOLUTION_METHODS.register("sSVD", config=SSVDConfig)
+class SSVDFitter(_TruncatedSVDFitter):
+    """Standard SVD deconvolution with truncation.
+
+    Uses a Toeplitz (causal) convolution matrix (``matrix_type`` is
+    ``"toeplitz"``). The result is sensitive to bolus arrival time delays.
 
     Parameters
     ----------
-    residue_batch : NDArray
-        Residue functions, shape ``(n_timepoints, n_voxels)``.
-    dt : float
-        Time step in seconds.
-    xp : module
-        Array module.
+    threshold : float
+        SVD truncation threshold as a fraction of the largest singular
+        value, between 0 and 1.
 
-    Returns
-    -------
-    cbf, mtt, ta : NDArray
-        Each shape ``(n_voxels,)``.
-    """
-    # Non-negative
-    residue_batch = xp.maximum(residue_batch, 0.0)
-
-    cbf = xp.max(residue_batch, axis=0)
-    mtt = xp.where(
-        cbf > 0,
-        xp.sum(residue_batch, axis=0) * dt / cbf,
-        0.0,
-    )
-    ta = xp.argmax(residue_batch, axis=0).astype(residue_batch.dtype) * dt
-    return cbf, mtt, ta
-
-
-def _compute_r2(
-    observed: NDArray[np.floating[Any]],
-    predicted: NDArray[np.floating[Any]],
-    xp: Any,
-) -> NDArray[np.floating[Any]]:
-    """Compute R-squared for batch."""
-    ss_res = xp.sum((observed - predicted) ** 2, axis=0)
-    ss_tot = xp.sum(
-        (observed - xp.mean(observed, axis=0, keepdims=True)) ** 2,
-        axis=0,
-    )
-    return xp.where(ss_tot > 0, 1.0 - ss_res / (ss_tot + 1e-10), 0.0)
-
-
-def _reconstruct_r2(
-    observed: NDArray[np.floating[Any]],
-    R_batch: NDArray[np.floating[Any]],
-    model: FittableModel,
-    xp: Any,
-) -> NDArray[np.floating[Any]]:
-    """Compute R2 from reconstructed signal."""
-    R_nn = xp.maximum(R_batch, 0.0)
-    recon = model._U @ (model._S[:, xp.newaxis] * (model._Vh @ R_nn))
-    return _compute_r2(observed, recon, xp)
-
-
-@register_fitter("sSVD")
-class SSVDFitter(BaseFitter):
-    """Standard SVD fitter with truncation.
-
-    Uses a Toeplitz (causal) convolution matrix. The ``BoundDSCModel``
-    must be created with ``matrix_type='toeplitz'`` for correct results.
+    Raises
+    ------
+    DataValidationError
+        If ``threshold`` is not between 0 and 1.
 
     References
     ----------
@@ -97,68 +134,56 @@ class SSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "sSVD"
+    matrix_type: ClassVar[Literal["circulant", "toeplitz"]] = "toeplitz"
+    name = "Standard SVD"
+    reference = "Ostergaard L et al. MRM 1996;36(5):715-725."
 
-    def __init__(self, threshold: float = 0.2) -> None:
-        self.threshold = threshold
-
+    @override
     def fit_batch(
         self,
         model: FittableModel,
         observed_batch: NDArray[np.floating[Any]],
         bounds_override: dict[str, tuple[float, float]] | None = None,
     ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
-        """Fit a batch of voxels via standard SVD truncation.
-
-        Parameters
-        ----------
-        model : FittableModel
-            Bound DSC model with pre-computed SVD.
-        observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
-        bounds_override : dict or None
-            Not used by SVD fitters; accepted for interface compatibility.
-
-        Returns
-        -------
-        params : NDArray
-            Fitted [CBF, MTT, Ta], shape ``(3, n_voxels)``.
-        r2 : NDArray
-            R-squared goodness-of-fit, shape ``(n_voxels,)``.
-        converged : NDArray
-            Boolean convergence flags, shape ``(n_voxels,)``.
-        """
         xp = get_array_module(observed_batch)
         _n_t, n_voxels = observed_batch.shape
+        bound = cast("BoundDSCModel", model)
 
-        S = model._S
-        s_max = S[0]
-        S_inv = xp.where(self.threshold * s_max < S, 1.0 / S, 0.0)
+        R_batch, _ = self.solve_residue(bound, observed_batch)
 
-        UtC = model._U.T @ observed_batch
-        R_batch = model._Vh.T @ (S_inv[:, xp.newaxis] * UtC)
-
-        cbf, mtt, ta = _extract_perfusion_params(R_batch, model._dt, xp)
-        params = xp.stack([cbf, mtt, ta])
+        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
+        params = xp.stack([cbf, mtt, delay])
 
         # R2: reconstruct and compare
         R_nn = xp.maximum(R_batch, 0.0)
         peak = xp.max(R_nn, axis=0, keepdims=True) + 1e-10
         predicted = cbf[xp.newaxis, :] * R_nn / peak
-        A_recon = model._U @ (
-            model._S[:, xp.newaxis] * (model._Vh @ (predicted * model._dt))
-        )
+        U, S, Vh = bound.svd
+        A_recon = U @ (S[:, xp.newaxis] * (Vh @ (predicted * bound.dt)))
         r2 = _compute_r2(observed_batch, A_recon, xp)
 
         converged = xp.ones(n_voxels, dtype=bool)
         return params, r2, converged
 
 
-@register_fitter("cSVD")
-class CSVDFitter(BaseFitter):
-    """Circular SVD fitter with truncation.
+@DECONVOLUTION_METHODS.register("cSVD", config=CSVDConfig)
+class CSVDFitter(_TruncatedSVDFitter):
+    """Circular SVD deconvolution with truncation.
 
-    Uses a block-circulant convolution matrix, making deconvolution
+    Uses a block-circulant convolution matrix (``matrix_type`` is
+    ``"circulant"``), which is intended to make the deconvolution
     insensitive to bolus arrival time delays.
+
+    Parameters
+    ----------
+    threshold : float
+        SVD truncation threshold as a fraction of the largest singular
+        value, between 0 and 1.
+
+    Raises
+    ------
+    DataValidationError
+        If ``threshold`` is not between 0 and 1.
 
     References
     ----------
@@ -166,60 +191,31 @@ class CSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "cSVD"
-
-    def __init__(self, threshold: float = 0.2) -> None:
-        self.threshold = threshold
-
-    def fit_batch(
-        self,
-        model: FittableModel,
-        observed_batch: NDArray[np.floating[Any]],
-        bounds_override: dict[str, tuple[float, float]] | None = None,
-    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
-        """Fit a batch of voxels via circular SVD truncation.
-
-        Parameters
-        ----------
-        model : FittableModel
-            Bound DSC model with pre-computed SVD (circulant matrix).
-        observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
-        bounds_override : dict or None
-            Not used by SVD fitters; accepted for interface compatibility.
-
-        Returns
-        -------
-        params : NDArray
-            Fitted [CBF, MTT, Ta], shape ``(3, n_voxels)``.
-        r2 : NDArray
-            R-squared goodness-of-fit, shape ``(n_voxels,)``.
-        converged : NDArray
-            Boolean convergence flags, shape ``(n_voxels,)``.
-        """
-        xp = get_array_module(observed_batch)
-        _n_t, n_voxels = observed_batch.shape
-
-        S = model._S
-        s_max = S[0]
-        S_inv = xp.where(self.threshold * s_max < S, 1.0 / S, 0.0)
-
-        UtC = model._U.T @ observed_batch
-        R_batch = model._Vh.T @ (S_inv[:, xp.newaxis] * UtC)
-
-        cbf, mtt, ta = _extract_perfusion_params(R_batch, model._dt, xp)
-        params = xp.stack([cbf, mtt, ta])
-
-        r2 = _reconstruct_r2(observed_batch, R_batch, model, xp)
-        converged = xp.ones(n_voxels, dtype=bool)
-        return params, r2, converged
+    name = "Circular SVD"
+    reference = "Wu O et al. MRM 2003;50(1):164-174."
 
 
-@register_fitter("oSVD")
-class OSVDFitter(BaseFitter):
-    """Oscillation-index SVD fitter.
+@DECONVOLUTION_METHODS.register("oSVD", config=OSVDConfig)
+class OSVDFitter(BaseDeconvolver):
+    """Oscillation-index SVD deconvolution.
 
     Automatically selects the SVD truncation threshold per voxel
     to minimize oscillations in R(t) while preserving CBF estimates.
+    Uses a block-circulant convolution matrix.
+
+    Parameters
+    ----------
+    oscillation_index : float
+        Target oscillation index of the residue function, above 0.
+    default_threshold : float
+        Truncation threshold for a voxel where no candidate threshold
+        reaches the target, between 0 and 1.
+
+    Raises
+    ------
+    DataValidationError
+        If ``oscillation_index`` is not above 0 or ``default_threshold``
+        is not between 0 and 1.
 
     References
     ----------
@@ -227,56 +223,49 @@ class OSVDFitter(BaseFitter):
     """
 
     fitting_method_name = "oSVD"
+    name = "Oscillation-index SVD"
+    reference = "Wu O et al. MRM 2003;50(1):164-174."
 
     def __init__(
         self,
         oscillation_index: float = 0.035,
         default_threshold: float = 0.2,
     ) -> None:
-        self.oscillation_index = oscillation_index
-        self.default_threshold = default_threshold
+        self.oscillation_index = check_positive("oscillation_index", oscillation_index)
+        self.default_threshold = check_fraction("default_threshold", default_threshold)
 
-    def fit_batch(
+    def solve_residue(
         self,
-        model: FittableModel,
+        model: BoundDSCModel,
         observed_batch: NDArray[np.floating[Any]],
-        bounds_override: dict[str, tuple[float, float]] | None = None,
-    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
-        """Fit a batch of voxels via oscillation-index SVD.
+    ) -> tuple[NDArray[np.floating[Any]], float | None]:
+        """Recover the residue functions via oscillation-index SVD.
 
-        Searches for the optimal per-voxel truncation threshold that
-        minimizes the oscillation index of R(t) below the target value.
+        Searches for the per-voxel truncation threshold that gives the
+        smallest oscillation index of R(t) below the target value.
 
         Parameters
         ----------
-        model : FittableModel
+        model : BoundDSCModel
             Bound DSC model with pre-computed SVD (circulant matrix).
         observed_batch : NDArray
             Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
-        bounds_override : dict or None
-            Not used by SVD fitters; accepted for interface compatibility.
 
         Returns
         -------
-        params : NDArray
-            Fitted [CBF, MTT, Ta], shape ``(3, n_voxels)``.
-        r2 : NDArray
-            R-squared goodness-of-fit, shape ``(n_voxels,)``.
-        converged : NDArray
-            Boolean convergence flags, shape ``(n_voxels,)``.
+        residue : NDArray
+            Residue functions, shape ``(n_timepoints, n_voxels)``.
+        threshold_used : float
+            Mean of the per-voxel truncation thresholds.
         """
-        from osipy.dsc.deconvolution.svd import (
-            _compute_oscillation_index_batch,
-        )
-
         xp = get_array_module(observed_batch)
         n_t, n_voxels = observed_batch.shape
 
-        S = model._S
+        U, S, Vh = model.svd
         s_max = S[0]
         target_oi = self.oscillation_index
 
-        UtC = model._U.T @ observed_batch
+        UtC = U.T @ observed_batch
 
         # Search optimal threshold per voxel
         thresholds = xp.linspace(0.01, 0.5, 20)
@@ -295,7 +284,7 @@ class OSVDFitter(BaseFitter):
             thresh_val = thresholds[k]
             s_thresh = thresh_val * s_max
             S_inv = xp.where(s_thresh < S, 1.0 / S, 0.0)
-            r_all = (model._Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, n_t)
+            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, n_t)
 
             oi = _compute_oscillation_index_batch(r_all, xp)
             improved = (oi < target_oi) & (oi < best_oi)
@@ -318,27 +307,31 @@ class OSVDFitter(BaseFitter):
             voxel_sel = best_threshold == thresh
             s_thresh = thresh_float * float(to_numpy(s_max))
             S_inv = xp.where(s_thresh < S, 1.0 / S, 0.0)
-            r_sel = model._Vh.T @ (S_inv[:, xp.newaxis] * UtC[:, voxel_sel])
+            r_sel = Vh.T @ (S_inv[:, xp.newaxis] * UtC[:, voxel_sel])
             R_batch[:, voxel_sel] = r_sel
 
-        cbf, mtt, ta = _extract_perfusion_params(
-            R_batch,
-            model._dt,
-            xp,
-        )
-        params = xp.stack([cbf, mtt, ta])
-
-        r2 = _reconstruct_r2(observed_batch, R_batch, model, xp)
-        converged = xp.ones(n_voxels, dtype=bool)
-        return params, r2, converged
+        if n_voxels == 0:
+            return R_batch, self.default_threshold
+        return R_batch, float(to_numpy(xp.mean(best_threshold)))
 
 
-@register_fitter("tikhonov")
-class TikhonovFitter(BaseFitter):
-    """Tikhonov regularization fitter for DSC deconvolution.
+@DECONVOLUTION_METHODS.register("tikhonov", config=TikhonovConfig)
+class TikhonovFitter(BaseDeconvolver):
+    """Tikhonov regularization for DSC deconvolution.
 
-    Uses Tikhonov filtering: filter_i = S_i / (S_i^2 + lambda^2)
-    with optional L-curve criterion for lambda selection.
+    Uses Tikhonov filtering: filter_i = S_i / (S_i^2 + lambda^2), with one
+    fixed lambda for all voxels. Uses a block-circulant convolution matrix.
+
+    Parameters
+    ----------
+    lambda_ : float
+        Regularization parameter, above 0, in the units of the singular
+        values of the AIF convolution matrix.
+
+    Raises
+    ------
+    DataValidationError
+        If ``lambda_`` is not above 0.
 
     References
     ----------
@@ -349,55 +342,74 @@ class TikhonovFitter(BaseFitter):
     """
 
     fitting_method_name = "tikhonov"
+    name = "Tikhonov regularization"
+    reference = (
+        "Calamante F, Gadian DG, Connelly A. Quantification of "
+        "bolus-tracking MRI: improved characterization of the tissue "
+        "residue function using Tikhonov regularization. MRM "
+        "2003;50(6):1237-1247."
+    )
 
     def __init__(self, lambda_: float = 0.1) -> None:
-        self.lambda_ = lambda_
+        self.lambda_ = check_positive("lambda_", lambda_)
 
-    def fit_batch(
+    def solve_residue(
         self,
-        model: FittableModel,
+        model: BoundDSCModel,
         observed_batch: NDArray[np.floating[Any]],
-        bounds_override: dict[str, tuple[float, float]] | None = None,
-    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
-        """Fit a batch of voxels via Tikhonov-regularized SVD.
+    ) -> tuple[NDArray[np.floating[Any]], float | None]:
+        """Recover the residue functions via Tikhonov-filtered SVD.
 
-        Applies Tikhonov filtering S_i / (S_i^2 + lambda^2) to the
-        singular values for smooth residue function recovery.
+        Applies the filter S_i / (S_i^2 + lambda^2) to the singular values.
 
         Parameters
         ----------
-        model : FittableModel
+        model : BoundDSCModel
             Bound DSC model with pre-computed SVD.
         observed_batch : NDArray
             Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
-        bounds_override : dict or None
-            Not used by SVD fitters; accepted for interface compatibility.
 
         Returns
         -------
-        params : NDArray
-            Fitted [CBF, MTT, Ta], shape ``(3, n_voxels)``.
-        r2 : NDArray
-            R-squared goodness-of-fit, shape ``(n_voxels,)``.
-        converged : NDArray
-            Boolean convergence flags, shape ``(n_voxels,)``.
+        residue : NDArray
+            Residue functions, shape ``(n_timepoints, n_voxels)``.
+        threshold_used : None
+            The method does not truncate the singular values.
         """
         xp = get_array_module(observed_batch)
-        _n_t, n_voxels = observed_batch.shape
-
-        S = model._S
+        U, S, Vh = model.svd
         filter_factors = S / (S**2 + self.lambda_**2)
 
-        UtC = model._U.T @ observed_batch
-        R_batch = model._Vh.T @ (filter_factors[:, xp.newaxis] * UtC)
-
-        cbf, mtt, ta = _extract_perfusion_params(
-            R_batch,
-            model._dt,
-            xp,
+        UtC = U.T @ observed_batch
+        residue: NDArray[np.floating[Any]] = Vh.T @ (
+            filter_factors[:, xp.newaxis] * UtC
         )
-        params = xp.stack([cbf, mtt, ta])
+        return residue, None
 
-        r2 = _reconstruct_r2(observed_batch, R_batch, model, xp)
-        converged = xp.ones(n_voxels, dtype=bool)
-        return params, r2, converged
+
+def _truncated_solve(
+    model: BoundDSCModel,
+    observed_batch: NDArray[np.floating[Any]],
+    threshold: float,
+    xp: Any,
+) -> NDArray[np.floating[Any]]:
+    """Invert with the singular values below ``threshold * S_max`` removed."""
+    U, S, Vh = model.svd
+    s_max = S[0]
+    S_inv = xp.where(threshold * s_max < S, 1.0 / S, 0.0)
+
+    UtC = U.T @ observed_batch
+    residue: NDArray[np.floating[Any]] = Vh.T @ (S_inv[:, xp.newaxis] * UtC)
+    return residue
+
+
+__all__ = [
+    "CSVDConfig",
+    "CSVDFitter",
+    "OSVDConfig",
+    "OSVDFitter",
+    "SSVDConfig",
+    "SSVDFitter",
+    "TikhonovConfig",
+    "TikhonovFitter",
+]

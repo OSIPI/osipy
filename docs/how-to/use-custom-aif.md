@@ -4,19 +4,24 @@ Provide your own measured arterial input function for DCE or DSC analysis.
 
 ## Via CLI (YAML Config)
 
-Point to your AIF file in the config:
+Select the `provided` AIF source in the config:
 
 ```yaml
 modality: dce
 pipeline:
   model:
     method: extended_tofts
-  aif_source: manual
+  aif:
+    method: provided
 data:
-  aif_file: /path/to/aif.npy  # NumPy array with shape (n_timepoints,)
+  aif_file: /path/to/aif.npy  # 1-D array with shape (n_timepoints,)
 ```
 
-The AIF file should contain concentration values in mM, sampled at the same time points as your data.
+The AIF file must contain concentration values in mM, sampled at the same time points as your data.
+A `.npy` file is read with `numpy.load`. Each other file is read as text with `numpy.loadtxt` (one value on each line).
+A relative path starts at the directory of the data.
+
+The CLI stops with an error if `data.aif_file` is set and the AIF source is not `provided`.
 
 ## Via Python API
 
@@ -79,8 +84,8 @@ import osipy
 # detect_aif takes a PerfusionDataset, not raw arrays
 aif_result = osipy.detect_aif(
     dataset=dce_dataset,         # PerfusionDataset from load_nifti()
+    detector="multi_criteria",   # a name in AIF_DETECTORS, or a detector config
     roi_mask=brain_mask,
-    method="cluster",            # or "threshold"
 )
 
 # Access the detected AIF (AIFDetectionResult object)
@@ -190,7 +195,7 @@ result = osipy.fit_model(
 
 # DSC deconvolution with custom AIF
 perfusion_maps = osipy.compute_perfusion_maps(
-    concentration=delta_r2,
+    delta_r2=delta_r2,
     aif=aif.concentration,  # Pass the concentration array
     time=time,
     mask=brain_mask

@@ -8,14 +8,27 @@ pCASL). Parameter naming and units follow the OSIPI ASL Lexicon:
 - ATT (arterial transit time): ms
 - M0 (equilibrium magnetization): a.u.
 
+ASL has three component types. Each one has a registry, a base class and
+config models:
+
+- M0 calibration: ``M0_CALIBRATIONS``, ``BaseM0Calibration``
+- Difference method: ``DIFFERENCE_METHODS``, ``BaseDifferenceMethod``
+- Quantification method: ``QUANTIFICATION_METHODS``,
+  ``BaseQuantificationMethod``
+
+``ASLAcquisitionParams`` (from ``osipy.common.types``) holds the values
+that the acquisition fixes (labeling type, PLD, labeling duration, bolus
+duration, volume order). A method holds only its assumed constants.
+
 Functions
 ---------
 quantify_cbf
-    Compute absolute CBF from ASL difference images.
+    Compute absolute CBF (and ATT for the multi-PLD method) from ASL
+    difference images.
 apply_m0_calibration
     Apply M0 calibration to ASL data.
-compute_labeling_efficiency
-    Compute/apply labeling efficiency corrections.
+compute_control_label_difference
+    Compute the difference image from control and label volumes.
 
 References
 ----------
@@ -29,68 +42,54 @@ References
    Initiative for Perfusion Imaging (OSIPI). MRM 91(5):1743-1760.
 """
 
-# Labeling schemes
 # Calibration
 from osipy.asl.calibration import (
-    M0CalibrationParams,
+    M0_CALIBRATIONS,
+    BaseM0Calibration,
+    ReferenceRegionM0Config,
+    SingleM0Config,
+    VoxelwiseM0Config,
     apply_m0_calibration,
-    compute_m0_from_pd,
-    get_m0_calibration,
-    list_m0_calibrations,
-    register_m0_calibration,
 )
-from osipy.asl.labeling import (
-    CASLParams,
-    LabelingScheme,
-    PASLParams,
-    PCASLParams,
-    compute_labeling_efficiency,
+
+# Differencing
+from osipy.asl.differencing import (
+    DIFFERENCE_METHODS,
+    BaseDifferenceMethod,
+    compute_control_label_difference,
+    compute_pcasl_difference,
 )
 
 # Quantification
 from osipy.asl.quantification import (
-    ASLQuantificationParams,
+    QUANTIFICATION_METHODS,
     ASLQuantificationResult,
-    compute_control_label_difference,
-    compute_pcasl_difference,
-    get_att_model,
-    get_quantification_model,
-    list_att_models,
-    list_difference_methods,
-    list_quantification_models,
+    BaseQuantificationMethod,
+    MultiPLDConfig,
+    SinglePLDConfig,
     quantify_cbf,
-    register_att_model,
-    register_difference_method,
-    register_quantification_model,
 )
 
+# Acquisition: the class and the enum of osipy.common.types
+from osipy.common.types import ASLAcquisitionParams, LabelingType
+
 __all__ = [
-    "ASLQuantificationParams",
+    "DIFFERENCE_METHODS",
+    "M0_CALIBRATIONS",
+    "QUANTIFICATION_METHODS",
+    "ASLAcquisitionParams",
     "ASLQuantificationResult",
-    "CASLParams",
-    # Labeling
-    "LabelingScheme",
-    "M0CalibrationParams",
-    "PASLParams",
-    "PCASLParams",
-    # Calibration
+    "BaseDifferenceMethod",
+    "BaseM0Calibration",
+    "BaseQuantificationMethod",
+    "LabelingType",
+    "MultiPLDConfig",
+    "ReferenceRegionM0Config",
+    "SingleM0Config",
+    "SinglePLDConfig",
+    "VoxelwiseM0Config",
     "apply_m0_calibration",
     "compute_control_label_difference",
-    "compute_labeling_efficiency",
-    "compute_m0_from_pd",
     "compute_pcasl_difference",
-    "get_att_model",
-    "get_m0_calibration",
-    "get_quantification_model",
-    "list_att_models",
-    "list_difference_methods",
-    "list_m0_calibrations",
-    "list_quantification_models",
-    # Quantification
     "quantify_cbf",
-    "register_att_model",
-    "register_difference_method",
-    "register_m0_calibration",
-    # Quantification registries
-    "register_quantification_model",
 ]

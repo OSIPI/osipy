@@ -1,39 +1,25 @@
-"""Deconvolution method registry."""
+"""Deconvolution method registry for osipy.
 
-import logging
+``DECONVOLUTION_METHODS`` is the ``Registry`` of all ``BaseDeconvolver``
+subclasses (``sSVD``, ``cSVD``, ``oSVD``, ``tikhonov``).
 
-from osipy.common.exceptions import DataValidationError
+Add a component with ``@DECONVOLUTION_METHODS.register("name")``. Make one with
+``DECONVOLUTION_METHODS.create("name")``. List the names with ``DECONVOLUTION_METHODS.names()``.
 
-logger = logging.getLogger(__name__)
+A deconvolver inherits ``BaseFitter``, but it solves the DSC deconvolution
+only. Thus it is not in the shared ``FITTERS`` registry, which holds the
+fitters for parametric signal models.
+"""
 
-DECONVOLUTION_REGISTRY: dict[str, type] = {}
+from __future__ import annotations
 
+from osipy.common.registry import Registry
+from osipy.dsc.deconvolution.base import BaseDeconvolver
 
-def register_deconvolver(name: str):
-    """Register a deconvolution method class."""
+DECONVOLUTION_METHODS: Registry[BaseDeconvolver] = Registry(
+    "deconvolution method", BaseDeconvolver
+)
 
-    def decorator(cls):
-        if name in DECONVOLUTION_REGISTRY:
-            logger.warning(
-                "Overwriting '%s' (%s) with %s",
-                name,
-                DECONVOLUTION_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        DECONVOLUTION_REGISTRY[name] = cls
-        return cls
-
-    return decorator
-
-
-def get_deconvolver(name: str):
-    """Get a deconvolver instance by name."""
-    if name not in DECONVOLUTION_REGISTRY:
-        valid = ", ".join(sorted(DECONVOLUTION_REGISTRY.keys()))
-        raise DataValidationError(f"Unknown deconvolver: {name}. Valid: {valid}")
-    return DECONVOLUTION_REGISTRY[name]()
-
-
-def list_deconvolvers() -> list[str]:
-    """List registered deconvolution methods."""
-    return sorted(DECONVOLUTION_REGISTRY.keys())
+__all__ = [
+    "DECONVOLUTION_METHODS",
+]

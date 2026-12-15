@@ -63,8 +63,7 @@ You will be prompted for:
 3. **Data paths** -- input files, masks, and optional data (T1 maps, M0 scans, b-values)
 
 The wizard adapts its questions to your choices.  For example, if you select
-DCE but do not have T1-weighted data, it will ask for an assumed T1 value
-instead of a T1 mapping method.
+DCE and give an assumed T1 value, it does not ask for a T1 mapping method.
 
 Once the wizard finishes, run the generated config:
 

@@ -1,8 +1,8 @@
 """Unit tests for Bayesian IVIM fitting via two-stage approach.
 
-Tests that the 'bayesian' IVIM fitter strategy routes through
-TwoStageBayesianIVIMFitter and returns standard IVIMFitResult
-objects with optional uncertainty maps.
+Tests that the ``bayesian`` IVIM fitting method returns standard
+IVIMFitResult objects, and optional uncertainty maps from its ``fit()``
+method.
 """
 
 from __future__ import annotations
@@ -10,21 +10,23 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from osipy.ivim.fitting.estimators import FittingMethod, IVIMFitParams, fit_ivim
-from osipy.ivim.fitting.registry import get_ivim_fitter
+from osipy.ivim import (
+    IVIM_FITTING_METHODS,
+    IVIM_MODELS,
+    BayesianFittingConfig,
+    fit_ivim,
+)
+from osipy.ivim.fitting import BayesianIVIMFitting
 
 
 class TestBayesianRegistry:
-    """Tests for Bayesian fitter registry integration."""
+    """Tests for the registry entry of the Bayesian method."""
 
-    def test_bayesian_fitter_registered(self) -> None:
-        """The 'bayesian' strategy is discoverable via the registry."""
-        fitter_func = get_ivim_fitter("bayesian")
-        assert callable(fitter_func)
-
-    def test_fitting_method_enum(self) -> None:
-        """FittingMethod.BAYESIAN resolves to 'bayesian' value."""
-        assert FittingMethod.BAYESIAN.value == "bayesian"
+    def test_bayesian_method_registered(self) -> None:
+        """The ``bayesian`` method is discoverable via the registry."""
+        method = IVIM_FITTING_METHODS.create("bayesian")
+        assert isinstance(method, BayesianIVIMFitting)
+        assert "Barbieri" in method.reference
 
 
 def _make_synthetic_volume(seed: int = 42) -> dict:
@@ -73,35 +75,13 @@ class TestBayesianIVIMFitting:
     def synthetic_volume(self) -> dict:
         return _make_synthetic_volume()
 
-    def test_fit_returns_ivim_fit_result(self, synthetic_volume: dict) -> None:
-        """Bayesian fitting returns a standard IVIMFitResult."""
-        from osipy.ivim.fitting.estimators import IVIMFitResult
-
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
-
-        result = fit_ivim(
-            signal=synthetic_volume["signal"],
-            b_values=synthetic_volume["b_values"],
-            mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
-        )
-
-        assert isinstance(result, IVIMFitResult)
-        assert result.d_map is not None
-        assert result.d_star_map is not None
-        assert result.f_map is not None
-
     def test_parameter_map_units(self, synthetic_volume: dict) -> None:
         """Parameter maps have correct OSIPI-compliant units."""
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
-
         result = fit_ivim(
             signal=synthetic_volume["signal"],
             b_values=synthetic_volume["b_values"],
             mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
+            fitting=BayesianFittingConfig(compute_uncertainty=False),
         )
 
         assert result.d_map.units == "mm^2/s"
@@ -110,14 +90,11 @@ class TestBayesianIVIMFitting:
 
     def test_fitting_accuracy(self, synthetic_volume: dict) -> None:
         """Bayesian MAP fitting recovers parameters within tolerance."""
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
-
         result = fit_ivim(
             signal=synthetic_volume["signal"],
             b_values=synthetic_volume["b_values"],
             mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
+            fitting=BayesianFittingConfig(compute_uncertainty=False),
         )
 
         # quality_mask may be expanded to 3D; squeeze to match 2D input
@@ -137,14 +114,11 @@ class TestBayesianIVIMFitting:
 
     def test_quality_mask(self, synthetic_volume: dict) -> None:
         """Quality mask is produced and has correct shape."""
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
-
         result = fit_ivim(
             signal=synthetic_volume["signal"],
             b_values=synthetic_volume["b_values"],
             mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
+            fitting=BayesianFittingConfig(compute_uncertainty=False),
         )
 
         assert result.quality_mask is not None
@@ -160,16 +134,16 @@ class TestBayesianIVIMFitting:
             fit_ivim(
                 signal=synthetic_volume["signal"],
                 b_values=wrong_b,
-                method=FittingMethod.BAYESIAN,
+                fitting="bayesian",
             )
 
     def test_default_bayesian_params(self, synthetic_volume: dict) -> None:
-        """Bayesian fitting works with default params (no bayesian_params)."""
+        """Bayesian fitting works with the default options."""
         result = fit_ivim(
             signal=synthetic_volume["signal"],
             b_values=synthetic_volume["b_values"],
             mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
+            fitting="bayesian",
         )
 
         assert result.d_map is not None
@@ -182,31 +156,17 @@ class TestBayesianUncertainty:
     def synthetic_volume(self) -> dict:
         return _make_synthetic_volume()
 
-    def test_uncertainty_maps_present(self, synthetic_volume: dict) -> None:
-        """When compute_uncertainty=True, std maps appear."""
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": True})
-
-        result = fit_ivim(
-            signal=synthetic_volume["signal"],
-            b_values=synthetic_volume["b_values"],
-            mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
-        )
-
-        assert result.d_map is not None
-
     def test_uncertainty_maps_have_correct_units(self, synthetic_volume: dict) -> None:
         """Uncertainty maps should share units with their base parameters."""
-        fitter_func = get_ivim_fitter("bayesian")
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": True})
+        method = IVIM_FITTING_METHODS.create(
+            BayesianFittingConfig(compute_uncertainty=True)
+        )
 
-        param_maps = fitter_func(
+        param_maps = method.fit(
             synthetic_volume["signal"],
             synthetic_volume["b_values"],
+            IVIM_MODELS.create("biexponential"),
             synthetic_volume["mask"],
-            params,
-            False,
         )
 
         if "D_std" in param_maps:
@@ -216,15 +176,15 @@ class TestBayesianUncertainty:
 
     def test_uncertainty_values_positive(self, synthetic_volume: dict) -> None:
         """Uncertainty std values should be non-negative."""
-        fitter_func = get_ivim_fitter("bayesian")
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": True})
+        method = IVIM_FITTING_METHODS.create(
+            BayesianFittingConfig(compute_uncertainty=True)
+        )
 
-        param_maps = fitter_func(
+        param_maps = method.fit(
             synthetic_volume["signal"],
             synthetic_volume["b_values"],
+            IVIM_MODELS.create("biexponential"),
             synthetic_volume["mask"],
-            params,
-            False,
         )
 
         for key, pmap in param_maps.items():
@@ -233,15 +193,15 @@ class TestBayesianUncertainty:
 
     def test_no_uncertainty_when_disabled(self, synthetic_volume: dict) -> None:
         """When compute_uncertainty=False, no std maps appear."""
-        fitter_func = get_ivim_fitter("bayesian")
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
+        method = IVIM_FITTING_METHODS.create(
+            BayesianFittingConfig(compute_uncertainty=False)
+        )
 
-        param_maps = fitter_func(
+        param_maps = method.fit(
             synthetic_volume["signal"],
             synthetic_volume["b_values"],
+            IVIM_MODELS.create("biexponential"),
             synthetic_volume["mask"],
-            params,
-            False,
         )
 
         std_keys = [k for k in param_maps if k.endswith("_std")]
@@ -257,14 +217,11 @@ class TestTwoStageFitter:
 
     def test_d_star_not_stuck_at_10x_d(self, synthetic_volume: dict) -> None:
         """D* values should NOT be exactly 10x D after two-stage fitting."""
-        params = IVIMFitParams(bayesian_params={"compute_uncertainty": False})
-
         result = fit_ivim(
             signal=synthetic_volume["signal"],
             b_values=synthetic_volume["b_values"],
             mask=synthetic_volume["mask"],
-            method=FittingMethod.BAYESIAN,
-            params=params,
+            fitting=BayesianFittingConfig(compute_uncertainty=False),
         )
 
         qmask = np.squeeze(result.quality_mask)
@@ -280,9 +237,7 @@ class TestTwoStageFitter:
 
     def test_empirical_priors_computed(self) -> None:
         """_compute_empirical_priors returns valid per-parameter stds."""
-        from osipy.ivim.fitting.bayesian_ivim import TwoStageBayesianIVIMFitter
-
-        fitter = TwoStageBayesianIVIMFitter()
+        fitter = BayesianIVIMFitting()
         xp = np
 
         n_params = 4
@@ -325,19 +280,13 @@ class TestTwoStageFitter:
     def test_prior_scale_parameter(self, synthetic_volume: dict) -> None:
         """Different prior_scale values run without error."""
         for scale in [0.5, 1.5, 3.0]:
-            params = IVIMFitParams(
-                bayesian_params={
-                    "compute_uncertainty": False,
-                    "prior_scale": scale,
-                }
-            )
-
             result = fit_ivim(
                 signal=synthetic_volume["signal"],
                 b_values=synthetic_volume["b_values"],
                 mask=synthetic_volume["mask"],
-                method=FittingMethod.BAYESIAN,
-                params=params,
+                fitting=BayesianFittingConfig(
+                    compute_uncertainty=False, prior_scale=scale
+                ),
             )
 
             assert result.d_map is not None

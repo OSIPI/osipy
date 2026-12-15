@@ -2,7 +2,7 @@
 
 ## Data Loading
 
-- [Load Perfusion Data](load-perfusion-data.md) — Load NIfTI, DICOM, or BIDS data with vendor-specific metadata extraction.
+- [Load Perfusion Data](load-perfusion-data.md) — Load NIfTI, DICOM, or BIDS data.
 
 ## AIF Selection
 
@@ -30,7 +30,8 @@
 
 ## Extension
 
-- [Add PK Model](add-pharmacokinetic-model.md) — Implement a custom pharmacokinetic model for DCE-MRI.
-- [Add ASL Model](add-asl-quantification-model.md) — Add a custom labeling scheme or quantification model.
-- [Add Deconvolution Method](add-deconvolution-method.md) — Implement a custom DSC deconvolution algorithm.
-- [Add BBB ASL Model](add-bbb-asl-model.md) — Implement BBB water exchange measurement with multi-echo ASL.
+- [Add DCE Component](add-pharmacokinetic-model.md) — Add a pharmacokinetic model, a T1 mapping method, a concentration model, a population AIF, an AIF detector, or an AIF source.
+- [Add ASL Component](add-asl-quantification-model.md) — Add a quantification method, an M0 calibration method, a difference method, or a labeling scheme.
+- [Add IVIM Component](add-ivim-component.md) — Add a signal model or a fitting method.
+- [Add DSC Component](add-dsc-component.md) — Add a DSC deconvolution, leakage correction or normalization method.
+- [Add Fitter](add-fitter.md) — Register a custom fitter with a config model.

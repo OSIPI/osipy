@@ -15,7 +15,23 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from osipy.common.aif.population import ParkerAIF
 from osipy.common.parameter_map import ParameterMap
+from osipy.common.types import DCEAcquisitionParams
+from osipy.dce.concentration import signal_to_concentration
+from osipy.dce.fitting import fit_model
+from osipy.dce.t1_mapping import compute_t1_map
+
+
+def _fit_subset(data: dict, model: str, concentration):
+    """Fit the curves of a small region (for speed) with the Parker AIF."""
+    return fit_model(
+        model,
+        concentration=concentration,
+        aif=ParkerAIF().get_concentration(data["time"]),
+        time=data["time"],
+        mask=data["mask"][:4, :4, :2],
+    )
 
 
 class TestDCEPipelineIntegration:
@@ -58,9 +74,7 @@ class TestDCEPipelineIntegration:
         vp_true = np.random.uniform(0.01, 0.1, (nx, ny, nz))
 
         # Simple Parker AIF approximation
-        from osipy.common.aif.population import parker_aif_curve
-
-        aif = parker_aif_curve(time)
+        aif = ParkerAIF().get_concentration(time)
 
         # Generate signal using Extended Tofts model approximation
         dce_signal = np.zeros((nx, ny, nz, n_timepoints))
@@ -112,9 +126,7 @@ class TestDCEPipelineIntegration:
 
     def test_t1_mapping_from_vfa(self, synthetic_dce_data: dict) -> None:
         """Test T1 mapping from VFA data."""
-        from osipy.dce.t1_mapping import compute_t1_vfa
-
-        result = compute_t1_vfa(
+        result = compute_t1_map(
             signal=synthetic_dce_data["vfa_data"],
             flip_angles=synthetic_dce_data["flip_angles"],
             tr=synthetic_dce_data["tr"],
@@ -134,9 +146,6 @@ class TestDCEPipelineIntegration:
 
     def test_signal_to_concentration(self, synthetic_dce_data: dict) -> None:
         """Test signal to concentration conversion."""
-        from osipy.common.types import DCEAcquisitionParams
-        from osipy.dce.concentration import signal_to_concentration
-
         # Create T1 parameter map (3D, no newaxis needed)
         t1_map = ParameterMap(
             name="T1",
@@ -165,8 +174,6 @@ class TestDCEPipelineIntegration:
 
     def test_parker_aif_generation(self) -> None:
         """Test Parker AIF generation."""
-        from osipy.common.aif.population import ParkerAIF
-
         time = np.linspace(0, 360, 60)
 
         aif = ParkerAIF()
@@ -180,61 +187,24 @@ class TestDCEPipelineIntegration:
         assert peak_idx > 0, "Peak should not be at t=0"
         assert peak_idx < len(time) - 1, "Peak should not be at end"
 
-    def test_tofts_model_fitting(self, synthetic_dce_data: dict) -> None:
-        """Test Tofts model fitting."""
-        from osipy.common.aif.population import ParkerAIF
-        from osipy.dce.fitting import fit_model
-
-        # Use a small subset for speed
-        concentration = synthetic_dce_data["dce_signal"][:4, :4, :2, :]
-        mask = synthetic_dce_data["mask"][:4, :4, :2]
-
-        aif = ParkerAIF()
-        aif_values = aif.get_concentration(synthetic_dce_data["time"])
-
-        result = fit_model(
-            "tofts",
-            concentration=concentration,
-            aif=aif_values,
-            time=synthetic_dce_data["time"],
-            mask=mask,
-        )
-
-        assert result is not None
-        assert "Ktrans" in result.parameter_maps
-
-    def test_extended_tofts_model_fitting(self, synthetic_dce_data: dict) -> None:
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [("extended_tofts", {"Ktrans", "vp"})],
+        ids=["extended_tofts"],
+    )
+    def test_model_fitting(
+        self, synthetic_dce_data: dict, model: str, expected: set[str]
+    ) -> None:
         """Test Extended Tofts model fitting."""
-        from osipy.common.aif.population import ParkerAIF
-        from osipy.dce.fitting import fit_model
-
         # Use a small subset for speed
         concentration = synthetic_dce_data["dce_signal"][:4, :4, :2, :]
-        mask = synthetic_dce_data["mask"][:4, :4, :2]
-
-        aif = ParkerAIF()
-        aif_values = aif.get_concentration(synthetic_dce_data["time"])
-
-        result = fit_model(
-            "extended_tofts",
-            concentration=concentration,
-            aif=aif_values,
-            time=synthetic_dce_data["time"],
-            mask=mask,
-        )
+        result = _fit_subset(synthetic_dce_data, model, concentration)
 
         assert result is not None
-        assert "Ktrans" in result.parameter_maps
-        assert "vp" in result.parameter_maps
+        assert expected <= set(result.parameter_maps)
 
     def test_full_dce_pipeline(self, synthetic_dce_data: dict) -> None:
         """Test complete DCE pipeline end-to-end."""
-        from osipy.common.aif.population import ParkerAIF
-        from osipy.common.types import DCEAcquisitionParams
-        from osipy.dce.concentration import signal_to_concentration
-        from osipy.dce.fitting import fit_model
-        from osipy.dce.t1_mapping import compute_t1_vfa
-
         # Use smaller subset for integration test speed
         nx, ny, nz = 4, 4, 2
 
@@ -243,7 +213,7 @@ class TestDCEPipelineIntegration:
         mask = synthetic_dce_data["mask"][:nx, :ny, :nz]
 
         # Step 1: T1 mapping
-        t1_result = compute_t1_vfa(
+        t1_result = compute_t1_map(
             signal=vfa_data,
             flip_angles=synthetic_dce_data["flip_angles"],
             tr=synthetic_dce_data["tr"],
@@ -277,39 +247,19 @@ class TestDCEPipelineIntegration:
         )
 
         # Step 4: Model fitting
-        result = fit_model(
-            "tofts",
-            concentration=concentration,
-            aif=aif_values,
-            time=synthetic_dce_data["time"],
-            mask=mask,
-        )
+        result = _fit_subset(synthetic_dce_data, "tofts", concentration)
 
         assert result is not None, "Model fitting failed"
         assert "Ktrans" in result.parameter_maps
 
     def test_quality_mask_generation(self, synthetic_dce_data: dict) -> None:
         """Test that quality mask is generated for failed fits."""
-        from osipy.common.aif.population import ParkerAIF
-        from osipy.dce.fitting import fit_model
-
         # Create data with some problematic voxels
         concentration = synthetic_dce_data["dce_signal"][:4, :4, :2, :].copy()
         concentration[0, 0, 0, :] = 0  # Zero signal
         concentration[1, 1, 0, :] = np.nan  # NaN values
 
-        mask = synthetic_dce_data["mask"][:4, :4, :2]
-
-        aif = ParkerAIF()
-        aif_values = aif.get_concentration(synthetic_dce_data["time"])
-
-        result = fit_model(
-            "tofts",
-            concentration=concentration,
-            aif=aif_values,
-            time=synthetic_dce_data["time"],
-            mask=mask,
-        )
+        result = _fit_subset(synthetic_dce_data, "tofts", concentration)
 
         # Should handle bad voxels gracefully
         assert result is not None

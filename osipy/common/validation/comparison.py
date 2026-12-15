@@ -13,9 +13,9 @@ QIBA DCE Profile v2.0
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -24,6 +24,7 @@ from osipy.common.parameter_map import ParameterMap
 from osipy.common.validation.report import ValidationReport
 
 if TYPE_CHECKING:
+    from nibabel.spatialimages import SpatialImage
     from numpy.typing import NDArray
 
 
@@ -74,12 +75,7 @@ class DROData:
     name: str
     parameters: dict[str, NDArray[np.floating[Any]]]
     mask: NDArray[np.bool_] | None = None
-    metadata: dict[str, Any] = None  # type: ignore
-
-    def __post_init__(self) -> None:
-        """Initialize mutable defaults."""
-        if self.metadata is None:
-            self.metadata = {}
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 def load_dro(
@@ -110,13 +106,10 @@ def load_dro(
         msg = f"DRO path not found: {dro_path}"
         raise DataValidationError(msg)
 
-    # Load based on type
-    if dro_type == "osipi":
+    # Load based on type. QIBA DROs use the OSIPI file layout.
+    if dro_type in ("osipi", "qiba"):
         return _load_osipi_dro(dro_path)
-    elif dro_type == "qiba":
-        return _load_qiba_dro(dro_path)
-    else:
-        return _load_custom_dro(dro_path)
+    return _load_custom_dro(dro_path)
 
 
 def _load_osipi_dro(dro_path: Path) -> DROData:
@@ -141,13 +134,13 @@ def _load_osipi_dro(dro_path: Path) -> DROData:
     for param, pattern in param_patterns.items():
         matches = list(dro_path.glob(pattern))
         if matches:
-            img = nib.load(matches[0])
+            img = cast("SpatialImage", nib.load(matches[0]))
             parameters[param] = np.asarray(img.get_fdata())
 
     # Look for mask
     mask_files = list(dro_path.glob("*mask*.nii*"))
     if mask_files:
-        mask_img = nib.load(mask_files[0])
+        mask_img = cast("SpatialImage", nib.load(mask_files[0]))
         mask = np.asarray(mask_img.get_fdata()) > 0
 
     # Look for metadata
@@ -162,12 +155,6 @@ def _load_osipi_dro(dro_path: Path) -> DROData:
         mask=mask,
         metadata=metadata,
     )
-
-
-def _load_qiba_dro(dro_path: Path) -> DROData:
-    """Load QIBA-format DRO data."""
-    # QIBA DROs use similar format to OSIPI
-    return _load_osipi_dro(dro_path)
 
 
 def _load_custom_dro(dro_path: Path) -> DROData:
@@ -397,7 +384,7 @@ def create_synthetic_dro(
 
     return DROData(
         name=f"synthetic_{modality}_dro",
-        parameters=parameters,
+        parameters=parameters,  # ty: ignore[invalid-argument-type]
         mask=mask,
         metadata={"modality": modality, "noise_level": noise_level},
     )

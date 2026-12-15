@@ -132,7 +132,7 @@ OSIPI specifies time units for each context:
 |---------|------|---------|
 | Time arrays (all modalities) | seconds | `time = np.linspace(0, 300, 60)` |
 | DCE models (internal) | minutes | Ktrans in min⁻¹ |
-| ASL (PLD, τ, T1) | milliseconds | `pld=1800.0`, `label_duration=1800.0` |
+| ASL (PLD, τ, T1) | milliseconds | `pld=1800.0`, `labeling_duration=1800.0` |
 | DSC (TE, TR in params) | milliseconds | `te=30.0`, `tr=1500.0` |
 
 osipy handles conversions automatically:

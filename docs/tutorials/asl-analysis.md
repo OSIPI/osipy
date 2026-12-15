@@ -8,7 +8,7 @@ Quantify Cerebral Blood Flow (CBF) from Arterial Spin Labeling (ASL) MRI data: l
 - ASL data with known acquisition parameters
 - M0 calibration scan (recommended)
 
-**Using the CLI?** Generate a config with `osipy --dump-defaults asl > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The M0 calibration, label/control difference, and quantification mode are each selectable config blocks — set `quantification.mode: multi_pld` to estimate both CBF and arterial transit time (ATT) from a multi-PLD acquisition. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
+**Using the CLI?** Generate a config with `osipy --dump-defaults asl > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The `acquisition` block holds the labeling scheme and the timing of the data. The M0 calibration, the label/control difference, and the quantification method are each selectable config blocks. For a multi-PLD acquisition, give `acquisition.pld` as a list and set `quantification.method: multi_pld` to estimate CBF and arterial transit time (ATT). See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
 
 ## Background
 
@@ -86,26 +86,30 @@ For theory details, see [Understanding ASL Physics](../explanation/asl-physics.m
     The difference should be **Control - Label** (positive ΔM indicates perfusion).
     If your ΔM values are predominantly negative, swap the order.
 
-## Step 3: Configure Labeling Scheme
+## Step 3: Configure the acquisition and the quantification method
 
 !!! example "Configure pCASL acquisition parameters"
 
     ```python
-    from osipy.asl import ASLQuantificationParams, LabelingScheme
+    from osipy.asl import ASLAcquisitionParams, LabelingType, SinglePLDConfig
 
-    # Configure pCASL (pseudo-continuous ASL) quantification parameters
-    quant_params = ASLQuantificationParams(
-        labeling_scheme=LabelingScheme.PCASL,
-        label_duration=1800.0,        # ms
+    # Acquisition parameters: values that the scan fixes
+    acquisition = ASLAcquisitionParams(
+        labeling_type=LabelingType.PCASL,
+        labeling_duration=1800.0,        # ms
         pld=1800.0,                   # ms
+    )
+
+    # Quantification method and its assumed constants
+    quant_config = SinglePLDConfig(
         labeling_efficiency=0.85,
         t1_blood=1650.0,              # ms at 3T
         partition_coefficient=0.9,    # λ (ml/g)
     )
 
-    print(f"Labeling type: {quant_params.labeling_scheme.value}")
-    print(f"τ = {quant_params.label_duration} ms")
-    print(f"PLD = {quant_params.pld} ms")
+    print(f"Labeling type: {acquisition.labeling_type.value}")
+    print(f"τ = {acquisition.labeling_duration} ms")
+    print(f"PLD = {acquisition.pld} ms")
     ```
 
 ### Labeling Type Parameters
@@ -114,7 +118,8 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
 
 | Parameter | PASL | CASL | pCASL |
 |-----------|------|------|-------|
-| labeling_duration | TI₁ | τ | τ |
+| labeling_duration | not used | τ | τ |
+| bolus_duration | TI₁ | not used | not used |
 | labeling_efficiency | 0.95-0.98 | 0.68-0.73 | 0.80-0.90 |
 | Typical PLD | 0.8-1.2 s | 1.5-2.0 s | 1.5-2.0 s |
 
@@ -125,21 +130,22 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     The M0 image provides the equilibrium magnetization needed for absolute CBF quantification:
 
     ```python
-    from osipy.asl import M0CalibrationParams
+    from osipy.asl import VoxelwiseM0Config
 
     # Apply M0 calibration
     # M0 should have long TR (>5s) for full relaxation
-    m0_params = M0CalibrationParams(
-        method="voxelwise",
+    m0_config = VoxelwiseM0Config(
         t1_tissue=1330.0,       # T1 of gray matter (ms)
         tr_m0=6000.0,           # TR of M0 scan (ms)
     )
 
-    # apply_m0_calibration takes (asl_data, m0_image, params) and returns a tuple
+    # apply_m0_calibration takes (asl_data, m0_image, method) and returns a tuple.
+    # The method is a registry name ("single", "voxelwise", "reference_region")
+    # or the config of a method.
     calibrated_data, m0_corrected = osipy.apply_m0_calibration(
         asl_data=delta_m,
         m0_image=m0_dataset.data,
-        params=m0_params,
+        method=m0_config,
     )
 
     # Create brain mask from corrected M0
@@ -169,7 +175,8 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     cbf_result = osipy.quantify_cbf(
         delta_m=delta_m,
         m0=m0_corrected,
-        params=quant_params,
+        acquisition=acquisition,
+        method=quant_config,
         mask=brain_mask,
     )
 
@@ -215,23 +222,25 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
     multi_pld_data = osipy.load_nifti("asl_multi_pld.nii.gz")
 
     # Quantify CBF and ATT
-    from osipy.asl.quantification import MultiPLDParams, quantify_multi_pld
+    from osipy.asl import MultiPLDConfig
 
-    multi_pld_params = MultiPLDParams(
-        plds=plds,
-        labeling_scheme=LabelingScheme.PCASL,
-        labeling_efficiency=0.85,
-        label_duration=1800.0,  # ms
+    # The acquisition gives one PLD for each volume
+    multi_pld_acquisition = ASLAcquisitionParams(
+        labeling_type=LabelingType.PCASL,
+        pld=plds,
+        labeling_duration=1800.0,  # ms
     )
 
-    result = quantify_multi_pld(
+    result = osipy.quantify_cbf(
         delta_m=multi_pld_data.data,
         m0=m0_corrected,
-        params=multi_pld_params,
+        acquisition=multi_pld_acquisition,
+        method=MultiPLDConfig(labeling_efficiency=0.85),
         mask=brain_mask,
     )
 
-    # result is a MultiPLDResult object with ParameterMap attributes
+    # result is an ASLQuantificationResult object. The multi-PLD method
+    # also sets att_map and r_squared.
     cbf_map = result.cbf_map.values
     att_map = result.att_map.values
     r_squared = result.r_squared
@@ -347,10 +356,10 @@ Save results in BIDS format:
         subject_id="01",
         session_id="01",
         metadata={
-            "labeling_type": quant_params.labeling_scheme.value,
-            "label_duration": quant_params.label_duration,
-            "pld": quant_params.pld,
-            "labeling_efficiency": quant_params.labeling_efficiency,
+            "labeling_type": acquisition.labeling_type.value,
+            "labeling_duration": acquisition.labeling_duration,
+            "pld": acquisition.pld,
+            "labeling_efficiency": quant_config.labeling_efficiency,
         },
     )
 
@@ -364,7 +373,7 @@ Save results in BIDS format:
     ```python
     import numpy as np
     import osipy
-    from osipy.asl import ASLQuantificationParams, LabelingScheme, M0CalibrationParams
+    from osipy.asl import ASLAcquisitionParams, LabelingType, SinglePLDConfig
 
     # 1. Load data (returns PerfusionDataset)
     asl_dataset = osipy.load_nifti("asl_data.nii.gz")
@@ -376,11 +385,13 @@ Save results in BIDS format:
     label_images = asl_dataset.data[..., 1::2]
     delta_m = np.mean(control_images - label_images, axis=-1)
 
-    # 3. Configure quantification parameters
-    quant_params = ASLQuantificationParams(
-        labeling_scheme=LabelingScheme.PCASL,
-        label_duration=1800.0,      # ms
+    # 3. Configure the acquisition and the quantification method
+    acquisition = ASLAcquisitionParams(
+        labeling_type=LabelingType.PCASL,
+        labeling_duration=1800.0,      # ms
         pld=1800.0,                 # ms
+    )
+    quant_config = SinglePLDConfig(
         labeling_efficiency=0.85,
         t1_blood=1650.0,            # ms at 3T
         partition_coefficient=0.9,
@@ -391,7 +402,9 @@ Save results in BIDS format:
     brain_mask = m0_corrected > np.percentile(m0_corrected[m0_corrected > 0], 10)
 
     # 5. Quantify CBF
-    cbf_result = osipy.quantify_cbf(delta_m, m0_corrected, quant_params, mask=brain_mask)
+    cbf_result = osipy.quantify_cbf(
+        delta_m, m0_corrected, acquisition, quant_config, mask=brain_mask
+    )
     cbf_map = cbf_result.cbf_map.values
 
     # 6. Export (export_bids expects dict[str, ParameterMap])

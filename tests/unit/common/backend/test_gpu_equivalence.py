@@ -125,17 +125,17 @@ class TestASLQuantificationEquivalence:
     def test_pcasl_quantification_equivalence(self) -> None:
         """GPU pCASL CBF quantification should match CPU."""
         cp = pytest.importorskip("cupy")
-        from osipy.asl.quantification.cbf import (
-            ASLQuantificationParams,
-            _quantify_pcasl,
-        )
+        from osipy.asl import QUANTIFICATION_METHODS, ASLAcquisitionParams
 
         delta_m = np.random.rand(8, 8, 4) * 100
         m0 = np.full((8, 8, 4), 1000.0)
-        params = ASLQuantificationParams()
+        method = QUANTIFICATION_METHODS.create("single_pld")
+        acquisition = ASLAcquisitionParams(labeling_type="pcasl")
 
-        cpu_result = _quantify_pcasl(delta_m, m0, params)
-        gpu_result = _quantify_pcasl(cp.asarray(delta_m), cp.asarray(m0), params)
+        cpu_result = method.compute_cbf(delta_m, m0, acquisition)
+        gpu_result = method.compute_cbf(
+            cp.asarray(delta_m), cp.asarray(m0), acquisition
+        )
 
         np.testing.assert_array_almost_equal(
             cpu_result, cp.asnumpy(gpu_result), decimal=4
@@ -144,45 +144,20 @@ class TestASLQuantificationEquivalence:
     def test_pasl_quantification_equivalence(self) -> None:
         """GPU PASL CBF quantification should match CPU."""
         cp = pytest.importorskip("cupy")
-        from osipy.asl.labeling import LabelingScheme
-        from osipy.asl.quantification.cbf import ASLQuantificationParams, _quantify_pasl
+        from osipy.asl import QUANTIFICATION_METHODS, ASLAcquisitionParams
 
         delta_m = np.random.rand(8, 8, 4) * 100
         m0 = np.full((8, 8, 4), 1000.0)
-        params = ASLQuantificationParams(labeling_scheme=LabelingScheme.PASL)
+        method = QUANTIFICATION_METHODS.create("single_pld")
+        acquisition = ASLAcquisitionParams(labeling_type="pasl")
 
-        cpu_result = _quantify_pasl(delta_m, m0, params)
-        gpu_result = _quantify_pasl(cp.asarray(delta_m), cp.asarray(m0), params)
+        cpu_result = method.compute_cbf(delta_m, m0, acquisition)
+        gpu_result = method.compute_cbf(
+            cp.asarray(delta_m), cp.asarray(m0), acquisition
+        )
 
         np.testing.assert_array_almost_equal(
             cpu_result, cp.asnumpy(gpu_result), decimal=4
-        )
-
-
-class TestBatchProcessorEquivalence:
-    """Test GPU batch processing matches CPU."""
-
-    def test_batch_processor_equivalence(self) -> None:
-        """GPU batch processing should match CPU results."""
-        cp = pytest.importorskip("cupy")
-        from osipy.common.backend.batch import BatchProcessor
-
-        data = np.random.randn(1000, 10).astype(np.float64)
-
-        def compute(x: np.ndarray) -> np.ndarray:
-            xp = cp.get_array_module(x) if hasattr(cp, "get_array_module") else np
-            return xp.sin(x) + xp.cos(x) * 2
-
-        # CPU processing
-        cpu_processor = BatchProcessor(batch_size=100, use_gpu=False)
-        cpu_result = cpu_processor.map(data, compute)
-
-        # GPU processing
-        gpu_processor = BatchProcessor(batch_size=100, use_gpu=True)
-        gpu_result = gpu_processor.map(data, compute)
-
-        np.testing.assert_array_almost_equal(
-            cpu_result.data, gpu_result.data, decimal=10
         )
 
 

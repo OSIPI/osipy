@@ -76,3 +76,6 @@ site/
 # Local-only pipeline verification helper (machine-specific data paths)
 scripts/verify_local_pipelines.sh
 CLAUDE.local.md
+
+# Baseline of the golden-output regression test (captured on demand)
+tests/regression/baseline/

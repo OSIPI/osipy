@@ -8,13 +8,13 @@ One file, one decorator, done. Here's a complete DCE pharmacokinetic model:
 """My custom pharmacokinetic model."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
 from osipy.common.convolution import convolve_aif
 from osipy.dce.models.base import BasePerfusionModel, ModelParameters
-from osipy.dce.models.registry import register_model
+from osipy.dce.models.registry import DCE_MODELS
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -22,32 +22,18 @@ if TYPE_CHECKING:
 
 @dataclass
 class MyModelParams(ModelParameters):
-    ktrans: float = 0.1
+    Ktrans: float = 0.1
     ve: float = 0.2
 
 
-@register_model("my_model")
+@DCE_MODELS.register("my_model")
 class MyModel(BasePerfusionModel[MyModelParams]):
-
-    @property
-    def name(self) -> str:
-        return "My Custom Model"
-
-    @property
-    def parameters(self) -> list[str]:
-        return ["Ktrans", "ve"]
-
-    @property
-    def parameter_units(self) -> dict[str, str]:
-        return {"Ktrans": "1/min", "ve": "fraction"}
-
-    @property
-    def reference(self) -> str:
-        return "Author et al. (2025). Journal Name."
-
-    @property
-    def time_unit(self) -> str:
-        return "minutes"
+    params_class = MyModelParams
+    name = "My Custom Model"
+    reference = "Author et al. (2025). Journal Name."
+    time_unit = "minutes"
+    parameters: ClassVar[list[str]] = ["Ktrans", "ve"]
+    parameter_units: ClassVar[dict[str, str]] = {"Ktrans": "1/min", "ve": "fraction"}
 
     def _predict(self, t, aif, params, xp):
         ktrans = params[0]  # scalar OR (n_voxels,) — broadcasting handles both
@@ -64,16 +50,18 @@ class MyModel(BasePerfusionModel[MyModelParams]):
         return {"Ktrans": (0.0, 5.0), "ve": (0.001, 1.0)}
 
     def get_initial_guess(self, ct, aif, t):
-        return MyModelParams(ktrans=0.1, ve=0.2)
+        return MyModelParams(Ktrans=0.1, ve=0.2)
 ```
 
 That's it. Your model works for single voxels, batch fitting, and GPU — automatically.
 
 ```python
 from osipy.dce.fitting import fit_model
+from osipy.pipeline import DCEPipelineConfig
 import osipy.dce.models.my_model  # triggers registration
 
 result = fit_model("my_model", concentration, aif, time)
+config = DCEPipelineConfig(model="my_model")  # the pipeline accepts the model too
 ```
 
 ### How it works
@@ -95,9 +83,11 @@ You only implement `_predict()`. The base class provides everything else:
 
 ### More how-to guides
 
-- [Add an ASL Model](how-to/add-asl-quantification-model.md)
-- [Add a Deconvolution Method](how-to/add-deconvolution-method.md)
-- [Add a BBB ASL Model](how-to/add-bbb-asl-model.md)
+- [Add a DCE Component](how-to/add-pharmacokinetic-model.md) (pharmacokinetic model, T1 mapping method, concentration model, population AIF, AIF detector, AIF source)
+- [Add an ASL Component](how-to/add-asl-quantification-model.md)
+- [Add an IVIM Component](how-to/add-ivim-component.md) (signal model, fitting method)
+- [Add a DSC Component](how-to/add-dsc-component.md)
+- [Add a Fitter](how-to/add-fitter.md)
 
 ## Key Conventions
 
@@ -185,9 +175,38 @@ pip install -e ".[dev]"
 ### Code quality
 
 ```bash
-ruff check .          # Lint
-mypy osipy            # Type check
+pre-commit run -a     # Lint, format, and type check, as CI does
+ruff check .          # Lint only
+ty check              # Type check only
 ```
+
+The type checker is [ty](https://docs.astral.sh/ty/). The pre-commit hook runs it in an isolated environment, thus it does not change `uv.lock` or your virtual environment.
+
+### Scope of a pull request
+
+A pull request does one thing: one bug fix, one feature, or one refactor.
+
+- Do not include refactors, renames, or style changes that the change does not need.
+- Do not change a public signature, a default value, or a config shape outside the stated scope.
+- Ask a maintainer before you change a public signature, a default value, a bound or tolerance, or the numbers that a method gives for the same input.
+- If you find a defect that is not in the scope, report it in the description or open an issue.
+
+### Show that results are identical
+
+If your change must not change results (a refactor, a rename, a performance change), show it with the golden-output regression test:
+
+```bash
+python -m tests.regression.capture --ref main   # baseline from the base of the pull request
+pytest tests/regression                         # compare your branch with the baseline
+```
+
+Add `--backend gpu` to the capture command to make a GPU baseline. The CPU comparison is bitwise.
+The capture script reads the `osipy` package of the ref with `git archive`, thus your branch and your working tree do not change.
+The baseline goes to `tests/regression/baseline/`, which git ignores. Do not commit it.
+Without a baseline, the regression tests are skipped. Capture a new baseline when the base changes.
+State the result in the description of the pull request.
+
+The full rules and the checklist to add a component are in `AGENTS.md` at the root of the repository ("Scope of a Change" and "Checklist: add a component").
 
 ### Docstrings
 

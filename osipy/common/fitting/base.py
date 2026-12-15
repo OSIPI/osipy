@@ -11,11 +11,11 @@ to implement ``fit_batch()``.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
-import threading
-from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from abc import abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -24,9 +24,12 @@ from osipy.common.backend.array_module import get_array_module, to_gpu, to_numpy
 from osipy.common.backend.config import (
     get_backend,
     get_gpu_batch_size,
-    is_gpu_available,
+    use_gpu,
+    working_dtype,
 )
 from osipy.common.fitting.batch import create_empty_maps, create_parameter_maps
+from osipy.common.models.base import BaseComponent
+from osipy.common.models.fittable import _move_to_device
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -38,10 +41,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class BaseFitter(ABC):
+class BaseFitter(BaseComponent):
     """Abstract base class for model fitting algorithms.
 
-    Subclasses implement ``fit_batch()`` for the core optimization.
+    Subclasses implement ``fit_batch()`` for the core optimization, and
+    the ``name`` and ``reference`` properties of ``BaseComponent``.
     ``fit_image()`` is a concrete method that handles image-level
     boilerplate (masking, chunking, GPU, ParameterMap assembly).
     """
@@ -121,7 +125,10 @@ class BaseFitter(ABC):
         Returns
         -------
         dict[str, ParameterMap]
-            Mapping of parameter names to ParameterMap objects.
+            Mapping of parameter names to ParameterMap objects. The mapping
+            also contains the key ``"r_squared"`` with the R² map. A subclass
+            that overrides this method must keep that key: ``dce.fit_model``
+            raises ``FittingError`` if it is absent.
         """
         nx, ny, nz, _nt = data.shape
 
@@ -134,119 +141,133 @@ class BaseFitter(ABC):
 
         if n_voxels == 0:
             logger.warning("No voxels in mask to fit")
-            return create_empty_maps(model, (nx, ny, nz))
+            return create_empty_maps(
+                model, (nx, ny, nz), fitting_method=self.fitting_method_name
+            )
 
-        # Determine device
-        use_gpu = is_gpu_available() and not get_backend().force_cpu
+        on_gpu = use_gpu()
         logger.info(
             "Fitting %d voxels using %s (%s)",
             n_voxels,
-            "GPU" if use_gpu else "CPU",
+            "GPU" if on_gpu else "CPU",
             self.fitting_method_name,
         )
 
-        # Extract masked voxel data: (nt, n_voxels)
-        observed_masked = data[mask].T
-
-        # Transfer to GPU once (not per-chunk)
-        if use_gpu:
-            observed_masked = to_gpu(observed_masked)
-
-        xp = get_array_module(observed_masked)
-
-        # Resolve working dtype for GPU float32 precision
-        config = get_backend()
-        if use_gpu and config.gpu_dtype == "float32":
-            working_dtype = xp.float32
-        else:
-            working_dtype = xp.float64
-        observed_masked = observed_masked.astype(working_dtype)
-
-        # Ensure model's stored arrays live on the same device as observed data
-        if hasattr(model, "ensure_device"):
-            model.ensure_device(xp)
-
-        n_params = len(model.parameters)
-
-        # Initialize output arrays on the same device
-        fitted_params = xp.zeros((n_params, n_voxels), dtype=working_dtype)
-        r2_values = xp.zeros(n_voxels, dtype=working_dtype)
-        converged = xp.zeros(n_voxels, dtype=bool)
-
-        # Select chunk size: use GPU thread capacity when on GPU
-        if use_gpu:
-            gpu_threads = get_gpu_batch_size()
-            effective_chunk_size = gpu_threads if gpu_threads > 0 else self.chunk_size
-        else:
-            effective_chunk_size = self.chunk_size
-
-        # Process in chunks
-        total_chunks = (n_voxels + effective_chunk_size - 1) // effective_chunk_size
-
-        # Resolve effective worker count
-        n_workers = config.n_workers
-        if n_workers == 0:
-            n_workers = os.cpu_count() or 1
-
-        use_threading = not use_gpu and n_workers > 1 and total_chunks > 1
-
-        if use_threading:
-            logger.info("Using %d threads for %d chunks", n_workers, total_chunks)
-            progress_lock = threading.Lock()
-            completed_count = 0
-
-            def _fit_chunk(
-                start: int, end: int
-            ) -> tuple[int, NDArray[Any], NDArray[Any], NDArray[Any]]:
-                batch_observed = observed_masked[:, start:end]
-                bp, br, bc = self.fit_batch(model, batch_observed, bounds_override)
-                return start, bp, br, bc
-
-            with ThreadPoolExecutor(max_workers=n_workers) as pool:
-                futures = []
-                for start in range(0, n_voxels, effective_chunk_size):
-                    end = min(start + effective_chunk_size, n_voxels)
-                    futures.append(pool.submit(_fit_chunk, start, end))
-
-                for future in as_completed(futures):
-                    start, batch_params, batch_r2, batch_converged = future.result()
-                    end = min(start + effective_chunk_size, n_voxels)
-                    fitted_params[:, start:end] = batch_params
-                    r2_values[start:end] = batch_r2
-                    converged[start:end] = batch_converged
-
-                    if progress_callback is not None:
-                        with progress_lock:
-                            completed_count += 1
-                            progress_callback(completed_count / total_chunks)
-        else:
-            for chunk_idx, start in enumerate(range(0, n_voxels, effective_chunk_size)):
-                end = min(start + effective_chunk_size, n_voxels)
-                batch_observed = observed_masked[:, start:end]
-
-                batch_params, batch_r2, batch_converged = self.fit_batch(
-                    model, batch_observed, bounds_override
-                )
-
-                fitted_params[:, start:end] = batch_params
-                r2_values[start:end] = batch_r2
-                converged[start:end] = batch_converged
-
-                if progress_callback is not None:
-                    progress_callback((chunk_idx + 1) / total_chunks)
+        observed_masked = self._prepare_observed(model, data, mask, on_gpu)
+        fitted_params, r2_values, converged = self._run_chunks(
+            model, observed_masked, bounds_override, progress_callback, on_gpu
+        )
 
         # Transfer results back to CPU for parameter map creation
-        fitted_params_np = to_numpy(fitted_params)
-        r2_values_np = to_numpy(r2_values)
-        converged_np = to_numpy(converged)
-
         return create_parameter_maps(
             model,
-            fitted_params_np,
-            r2_values_np,
-            converged_np,
+            to_numpy(fitted_params),
+            to_numpy(r2_values),
+            to_numpy(converged),
             voxel_indices,
             (nx, ny, nz),
             r2_threshold=self.r2_threshold,
             fitting_method=self.fitting_method_name,
         )
+
+    @staticmethod
+    def _prepare_observed(
+        model: FittableModel,
+        data: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_],
+        on_gpu: bool,
+    ) -> NDArray[Any]:
+        """Return the masked voxels as ``(n_observations, n_voxels)``.
+
+        The array is on the GPU if ``on_gpu`` is True, in the working
+        dtype. The arrays of ``model`` are moved to the same device.
+        """
+        observed_masked = data[mask].T
+
+        # Transfer to GPU once (not per-chunk)
+        if on_gpu:
+            observed_masked = to_gpu(observed_masked)
+
+        xp = get_array_module(observed_masked)
+        observed_masked = observed_masked.astype(working_dtype(xp))
+        _move_to_device(model, xp)
+        return observed_masked
+
+    def _chunk_bounds(self, n_voxels: int, on_gpu: bool) -> list[tuple[int, int]]:
+        """Return the ``(start, end)`` voxel range of each chunk.
+
+        On the GPU, a chunk holds as many voxels as the GPU has threads.
+        """
+        chunk_size = self.chunk_size
+        if on_gpu:
+            gpu_threads = get_gpu_batch_size()
+            if gpu_threads > 0:
+                chunk_size = gpu_threads
+        return [
+            (start, min(start + chunk_size, n_voxels))
+            for start in range(0, n_voxels, chunk_size)
+        ]
+
+    def _run_chunks(
+        self,
+        model: FittableModel,
+        observed_masked: NDArray[Any],
+        bounds_override: dict[str, tuple[float, float]] | None,
+        progress_callback: Callable[[float], None] | None,
+        on_gpu: bool,
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+        """Fit each chunk with ``fit_batch`` and collect the results.
+
+        On the CPU, the chunks are fitted in a thread pool if
+        ``GPUConfig.n_workers`` permits more than one thread.
+
+        Returns
+        -------
+        tuple[NDArray, NDArray, NDArray]
+            Parameters ``(n_params, n_voxels)``, R-squared ``(n_voxels,)``
+            and convergence flags ``(n_voxels,)``, on the device of
+            ``observed_masked``.
+        """
+        xp = get_array_module(observed_masked)
+        n_voxels = observed_masked.shape[1]
+        dtype = observed_masked.dtype
+        fitted_params = xp.zeros((len(model.parameters), n_voxels), dtype=dtype)
+        r2_values = xp.zeros(n_voxels, dtype=dtype)
+        converged = xp.zeros(n_voxels, dtype=bool)
+
+        chunks = self._chunk_bounds(n_voxels, on_gpu)
+
+        def fit_chunk(
+            chunk: tuple[int, int],
+        ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+            start, end = chunk
+            return self.fit_batch(model, observed_masked[:, start:end], bounds_override)
+
+        n_workers = get_backend().n_workers or os.cpu_count() or 1
+        use_threading = not on_gpu and n_workers > 1 and len(chunks) > 1
+        if use_threading:
+            logger.info("Using %d threads for %d chunks", n_workers, len(chunks))
+
+        with (
+            ThreadPoolExecutor(max_workers=n_workers)
+            if use_threading
+            else contextlib.nullcontext()
+        ) as pool:
+            results = (
+                pool.map(fit_chunk, chunks)
+                if pool is not None
+                else map(fit_chunk, chunks)
+            )
+            # Each chunk writes its own voxel range, so the values do not
+            # depend on the order in which the threads finish.
+            for done, (
+                (start, end),
+                (batch_params, batch_r2, batch_converged),
+            ) in enumerate(zip(chunks, results, strict=True), start=1):
+                fitted_params[:, start:end] = batch_params
+                r2_values[start:end] = batch_r2
+                converged[start:end] = batch_converged
+                if progress_callback is not None:
+                    progress_callback(done / len(chunks))
+
+        return fitted_params, r2_values, converged

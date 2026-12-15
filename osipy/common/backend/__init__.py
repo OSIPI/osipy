@@ -4,11 +4,10 @@ This module provides CPU/GPU agnostic array operations using the array module
 pattern. When CuPy is available and GPU is enabled, operations automatically
 execute on GPU. Otherwise, they fall back to NumPy on CPU.
 
-The design follows Constitution Principle VII (Hardware Abstraction):
+Design rules:
 - All numerical algorithms are CPU/GPU agnostic
 - GPU acceleration is optional (CuPy not required)
 - GPU and CPU produce numerically equivalent results
-- Automatic fallback when GPU memory is exhausted
 
 Example
 -------

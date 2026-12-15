@@ -82,13 +82,7 @@ class PerfusionDataset:
         self._validate()
 
     def _validate(self) -> None:
-        """Validate data dimensions and consistency.
-
-        Raises
-        ------
-        ValueError
-            If validation fails.
-        """
+        """Validate data dimensions; raise ``DataValidationError`` on failure."""
         # Check data dimensions
         if self.data.ndim not in (3, 4):
             msg = f"Data must be 3D or 4D, got {self.data.ndim}D"

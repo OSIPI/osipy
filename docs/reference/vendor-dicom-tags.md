@@ -1,6 +1,6 @@
 # Vendor DICOM Tag Reference
 
-DICOM tags used by each MRI vendor for perfusion imaging parameters. These differences affect how osipy extracts metadata during data loading.
+DICOM tags used by each MRI vendor for perfusion imaging parameters. osipy reads only the standard tags for metadata. Of the private tags, it reads only the Philips scale tags `(2005,100E)` and `(2005,100D)`, to scale pixel values. Use this page to find a value that osipy does not read, and give it in a BIDS sidecar or in the configuration.
 
 ## Standard DICOM Tags (All Vendors)
 
@@ -57,18 +57,6 @@ GE ASL data is typically:
 Siemens stores extended metadata in CSA (Cine Supplementary Attributes) headers:
 - `(0029,1010)` CSA Image Header Info
 - `(0029,1020)` CSA Series Header Info
-
-The osipy Siemens parser extracts:
-
-!!! example "Extract metadata using Siemens parser"
-
-    ```python
-    from osipy.common.io.vendors import SiemensParser
-
-    parser = SiemensParser()
-    metadata = parser.extract_metadata(ds)
-    # Accesses CSA headers for extended parameters
-    ```
 
 ### DCE-MRI Tags
 | Tag | Name | Notes |
@@ -153,24 +141,10 @@ Philips ASL typically uses 2D EPI pCASL:
 
 ## Parameter Extraction Priority
 
-The osipy metadata mapper uses this priority:
-
-```text
-1. BIDS sidecar JSON
-   └─ Highest confidence, standardized format
-
-2. Vendor private tags
-   └─ Parsed by vendor-specific parser
-
-3. Standard DICOM tags
-   └─ (0018,xxxx) series
-
-4. User-provided values
-   └─ Via function parameters
-
-5. Modality defaults
-   └─ Reasonable assumptions per modality
-```
+osipy reads TR, TE, flip angle, and field strength from the standard DICOM tags.
+osipy does not read vendor private tags for metadata.
+It reads only the Philips private scale tags, to scale pixel values.
+For the priority order of the metadata sources, see [Metadata Priority](../how-to/load-perfusion-data.md#metadata-priority).
 
 ## Verification Checklist
 

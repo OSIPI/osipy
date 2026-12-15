@@ -18,21 +18,24 @@ class BaseComponent(ABC):
     """Shared interface for all registered osipy components.
 
     Every registered class in osipy — signal models, fitters, leakage
-    correctors, arrival detectors, calibration methods, AIF detectors,
+    correctors, normalizers, calibration methods, AIF detectors,
     and AIF models — inherits from this base to guarantee a minimal
     introspection interface.
+
+    A subclass gives ``name`` and ``reference`` as class attributes, or as
+    properties when the value depends on the instance.
     """
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """Return human-readable component name."""
+        """Human-readable component name."""
         ...
 
     @property
     @abstractmethod
     def reference(self) -> str:
-        """Return primary literature citation for this component.
+        """Primary literature citation for this component.
 
         Returns
         -------
@@ -45,21 +48,24 @@ class BaseComponent(ABC):
 class BaseSignalModel(BaseComponent):
     """Abstract base class for all parametric signal models.
 
-    All modality-specific model base classes (BasePerfusionModel, IVIMModel,
-    BaseASLModel) inherit from this class to ensure a consistent interface
-    for registry-driven dispatch and fitting.
+    All modality-specific signal models (BasePerfusionModel, IVIMModel,
+    BuxtonMultiPLDModel) inherit from this class to ensure a consistent
+    interface for registry-driven dispatch and fitting.
+
+    A subclass gives ``parameters`` and ``parameter_units`` as class
+    attributes, or as properties when the value depends on the instance.
     """
 
     @property
     @abstractmethod
     def parameters(self) -> list[str]:
-        """Return list of parameter names."""
+        """List of parameter names."""
         ...
 
     @property
     @abstractmethod
     def parameter_units(self) -> dict[str, str]:
-        """Return mapping of parameter names to their units.
+        """Mapping of parameter names to their units.
 
         Returns
         -------
@@ -99,32 +105,8 @@ class BaseSignalModel(BaseComponent):
                 raise AttributeError(msg)
         return np.array(values)
 
-    def array_to_params(self, values: "NDArray[np.floating[Any]]") -> dict[str, float]:
-        """Convert array to parameter dictionary.
 
-        Parameters
-        ----------
-        values : NDArray[np.floating]
-            Parameter values in standard order.
-
-        Returns
-        -------
-        dict[str, float]
-            Parameter dictionary.
-        """
-        return dict(zip(self.parameters, values, strict=True))
-
-    def bounds_to_arrays(
-        self,
-    ) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
-        """Convert bounds dict to lower/upper arrays.
-
-        Returns
-        -------
-        tuple[NDArray, NDArray]
-            (lower_bounds, upper_bounds) arrays.
-        """
-        bounds = self.get_bounds()
-        lower = np.array([bounds[p][0] for p in self.parameters])
-        upper = np.array([bounds[p][1] for p in self.parameters])
-        return lower, upper
+__all__ = [
+    "BaseComponent",
+    "BaseSignalModel",
+]

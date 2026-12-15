@@ -1,35 +1,24 @@
-"""IVIM fitting strategy registry."""
+"""IVIM fitting method registry for osipy.
 
-import logging
-from collections.abc import Callable
+``IVIM_FITTING_METHODS`` is the ``Registry`` of all
+``BaseIVIMFittingMethod`` subclasses.
 
-from osipy.common.exceptions import DataValidationError
+Add a component with ``@IVIM_FITTING_METHODS.register("name")``. Make one with
+``IVIM_FITTING_METHODS.create("name")``. List the names with ``IVIM_FITTING_METHODS.names()``.
 
-logger = logging.getLogger(__name__)
+An IVIM fitting method is not a fitter of the ``FITTERS`` registry. A
+fitting method holds a fitter as a nested selection.
+"""
 
-_IVIM_FITTER_REGISTRY: dict[str, Callable] = {}
+from __future__ import annotations
 
+from osipy.common.registry import Registry
+from osipy.ivim.fitting.base import BaseIVIMFittingMethod
 
-def register_ivim_fitter(name: str):
-    """Register an IVIM fitting strategy."""
+IVIM_FITTING_METHODS: Registry[BaseIVIMFittingMethod] = Registry(
+    "IVIM fitting method", BaseIVIMFittingMethod
+)
 
-    def decorator(func: Callable) -> Callable:
-        if name in _IVIM_FITTER_REGISTRY:
-            logger.warning("Overwriting IVIM fitter '%s'", name)
-        _IVIM_FITTER_REGISTRY[name] = func
-        return func
-
-    return decorator
-
-
-def get_ivim_fitter(name: str) -> Callable:
-    """Get an IVIM fitting strategy by name."""
-    if name not in _IVIM_FITTER_REGISTRY:
-        valid = ", ".join(sorted(_IVIM_FITTER_REGISTRY.keys()))
-        raise DataValidationError(f"Unknown IVIM fitter: {name}. Valid: {valid}")
-    return _IVIM_FITTER_REGISTRY[name]
-
-
-def list_ivim_fitters() -> list[str]:
-    """List registered IVIM fitting strategies."""
-    return sorted(_IVIM_FITTER_REGISTRY.keys())
+__all__ = [
+    "IVIM_FITTING_METHODS",
+]

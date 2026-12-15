@@ -97,7 +97,7 @@ class ParameterValidator:
     True
     """
 
-    def __init__(self, modality: Modality):
+    def __init__(self, modality: Modality) -> None:
         """Initialize validator for a modality.
 
         Parameters
@@ -170,15 +170,7 @@ class ParameterValidator:
     def _validate_modality_specific(
         self, params: dict[str, Any], result: ValidationResult
     ) -> None:
-        """Perform modality-specific validation checks.
-
-        Parameters
-        ----------
-        params : dict[str, Any]
-            Parameter dictionary.
-        result : ValidationResult
-            Result object to update.
-        """
+        """Perform modality-specific validation checks; ``result`` is updated."""
         if self.modality == Modality.ASL:
             self._validate_asl_specific(params, result)
         elif self.modality == Modality.IVIM:

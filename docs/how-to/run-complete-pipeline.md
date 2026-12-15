@@ -28,6 +28,20 @@ result = osipy.run_analysis(
 )
 ```
 
+## Read the parameter maps
+
+The result of each pipeline has the property `parameter_maps`. It is a dict of `ParameterMap` objects, with the OSIPI symbol as the key:
+
+| Pipeline result | Keys |
+|-----------------|------|
+| `DCEPipelineResult` | The keys of `fit_result.parameter_maps`, for example `Ktrans`, `ve`, `vp` |
+| `DSCPipelineResult` | `CBV`, `CBF`, `MTT`, and `TTP`, `Tmax`, `delay` when the deconvolution computes them |
+| `ASLPipelineResult` | `CBF`, and `ATT` for the multi-PLD method |
+| `IVIMPipelineResult` | `D`, `D*`, `f`, `S0` |
+
+`run_analysis()` returns the same dict in `PipelineResult.parameter_maps`.
+The CLI saves each map of this dict. The file name is the key in lower case, with `*` written as `_star` (for example `d_star.nii.gz`).
+
 ## DCE Pipeline
 
 ```python
@@ -73,7 +87,7 @@ result = osipy.DCEPipeline(config).run(
 
 # 3. Save parameter maps + quality mask.
 OUT.mkdir(exist_ok=True)
-for name, pmap in result.fit_result.parameter_maps.items():
+for name, pmap in result.parameter_maps.items():
     save_nifti(
         pmap, OUT / f"{name.lower().replace('*', '_star')}.nii.gz", affine=perf.affine
     )
@@ -116,15 +130,17 @@ delay = result.parameter_maps["delay"].values
 Complete DSC-MRI analysis:
 
 ```python
-import osipy
-from osipy.dsc.deconvolution.config import OSVDConfig
+from osipy.common.types import DSCAcquisitionParams
+from osipy.dsc import BSWConfig, OSVDConfig
 from osipy.pipeline import DSCPipeline, DSCPipelineConfig
 
-# Create pipeline with config object. The deconvolution method is a nested
-# config: OSVDConfig (per-voxel adaptive threshold), SSVDConfig, or CSVDConfig.
+# Each selection is a registry name or the config of a method.
+# Deconvolution: OSVDConfig (per-voxel adaptive threshold), SSVDConfig,
+# CSVDConfig or TikhonovConfig. Leakage: BSWConfig, or "none" for no correction.
 config = DSCPipelineConfig(
+    acquisition_params=DSCAcquisitionParams(te=30.0, baseline_frames=10),
+    leakage=BSWConfig(use_t1_correction=True, use_t2_correction=True),
     deconvolution=OSVDConfig(oscillation_index=0.035, default_threshold=0.2),
-    apply_leakage_correction=True,
 )
 
 pipeline = DSCPipeline(config)
@@ -140,16 +156,13 @@ print(f"CBF mean: {maps.cbf.values[brain_mask].mean():.1f} ml/100g/min")
 
 ### DSC Pipeline Steps
 
-1. Load DSC data
-2. Create brain mask
-3. Identify baseline and bolus
-4. Convert signal to ΔR2*
-5. Detect/select AIF
-6. Perform SVD deconvolution
-7. Calculate CBV from AUC
-8. Apply leakage correction (optional)
-9. Normalize to white matter (optional)
-10. Export results
+1. Convert the signal to ΔR2* (echo time and baseline frames from the acquisition parameters)
+2. Get the AIF: from `aif_signal`, from `aif_voxels`, or from the voxels with the highest peak
+3. Apply the leakage correction (the method `none` gives no correction)
+4. Calculate CBV from the area under the curve
+5. Deconvolve, and derive CBF, MTT and the arterial delay
+
+The pipeline has no normalization step. To get relative maps, call `osipy.dsc.normalize_to_white_matter()` on the maps of the result.
 
 ## ASL Pipeline
 
@@ -157,19 +170,27 @@ Complete ASL CBF quantification:
 
 ```python
 import osipy
-from osipy.asl import LabelingScheme
+from osipy.asl import ASLAcquisitionParams, LabelingType, SinglePLDConfig
 from osipy.pipeline import ASLPipeline, ASLPipelineConfig
 
 # Create pipeline with config object
 config = ASLPipelineConfig(
-    labeling_scheme=LabelingScheme.PCASL,
+    # Acquisition parameters: values that the scan fixes.
     # Defaults match ISMRM consensus for healthy adults <70y
     # (Alsop et al. 2015, doi:10.1002/mrm.25197, PMC4190138, Table 1).
     # For older adults or clinical populations, use pld=2000.0.
-    label_duration=1800.0,          # ms
-    pld=1800.0,                     # ms
-    t1_blood=1650.0,                # ms at 3T (Lu 2004 PMID 15334591)
-    labeling_efficiency=0.85,       # pCASL (Alsop Table 3)
+    acquisition_params=ASLAcquisitionParams(
+        labeling_type=LabelingType.PCASL,
+        labeling_duration=1800.0,      # ms
+        pld=1800.0,                 # ms
+    ),
+    # Quantification method and its assumed constants.
+    quantification=SinglePLDConfig(
+        t1_blood=1650.0,            # ms at 3T (Lu 2004 PMID 15334591)
+        labeling_efficiency=0.85,   # pCASL (Alsop Table 3)
+    ),
+    m0="single",                    # or a config: SingleM0Config(tr_m0=6000.0)
+    difference="pairwise",
 )
 
 pipeline = ASLPipeline(config)
@@ -197,12 +218,18 @@ Complete IVIM analysis:
 
 ```python
 import osipy
-from osipy.ivim import FittingMethod
+from osipy.common.fitting import LMFitterConfig
+from osipy.ivim import SegmentedFittingConfig
 from osipy.pipeline import IVIMPipeline, IVIMPipelineConfig
 
-# Create pipeline with config object
+# Create pipeline with config object. Each selection is a registry name
+# or the config of a component with its options.
 config = IVIMPipelineConfig(
-    fitting_method=FittingMethod.SEGMENTED,
+    model="biexponential",
+    fitting=SegmentedFittingConfig(
+        b_threshold=200.0,
+        fitter=LMFitterConfig(max_iterations=500),
+    ),
 )
 
 pipeline = IVIMPipeline(config)
@@ -222,7 +249,7 @@ print(f"f mean: {f[valid].mean():.3f}")
 
 1. Load DWI data
 2. Create tissue mask
-3. Fit bi-exponential model
+3. Fit the selected signal model with the selected fitting method
 4. Apply quality control
 5. Export D, D*, f maps
 
@@ -242,8 +269,7 @@ from osipy.pipeline import DCEPipeline, DCEPipelineConfig
 
 config = DCEPipelineConfig(
     model="extended_tofts",
-    aif_source="population",
-    population_aif="parker",
+    aif="population",  # the Parker population AIF is the default model
 )
 pipeline = DCEPipeline(config)
 

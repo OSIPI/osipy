@@ -1,6 +1,6 @@
 """Unit tests for T1 mapping functions.
 
-Tests for compute_t1_vfa, compute_t1_look_locker, compute_t1_map,
+Tests for compute_t1_map with the VFA and Look-Locker methods,
 signal models, binding adapters, and Jacobian accuracy.
 """
 
@@ -11,9 +11,9 @@ from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
 from osipy.common.models.fittable import FittableModel
 from osipy.common.types import DCEAcquisitionParams, Modality
+from osipy.dce.t1_mapping import VFAConfig, compute_t1_map
 from osipy.dce.t1_mapping.binding import BoundLookLockerModel, BoundSPGRModel
 from osipy.dce.t1_mapping.models import LookLockerSignalModel, SPGRSignalModel
-from osipy.dce.t1_mapping.vfa import compute_t1_vfa
 
 # ---------------------------------------------------------------------------
 # Helpers for synthetic data generation
@@ -154,24 +154,6 @@ class TestT1MappingBasic:
         assert len(dataset.time_points) == n_ti
 
 
-class TestDCEAcquisitionParamsForT1:
-    """Tests for DCE acquisition parameters used in T1 mapping."""
-
-    def test_vfa_params(self) -> None:
-        params = DCEAcquisitionParams(
-            tr=4.5,
-            flip_angles=[2.0, 5.0, 10.0, 15.0, 20.0],
-        )
-        assert params.tr == 4.5
-        assert len(params.flip_angles) == 5
-
-    def test_look_locker_params(self) -> None:
-        params = DCEAcquisitionParams(tr=3000.0, flip_angles=[8.0], te=2.0)
-        assert params.tr == 3000.0
-        assert len(params.flip_angles) == 1
-        assert params.te == 2.0
-
-
 class TestFlipAnglesNormalization:
     """Tests for DCEAcquisitionParams.__post_init__ flip_angles handling."""
 
@@ -193,54 +175,36 @@ class TestFlipAnglesNormalization:
         p = DCEAcquisitionParams(tr=5.0, flip_angles=[2, 5, 10, 15])
         assert all(isinstance(x, float) for x in p.flip_angles)
 
-    def test_allows_empty_list_for_fixed_t1_workflows(self) -> None:
-        p = DCEAcquisitionParams(tr=5.0, flip_angles=[], t1_assumed=1400.0)
-        assert p.flip_angles == []
-
-    def test_allows_empty_array_for_fixed_t1_workflows(self) -> None:
-        p = DCEAcquisitionParams(tr=5.0, flip_angles=np.array([]), t1_assumed=1400.0)
+    @pytest.mark.parametrize("empty", [[], np.array([])], ids=["list", "array"])
+    def test_allows_empty_for_fixed_t1_workflows(self, empty: object) -> None:
+        p = DCEAcquisitionParams(tr=5.0, flip_angles=empty, t1_assumed=1400.0)
         assert p.flip_angles == []
 
     def test_rejects_none(self) -> None:
-        with pytest.raises(ValueError, match="cannot be None"):
+        with pytest.raises(DataValidationError, match="cannot be None"):
             DCEAcquisitionParams(tr=5.0, flip_angles=None)
 
     def test_rejects_scalar(self) -> None:
-        with pytest.raises(ValueError, match="single scalar"):
+        with pytest.raises(DataValidationError, match="single scalar"):
             DCEAcquisitionParams(tr=5.0, flip_angles=5.0)
 
     def test_rejects_non_numeric(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(DataValidationError):
             DCEAcquisitionParams(tr=5.0, flip_angles=["a", "b", "c"])
 
     def test_rejects_nan(self) -> None:
-        with pytest.raises(ValueError, match="NaN or infinite"):
+        with pytest.raises(DataValidationError, match="NaN or infinite"):
             DCEAcquisitionParams(tr=5.0, flip_angles=[2.0, float("nan"), 10.0])
 
     def test_rejects_inf(self) -> None:
-        with pytest.raises(ValueError, match="NaN or infinite"):
+        with pytest.raises(DataValidationError, match="NaN or infinite"):
             DCEAcquisitionParams(tr=5.0, flip_angles=[2.0, float("inf"), 10.0])
 
     def test_rejects_2d_array(self) -> None:
-        with pytest.raises(ValueError, match="1D sequence"):
+        with pytest.raises(DataValidationError, match="1D sequence"):
             DCEAcquisitionParams(
                 tr=5.0, flip_angles=np.array([[2.0, 5.0], [10.0, 15.0]])
             )
-
-
-class TestSyntheticT1Data:
-    """Tests for generating synthetic T1 data."""
-
-    def test_generate_vfa_signal(self) -> None:
-        signals = _generate_spgr_signal(1000.0, 100.0, [2.0, 5.0, 10.0, 15.0], 5.0)
-        assert np.all(signals > 0)
-        assert signals[0] < signals[1]
-
-    def test_generate_look_locker_signal(self) -> None:
-        ti_values = np.linspace(100, 2000, 10)
-        signals = _generate_look_locker_signal(1000.0, 100.0, 200.0, ti_values)
-        # Short TI: A - B*exp(-TI/T1*) < 0 when B > A
-        assert signals[0] < signals[-1]
 
 
 # ---------------------------------------------------------------------------
@@ -316,17 +280,6 @@ class TestBoundSPGRModelProtocol:
         assert guess.shape == (2, n_voxels)  # [T1, M0]
         assert np.all(np.isfinite(guess))
 
-    def test_compute_jacobian_batch(self, bound_model: BoundSPGRModel) -> None:
-        n_voxels = 4
-        params = np.array([[1000.0] * n_voxels, [100.0] * n_voxels])
-        pred = bound_model.predict_array_batch(params, np)
-        jac = bound_model.compute_jacobian_batch(params, pred, np)
-        assert jac is not None
-        assert jac.shape == (2, 5, n_voxels)  # (n_params, n_fa, n_voxels)
-
-    def test_ensure_device(self, bound_model: BoundSPGRModel) -> None:
-        bound_model.ensure_device(np)  # Should not raise
-
 
 class TestBoundLookLockerModelProtocol:
     """Test that BoundLookLockerModel conforms to FittableModel protocol."""
@@ -360,23 +313,6 @@ class TestBoundLookLockerModelProtocol:
         assert guess.shape == (3, n_voxels)  # [T1_star, A, B]
         assert np.all(np.isfinite(guess))
 
-    def test_compute_jacobian_batch(self, bound_model: BoundLookLockerModel) -> None:
-        n_voxels = 4
-        params = np.array(
-            [
-                [800.0] * n_voxels,
-                [100.0] * n_voxels,
-                [200.0] * n_voxels,
-            ]
-        )
-        pred = bound_model.predict_array_batch(params, np)
-        jac = bound_model.compute_jacobian_batch(params, pred, np)
-        assert jac is not None
-        assert jac.shape == (3, 10, n_voxels)  # (n_params, n_ti, n_voxels)
-
-    def test_ensure_device(self, bound_model: BoundLookLockerModel) -> None:
-        bound_model.ensure_device(np)  # Should not raise
-
 
 # ---------------------------------------------------------------------------
 # Jacobian accuracy tests (analytical vs numerical finite differences)
@@ -386,19 +322,28 @@ class TestBoundLookLockerModelProtocol:
 class TestJacobianAccuracy:
     """Compare analytical Jacobians against numerical finite differences."""
 
-    def test_spgr_jacobian_accuracy(self) -> None:
-        """SPGR analytical Jacobian matches numerical within tolerance."""
-        model = SPGRSignalModel()
-        flip_angles_rad = np.deg2rad([2.0, 5.0, 10.0, 15.0, 20.0])
-        bound = BoundSPGRModel(model, flip_angles_rad, tr=5.0)
-
-        params = np.array(
-            [
-                [500.0, 1000.0, 2000.0],  # T1
-                [80.0, 100.0, 150.0],  # M0
-            ]
-        )
-
+    @pytest.mark.parametrize(
+        ("bound", "params"),
+        [
+            (
+                BoundSPGRModel(
+                    SPGRSignalModel(), np.deg2rad([2.0, 5.0, 10.0, 15.0, 20.0]), tr=5.0
+                ),
+                [[500.0, 1000.0, 2000.0], [80.0, 100.0, 150.0]],  # T1, M0
+            ),
+            (
+                BoundLookLockerModel(
+                    LookLockerSignalModel(), np.linspace(50, 2000, 10)
+                ),
+                # T1_star, A, B
+                [[500.0, 800.0, 1500.0], [80.0, 100.0, 120.0], [160.0, 200.0, 240.0]],
+            ),
+        ],
+        ids=["SPGR", "Look-Locker"],
+    )
+    def test_jacobian_accuracy(self, bound: FittableModel, params: list) -> None:
+        """Analytical Jacobian matches numerical within tolerance."""
+        params = np.array(params)
         pred = bound.predict_array_batch(params, np)
         analytical_jac = bound.compute_jacobian_batch(params, pred, np)
 
@@ -416,41 +361,7 @@ class TestJacobianAccuracy:
             numerical_jac,
             rtol=1e-3,
             atol=1e-6,
-            err_msg="SPGR analytical Jacobian doesn't match numerical",
-        )
-
-    def test_look_locker_jacobian_accuracy(self) -> None:
-        """Look-Locker analytical Jacobian matches numerical within tolerance."""
-        model = LookLockerSignalModel()
-        ti_times = np.linspace(50, 2000, 10)
-        bound = BoundLookLockerModel(model, ti_times)
-
-        params = np.array(
-            [
-                [500.0, 800.0, 1500.0],  # T1_star
-                [80.0, 100.0, 120.0],  # A
-                [160.0, 200.0, 240.0],  # B
-            ]
-        )
-
-        pred = bound.predict_array_batch(params, np)
-        analytical_jac = bound.compute_jacobian_batch(params, pred, np)
-
-        # Numerical Jacobian via finite differences
-        eps = 1e-5
-        numerical_jac = np.zeros_like(analytical_jac)
-        for p in range(params.shape[0]):
-            params_plus = params.copy()
-            params_plus[p, :] += eps
-            pred_plus = bound.predict_array_batch(params_plus, np)
-            numerical_jac[p, :, :] = (pred_plus - pred) / eps
-
-        np.testing.assert_allclose(
-            analytical_jac,
-            numerical_jac,
-            rtol=1e-3,
-            atol=1e-6,
-            err_msg="Look-Locker analytical Jacobian doesn't match numerical",
+            err_msg="Analytical Jacobian doesn't match numerical",
         )
 
 
@@ -462,39 +373,21 @@ class TestJacobianAccuracy:
 class TestVFAFitting:
     """End-to-end VFA T1 fitting tests."""
 
-    def test_vfa_linear_recovers_t1(self) -> None:
-        """VFA linear fit recovers known T1 from synthetic data."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        t1_true = 1000.0
-        m0_true = 100.0
-        flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
-        tr = 5.0
-
-        dataset = _make_vfa_dataset(t1_true, m0_true, flip_angles, tr)
-        result = compute_t1_vfa(dataset, method="linear")
-
+    @pytest.mark.parametrize(
+        ("fit_method", "rtol"),
         # Linear fit on noise-free data should be very accurate
-        t1_fitted = result.t1_map.values
-        valid = result.quality_mask
-        assert np.any(valid), "No valid voxels fitted"
-
-        t1_mean = np.nanmean(t1_fitted[valid])
-        np.testing.assert_allclose(
-            t1_mean, t1_true, rtol=0.01, err_msg="VFA linear T1 recovery failed"
-        )
-
-    def test_vfa_nonlinear_recovers_t1(self) -> None:
-        """VFA nonlinear fit recovers known T1 from synthetic data."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
+        [("linear", 0.01), ("nonlinear", 0.10)],
+        ids=["linear", "nonlinear"],
+    )
+    def test_vfa_recovers_t1(self, fit_method: str, rtol: float) -> None:
+        """VFA fit recovers known T1 from synthetic data."""
         t1_true = 1000.0
         m0_true = 100.0
         flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
         tr = 5.0
 
         dataset = _make_vfa_dataset(t1_true, m0_true, flip_angles, tr)
-        result = compute_t1_vfa(dataset, method="nonlinear")
+        result = compute_t1_map(dataset, method=VFAConfig(fit_method=fit_method))
 
         t1_fitted = result.t1_map.values
         valid = result.quality_mask
@@ -502,13 +395,11 @@ class TestVFAFitting:
 
         t1_mean = np.nanmean(t1_fitted[valid])
         np.testing.assert_allclose(
-            t1_mean, t1_true, rtol=0.10, err_msg="VFA nonlinear T1 recovery failed"
+            t1_mean, t1_true, rtol=rtol, err_msg=f"VFA {fit_method} T1 recovery failed"
         )
 
     def test_vfa_array_interface(self) -> None:
         """VFA fitting works with individual arrays (no dataset)."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
         t1_true = 800.0
         m0_true = 150.0
         flip_angles = [2.0, 5.0, 10.0, 15.0, 20.0]
@@ -519,29 +410,21 @@ class TestVFAFitting:
         for i in range(len(flip_angles)):
             data_4d[:, :, :, i] = signals[i]
 
-        result = compute_t1_vfa(
-            signal=data_4d, flip_angles=flip_angles, tr=tr, method="linear"
+        result = compute_t1_map(
+            signal=data_4d, flip_angles=flip_angles, tr=tr, method="vfa"
         )
 
         t1_mean = np.nanmean(result.t1_map.values[result.quality_mask])
         np.testing.assert_allclose(t1_mean, t1_true, rtol=0.01)
 
-    def test_vfa_invalid_method_raises(self) -> None:
-        """Unknown VFA method raises DataValidationError."""
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
-
-        dataset = _make_vfa_dataset(1000.0, 100.0, [2.0, 5.0, 10.0], 5.0)
-        with pytest.raises(DataValidationError, match="Unknown VFA method"):
-            compute_t1_vfa(dataset, method="bogus")
-
     def test_vfa_rejects_empty_flip_angles(self) -> None:
-        """compute_t1_vfa rejects empty flip_angles even though the
+        """The VFA method rejects empty flip_angles even though the
         dataclass itself allows it (for fixed-T1/t1_assumed workflows)."""
         dataset = _make_vfa_dataset(1000.0, 100.0, [2.0, 5.0, 10.0], 5.0)
         dataset.acquisition_params.flip_angles = []
 
         with pytest.raises(DataValidationError, match="at least one flip angle"):
-            compute_t1_vfa(dataset, method="linear")
+            compute_t1_map(dataset, method="vfa")
 
 
 class TestLookLockerFitting:
@@ -549,8 +432,6 @@ class TestLookLockerFitting:
 
     def test_look_locker_recovers_t1(self) -> None:
         """Look-Locker fit recovers known T1 from synthetic data."""
-        from osipy.dce.t1_mapping.look_locker import compute_t1_look_locker
-
         # True parameters
         t1_star_true = 800.0
         a_true = 100.0
@@ -559,7 +440,7 @@ class TestLookLockerFitting:
         ti_times = np.linspace(50, 3000, 20)
 
         dataset = _make_ll_dataset(t1_star_true, a_true, b_true, ti_times)
-        result = compute_t1_look_locker(dataset, ti_times=ti_times)
+        result = compute_t1_map(dataset, method="look_locker", ti_times=ti_times)
 
         t1_fitted = result.t1_map.values
         valid = result.quality_mask
@@ -577,8 +458,6 @@ class TestLookLockerFitting:
 
     def test_look_locker_uses_time_points_if_no_ti(self) -> None:
         """Look-Locker extracts TI from dataset.time_points when ti_times=None."""
-        from osipy.dce.t1_mapping.look_locker import compute_t1_look_locker
-
         t1_star_true = 800.0
         a_true = 100.0
         b_true = 200.0
@@ -587,5 +466,5 @@ class TestLookLockerFitting:
         dataset = _make_ll_dataset(t1_star_true, a_true, b_true, ti_times)
 
         # time_points stored in seconds, Look-Locker converts to ms internally
-        result = compute_t1_look_locker(dataset, ti_times=None)
+        result = compute_t1_map(dataset, method="look_locker")
         assert result.t1_map is not None

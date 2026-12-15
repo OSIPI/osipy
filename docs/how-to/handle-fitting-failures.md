@@ -14,7 +14,7 @@ osipy --validate config.yaml
 osipy config.yaml data.nii.gz -v
 ```
 
-Common config issues: wrong `population_aif`, incorrect `flip_angles` or `tr`, missing `mask`. Check the verbose output for warnings about low R² or high failure rates.
+Common config issues: wrong population AIF model (`aif.model`), incorrect `flip_angles` or `tr`, missing `mask`. Check the verbose output for warnings about low R² or high failure rates.
 
 ## Identify Fitting Failures
 
@@ -72,11 +72,9 @@ Apply a stricter mask to exclude low-SNR voxels:
 high_snr_mask = snr > 10
 result = osipy.fit_model("extended_tofts", concentration, aif, time, mask=high_snr_mask)
 
-# 2. Spatial smoothing (before fitting)
-# Note: osipy does not currently include a spatial smoothing function.
-# Consider using an external library for spatial smoothing before fitting,
-# or use osipy's temporal_filter for temporal smoothing:
-# from osipy.common.signal.filtering import temporal_filter
+# 2. Spatial or temporal smoothing (before fitting)
+# osipy does not include a smoothing function.
+# Use an external library to smooth the data before fitting.
 ```
 
 ### Incorrect Time Units

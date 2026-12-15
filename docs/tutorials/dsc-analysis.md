@@ -8,7 +8,7 @@ Generate CBV, CBF, and MTT maps from Dynamic Susceptibility Contrast (DSC) MRI u
 - DSC-MRI data with known acquisition parameters
 - Understanding of basic perfusion MRI concepts
 
-**Using the CLI?** Generate a config with `osipy --dump-defaults dsc > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The deconvolution method is a selectable config block (`deconvolution.method`: oSVD, sSVD, or cSVD) that surfaces its own parameters — `oSVD` takes `oscillation_index`/`default_threshold`, while `sSVD`/`cSVD` take a single `threshold`. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
+**Using the CLI?** Generate a config with `osipy --dump-defaults dsc > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The echo time and the baseline frames go in the `acquisition` block. The deconvolution method is a selectable config block (`deconvolution.method`: oSVD, sSVD, cSVD, or tikhonov) that surfaces its own parameters — `oSVD` takes `oscillation_index`/`default_threshold`, `sSVD`/`cSVD` take a single `threshold`, and `tikhonov` takes `lambda_`. The leakage correction is the `leakage` block (`leakage.method`: bsw, or none for no correction). See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
 
 ## Background
 
@@ -212,7 +212,7 @@ The AIF is critical for accurate perfusion quantification:
 
     ```python
     # Perform oSVD deconvolution (recommended)
-    deconvolver = osipy.get_deconvolver("oSVD")
+    deconvolver = osipy.DECONVOLUTION_METHODS.create("oSVD")
     deconv_result = deconvolver.deconvolve(
         concentration=delta_r2,
         aif=aif_curve,
@@ -231,6 +231,26 @@ The AIF is critical for accurate perfusion quantification:
     print(f"CBF range: {cbf_raw[brain_mask].min():.1f} to {cbf_raw[brain_mask].max():.1f}")
     ```
 
+Each method has options. Its config holds them. Build the deconvolver from the config, or give the config to a function that selects a method:
+
+!!! example "Set the options of a deconvolution method"
+
+    ```python
+    from osipy.dsc import DECONVOLUTION_METHODS, SSVDConfig
+
+    # Build the deconvolver from its config
+    deconvolver = DECONVOLUTION_METHODS.create(SSVDConfig(threshold=0.1))
+
+    # Give the config to a function that selects a method
+    maps_ssvd = osipy.compute_perfusion_maps(
+        delta_r2=delta_r2,
+        aif=aif_curve,
+        time=time,
+        mask=brain_mask,
+        deconvolution=SSVDConfig(threshold=0.1),
+    )
+    ```
+
 ### Deconvolution Methods
 
 | Method | Description | Pros | Cons |
@@ -238,6 +258,7 @@ The AIF is critical for accurate perfusion quantification:
 | sSVD | Standard SVD | Simple | Noise sensitive |
 | cSVD | Circular SVD | Delay-insensitive | May underestimate |
 | oSVD | Oscillation-index SVD | Robust, accurate | More complex |
+| tikhonov | Tikhonov-filtered SVD | No hard truncation of the singular values | One fixed `lambda_` for all voxels |
 
 ## Step 7: Calculate CBV
 
@@ -277,6 +298,7 @@ The AIF is critical for accurate perfusion quantification:
         aif=aif_curve,
         time=time,
         mask=brain_mask,
+        deconvolution="oSVD",  # the default; a name or a config
     )
 
     # Extract all maps (perfusion_maps is a DSCPerfusionMaps object)
@@ -313,6 +335,7 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
         aif=aif_curve,
         time=time,
         mask=brain_mask,
+        method="bsw",  # the default; a name or a config such as BSWConfig(...)
     )
 
     # Re-compute perfusion maps with corrected ΔR2*
@@ -357,6 +380,20 @@ For tumors or lesions with BBB breakdown, apply leakage correction:
 
     print(f"White matter CBV (reference): {wm_cbv_mean:.2f}")
     print(f"rCBV range: {rcbv[brain_mask].min():.2f} to {rcbv[brain_mask].max():.2f}")
+    ```
+
+`normalize_to_white_matter()` does the same calculation on a `ParameterMap` and returns the reference statistics. Its `method` selects how the reference region becomes one value (`mean`, `median` or `robust_mean`):
+
+!!! example "Normalize with a registered method"
+
+    ```python
+    from osipy.dsc import normalize_to_white_matter
+
+    normalized = normalize_to_white_matter(
+        perfusion_maps.cbv, wm_proxy, method="median"
+    )
+    rcbv = normalized.normalized_map.values
+    print(f"Reference value: {normalized.reference_value:.2f}")
     ```
 
 ## Step 11: Visualize the Results

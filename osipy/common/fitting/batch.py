@@ -1,7 +1,7 @@
-"""Shared batch fitting utilities.
+"""ParameterMap creation from the results of a fit.
 
-This module provides ParameterMap creation and image-level fitting
-helpers used by ``BaseFitter.fit_image()``.
+``BaseFitter.fit_image()`` uses these functions to put the fitted values of
+the masked voxels back into volumes.
 """
 
 from __future__ import annotations
@@ -68,9 +68,6 @@ def create_parameter_maps(
 
     affine = np.eye(4)
 
-    # Get reference safely (may not be available on all models)
-    ref = model.reference if hasattr(model, "reference") else ""
-
     for i, name in enumerate(param_names):
         volume = np.zeros(shape, dtype=np.float64)
         volume[voxel_indices[:, 0], voxel_indices[:, 1], voxel_indices[:, 2]] = (
@@ -86,7 +83,7 @@ def create_parameter_maps(
             quality_mask=quality_mask.copy(),
             model_name=model.name,
             fitting_method=fitting_method,
-            literature_reference=ref,
+            literature_reference=model.reference,
         )
 
     # Add R-squared map
@@ -102,7 +99,7 @@ def create_parameter_maps(
         quality_mask=quality_mask.copy(),
         model_name=model.name,
         fitting_method=fitting_method,
-        literature_reference=ref,
+        literature_reference=model.reference,
     )
 
     return result
@@ -111,27 +108,44 @@ def create_parameter_maps(
 def create_empty_maps(
     model: FittableModel,
     shape: tuple[int, int, int],
+    fitting_method: str = "",
 ) -> dict[str, ParameterMap]:
-    """Create empty parameter maps when no voxels to fit."""
-    param_names = model.parameters
+    """Create parameter maps of zeros when there is no voxel to fit.
+
+    Parameters
+    ----------
+    model : FittableModel
+        Model that gives the parameter names, units and reference.
+    shape : tuple[int, int, int]
+        Output volume shape ``(nx, ny, nz)``.
+    fitting_method : str
+        Name of fitting method for metadata.
+
+    Returns
+    -------
+    dict[str, ParameterMap]
+        One map for each model parameter and ``"r_squared"``. The values
+        are 0 and each quality mask is False in each voxel.
+    """
     param_units = model.parameter_units
+    affine = np.eye(4)
+
+    # (name, symbol, units) of each map
+    maps = [(name, name, param_units.get(name, "")) for name in model.parameters]
+    maps.append(("r_squared", "R²", ""))
 
     result: dict[str, ParameterMap] = {}
-    empty_mask = np.zeros(shape, dtype=bool)
-
-    for name in param_names:
+    for name, symbol, units in maps:
         result[name] = ParameterMap(
             name=name,
+            symbol=symbol,
             values=np.zeros(shape, dtype=np.float64),
-            units=param_units.get(name, ""),
-            quality_mask=empty_mask.copy(),
+            affine=affine,
+            units=units,
+            quality_mask=np.zeros(shape, dtype=bool),
+            model_name=model.name,
+            fitting_method=fitting_method,
+            literature_reference=model.reference,
         )
-
-    result["r_squared"] = ParameterMap(
-        name="r_squared",
-        values=np.zeros(shape, dtype=np.float64),
-        units="",
-        quality_mask=empty_mask.copy(),
-    )
 
     return result

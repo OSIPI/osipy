@@ -25,7 +25,7 @@ The MVP goal is a working library that processes DCE-MRI, DSC-MRI, ASL, and IVIM
 
 2. **Standardized Terminology** — OSIPI CAPLEX lexicon for DCE/DSC parameters (Ktrans, ve, vp, kep, CBV, CBF, MTT), OSIPI ASL lexicon for ASL parameters (CBF, ATT), and established IVIM terminology (D, D*, f).
 
-3. **Modularity & Extensibility** — Each perfusion modality is an independent module with shared infrastructure in `common/`. All modalities use a consistent `@register_*` / `get_*()` / `list_*()` registry pattern. Contributing a new model or processing method requires a single file with a decorator — no core modifications. 17+ extension points span all modalities, including: DCE pharmacokinetic models (`@register_model`), IVIM signal models (`@register_ivim_model`), DSC deconvolution methods (`@register_deconvolver`), DSC leakage correctors (`@register_leakage_corrector`), DSC arrival detectors (`@register_arrival_detector`), DSC normalizers (`@register_normalizer`), ASL quantification models (`@register_quantification_model`), ASL ATT models (`@register_att_model`), ASL difference methods (`@register_difference_method`), M0 calibration methods (`@register_m0_calibration`), population AIFs (`@register_aif`), fitters (`@register_fitter`), T1 mapping methods (`@register_t1_method`), concentration models (`@register_concentration_model`), IVIM fitting strategies (`@register_ivim_fitter`), AIF detectors (`@register_aif_detector`), and convolution methods (`@register_convolution`).
+3. **Modularity & Extensibility** — Each perfusion modality is an independent module with shared infrastructure in `common/`. All modalities use a consistent `@register_*` / `get_*()` / `list_*()` registry pattern. Contributing a new model or processing method requires a single file with a decorator — no core modifications. 17+ extension points span all modalities, including: DCE pharmacokinetic models (`@register_model`), IVIM signal models (`@register_ivim_model`), DSC deconvolution methods (`@register_deconvolver`), DSC leakage correctors (`@register_leakage_corrector`), DSC arrival detectors (`@register_arrival_detector`), DSC normalizers (`@register_normalizer`), ASL quantification methods (`@register_quantification_method`), ASL difference methods (`@register_difference_method`), M0 calibration methods (`@register_m0_calibration`), population AIFs (`@register_aif`), fitters (`@register_fitter`), T1 mapping methods (`@register_t1_method`), concentration models (`@register_concentration_model`), IVIM fitting methods (`@register_ivim_fitting_method`), AIF detectors (`@register_aif_detector`), AIF sources (`@register_aif_source`), and convolution methods (`@register_convolution`).
 
 4. **Hardware Abstraction** — All numerical code uses the `xp = get_array_module()` pattern for CPU/GPU transparency. GPU acceleration via CuPy is optional; the library functions fully on CPU when CuPy is not installed.
 
@@ -242,7 +242,7 @@ def my_numerical_function(data, aif):
     return result
 ```
 
-**Component Hierarchy**: `BaseComponent(ABC)` is the root for all registered components, providing `name` and `reference` properties. `BaseSignalModel(BaseComponent)` adds `parameters`, `parameter_units`, and `get_bounds()` for all signal models. Modality-specific ABCs inherit from these: `BasePerfusionModel[P]` (DCE), `BaseASLModel` (ASL), `IVIMModel` (IVIM), `DSCConvolutionModel` (DSC). Non-model ABCs (`BaseDeconvolver`, `BaseLeakageCorrector`, `BaseArrivalDetector`, `BaseM0Calibration`, `BaseAIFDetector`, `BaseAIF`, `BaseFitter`) also inherit from `BaseComponent`.
+**Component Hierarchy**: `BaseComponent(ABC)` is the root for all registered components, providing `name` and `reference` properties. `BaseSignalModel(BaseComponent)` adds `parameters`, `parameter_units`, and `get_bounds()` for all signal models. Modality-specific ABCs inherit from these: `BasePerfusionModel[P]` (DCE), `IVIMModel` (IVIM), `DSCConvolutionModel` (DSC). Non-model ABCs (`BaseDeconvolver`, `BaseLeakageCorrector`, `BaseArrivalDetector`, `BaseM0Calibration`, `BaseDifferenceMethod`, `BaseQuantificationMethod`, `BaseAIFDetector`, `BaseAIF`, `BaseFitter`) also inherit from `BaseComponent`.
 
 **FittableModel Protocol**: All four modalities use a shared `LevenbergMarquardtFitter` via the `FittableModel` protocol. Each modality wraps its signal model in a binding adapter (`BoundDCEModel`, `BoundIVIMModel`, `BoundASLModel`, `BoundGammaVariateModel`, `BoundDSCModel`) that fixes independent variables so the fitter only sees free parameters. `BaseBoundModel` provides shared fixed-parameter logic.
 
@@ -446,7 +446,7 @@ export_bids(parameter_maps, output_dir, subject_id, ...) -> Path
 # DCE-MRI
 compute_t1_map(dataset, method="vfa") -> T1MappingResult
 dce_signal_to_concentration(signal, t1_map, acquisition_params, ...) -> ndarray
-fit_model(model_name, concentration, aif, time, ...) -> DCEFitResult
+fit_model(model, concentration, aif, time, ...) -> DCEFitResult
 get_model(name) -> BasePerfusionModel
 list_models() -> list[str]
 
@@ -457,11 +457,11 @@ compute_perfusion_maps(delta_r2, aif, ...) -> dict[str, ParameterMap]
 get_deconvolver(name).deconvolve(delta_r2, aif, ...) -> DeconvolutionResult
 
 # ASL
-quantify_cbf(difference, M0, ...) -> dict[str, ParameterMap]
+quantify_cbf(difference, M0, acquisition, method="single_pld", ...) -> ASLQuantificationResult
 apply_m0_calibration(data, M0, ...) -> ndarray
 
 # IVIM
-fit_ivim(signal, b_values, method="segmented") -> dict[str, ParameterMap]
+fit_ivim(signal, b_values, model="biexponential", fitting="segmented") -> IVIMFitResult
 
 # Pipelines
 run_analysis(data, modality, **kwargs)

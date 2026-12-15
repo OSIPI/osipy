@@ -4,29 +4,36 @@ This module provides the abstract base class for fitters and
 concrete implementations for Levenberg-Marquardt (least squares)
 and Bayesian (MAP) fitting.
 
-Registry-driven extensibility: use ``register_fitter`` / ``get_fitter`` /
-``list_fitters`` to register, lookup, and enumerate fitters by name.
+``FITTERS`` is the registry of the fitters for parametric signal models
+(``lm``, ``bayesian``). The DSC deconvolution methods are in a registry of
+their own (``osipy.dsc.deconvolution.DECONVOLUTION_METHODS``). Use
+``FITTERS.register`` to add a fitter, ``FITTERS.create`` to make one, and
+``FITTERS.names`` to list the names.
 """
 
+from osipy.common.config import MethodConfig
 from osipy.common.fitting.base import BaseFitter
 from osipy.common.fitting.batch import create_empty_maps, create_parameter_maps
-from osipy.common.fitting.bayesian import BayesianFitter
-from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
-from osipy.common.fitting.registry import (
-    get_fitter,
-    list_fitters,
-    register_fitter,
+from osipy.common.fitting.bayesian import BayesianFitter, BayesianFitterConfig
+from osipy.common.fitting.least_squares import (
+    LevenbergMarquardtFitter,
+    LMFitterConfig,
 )
-from osipy.common.fitting.result import FittingResult
+from osipy.common.fitting.registry import FITTERS
+from osipy.common.fitting.stats import fitting_statistics
+
+DEFAULT_FITTER: MethodConfig = FITTERS.to_config("lm")
+"""Config of the default fitter (``"lm"`` with its default options)."""
 
 __all__ = [
+    "DEFAULT_FITTER",
+    "FITTERS",
     "BaseFitter",
     "BayesianFitter",
-    "FittingResult",
+    "BayesianFitterConfig",
+    "LMFitterConfig",
     "LevenbergMarquardtFitter",
     "create_empty_maps",
     "create_parameter_maps",
-    "get_fitter",
-    "list_fitters",
-    "register_fitter",
+    "fitting_statistics",
 ]

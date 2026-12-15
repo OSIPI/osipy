@@ -58,11 +58,6 @@ class TestLoadNifti:
         assert dataset.time_points is not None
         assert len(dataset.time_points) == 30
 
-    def test_file_not_found(self) -> None:
-        """Test that missing file raises FileNotFoundError."""
-        with pytest.raises(FileNotFoundError):
-            load_nifti("/nonexistent/path.nii.gz")
-
     def test_invalid_extension(self, tmp_path: Path) -> None:
         """Test that invalid extension raises IOError."""
         bad_file = tmp_path / "test.txt"

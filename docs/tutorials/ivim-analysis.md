@@ -8,7 +8,7 @@ Separate diffusion and perfusion components from multi-b-value DWI data using bi
 - Multi-b-value DWI data (minimum 4 b-values, ideally 8+)
 - Understanding of basic diffusion MRI concepts
 
-**Using the CLI?** Generate a config with `osipy --dump-defaults ivim > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The fitting strategy (`fitting.method`: segmented, full, or bayesian) and the signal model (`model.model`: biexponential or simplified) are selectable config blocks; the Bayesian strategy exposes `prior_scale`/`noise_std`/`compute_uncertainty`, and `bounds`/`initial_guess` overrides live under `fitting`. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
+**Using the CLI?** Generate a config with `osipy --dump-defaults ivim > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The signal model (`model.method`: biexponential or simplified) and the fitting method (`fitting.method`: segmented, full, or bayesian) are config blocks that you can select. Each fitting method has a nested `fitter` block, and the `bounds` and `initial_guess` options. The Bayesian method also has `prior_scale`, `noise_std` and `compute_uncertainty`. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
 
 ## Background
 
@@ -140,14 +140,13 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
 !!! example "Fit the IVIM bi-exponential model"
 
     ```python
-    from osipy.ivim import FittingMethod
-
     # Fit IVIM bi-exponential model (takes raw signal array, not PerfusionDataset)
     result = osipy.fit_ivim(
         signal=dwi_dataset.data,
         b_values=b_values,
         mask=mask,
-        method=FittingMethod.SEGMENTED,  # SEGMENTED or FULL
+        model="biexponential",  # "biexponential" or "simplified"
+        fitting="segmented",    # "segmented", "full" or "bayesian"
     )
 
     # result is an IVIMFitResult object with ParameterMap attributes
@@ -172,8 +171,11 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
 
 | Method | Description | Best For |
 |--------|-------------|----------|
-| `segmented` | Two-step: D from high b, then D*/f | Noisy data, faster |
-| `full` | Simultaneous 4-parameter fit | High SNR data |
+| `segmented` | Initial estimates in two segments (D and f from high b, D* from low b), then a fit of all parameters | Noisy data |
+| `full` | Initial estimates from all b-values, then a fit of all parameters | High SNR data |
+| `bayesian` | Least-squares fit, then a MAP fit with priors from the first fit | Noisy data |
+
+The `bayesian` method computes uncertainty maps, but `fit_ivim()`, the pipeline and the CLI do not return them today. Only `BayesianIVIMFitting.fit()` returns the `{param}_std` maps.
 
 !!! example "Compare segmented and full fitting methods"
 
@@ -183,7 +185,7 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
         signal=dwi_dataset.data,
         b_values=b_values,
         mask=mask,
-        method=FittingMethod.FULL,
+        fitting="full",
     )
 
     print(f"\nMethod Comparison (R²):")
@@ -198,7 +200,7 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     IVIM fitting uses physiologically motivated constraints:
 
     ```python
-    from osipy.ivim import IVIMFitParams
+    from osipy.ivim import SegmentedFittingConfig
 
     # Default parameter bounds (can be customized)
     # D:     [0.1, 5.0] × 10⁻³ mm²/s
@@ -209,12 +211,12 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
     # Critical constraint: D* > D (always enforced)
     # This ensures D* represents faster pseudo-diffusion
 
-    # Custom bounds for specific applications
-    custom_params = IVIMFitParams(
-        method=FittingMethod.SEGMENTED,
+    # Custom bounds for specific applications. The keys are the parameter
+    # names of the model: "S0", "D", "D*" and "f". A different key is an error.
+    custom_fitting = SegmentedFittingConfig(
         bounds={
             "D": (0.0005, 0.003),    # Tighter D range
-            "D_star": (0.01, 0.05),  # Tighter D* range
+            "D*": (0.01, 0.05),      # Tighter D* range
             "f": (0.0, 0.5),         # Lower max f
         },
     )
@@ -223,7 +225,7 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
         signal=dwi_dataset.data,
         b_values=b_values,
         mask=mask,
-        params=custom_params,
+        fitting=custom_fitting,
     )
     ```
 
@@ -397,7 +399,6 @@ Save results in BIDS format:
     ```python
     import numpy as np
     import osipy
-    from osipy.ivim import FittingMethod
 
     # 1. Load data (returns PerfusionDataset)
     dwi_dataset = osipy.load_nifti("dwi_multi_b.nii.gz")
@@ -412,7 +413,7 @@ Save results in BIDS format:
         signal=dwi_dataset.data,
         b_values=b_values,
         mask=mask,
-        method=FittingMethod.SEGMENTED,
+        fitting="segmented",
     )
 
     # 4. Extract and report results (IVIMFitResult has ParameterMap attributes)

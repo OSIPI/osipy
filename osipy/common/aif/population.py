@@ -32,28 +32,17 @@ References
 """
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from osipy.common.aif.base import ArterialInputFunction, BaseAIF
+from osipy.common.aif.registry import POPULATION_AIFS
 from osipy.common.backend.array_module import get_array_module
-from osipy.common.exceptions import AIFError
 from osipy.common.types import AIFType
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
-
-
-class PopulationAIFType(Enum):
-    """Enumeration of available population AIF models."""
-
-    PARKER = "parker"
-    GEORGIOU = "georgiou"
-    FRITZ_HANSEN = "fritz_hansen"
-    WEINMANN = "weinmann"
-    MCGRATH = "mcgrath"
 
 
 @dataclass
@@ -64,6 +53,11 @@ class ParkerAIFParams:
         Cb(t) = A1/(σ1√(2π)) * exp(-(t-T1)²/(2σ1²))
               + A2/(σ2√(2π)) * exp(-(t-T2)²/(2σ2²))
               + α * exp(-β*t) / (1 + exp(-s(t-τ)))
+
+    The field names follow Eq. 1 of Parker et al. (2006): ``a1``, ``a2``
+    are A1, A2; ``t1``, ``t2`` are T1, T2, the centers of the Gaussians
+    (not relaxation times); ``sigma1``, ``sigma2``, ``alpha``, ``beta``,
+    ``s`` and ``tau`` are σ1, σ2, α, β, s and τ.
 
     Default values are from Parker et al. (2006).
     """
@@ -85,6 +79,7 @@ class ParkerAIFParams:
     tau: float = 0.483  # min
 
 
+@POPULATION_AIFS.register("parker")
 class ParkerAIF(BaseAIF):
     """Parker population AIF (OSIPI M.IC2.001).
 
@@ -103,6 +98,11 @@ class ParkerAIF(BaseAIF):
 
     GPU/CPU agnostic - operates on same device as input time array.
 
+    Parameters
+    ----------
+    params : ParkerAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
     References
     ----------
     .. [1] Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000.
@@ -110,64 +110,10 @@ class ParkerAIF(BaseAIF):
     .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
-    def __init__(self, params: ParkerAIFParams | None = None) -> None:
-        """Initialize Parker AIF.
-
-        Parameters
-        ----------
-        params : ParkerAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or ParkerAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Parker Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters.
-
-        Returns
-        -------
-        dict[str, float]
-            Parameter names and values.
-        """
-        p = self.params
-        return {
-            "a1": p.a1,
-            "t1": p.t1,
-            "sigma1": p.sigma1,
-            "a2": p.a2,
-            "t2": p.t2,
-            "sigma2": p.sigma2,
-            "alpha": p.alpha,
-            "beta": p.beta,
-            "s": p.s,
-            "tau": p.tau,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = ParkerAIFParams
+    params: ParkerAIFParams
+    name = "Parker Population AIF"
+    reference = "Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
@@ -227,6 +173,11 @@ class GeorgiouAIFParams:
     The Georgiou AIF extends the Parker model with improved individual
     variability handling.
 
+    ``m1`` and ``m2`` are the centers of the two Gaussians. Georgiou et al.
+    (2019), Eq. 1, uses the symbols m1 and m2 for the rate constants of
+    exponential terms; the functional form of this class is not the form
+    of the paper.
+
     Default values are from Georgiou et al. (2019).
     """
 
@@ -245,6 +196,7 @@ class GeorgiouAIFParams:
     beta: float = 0.05  # min⁻¹
 
 
+@POPULATION_AIFS.register("georgiou")
 class GeorgiouAIF(BaseAIF):
     """Georgiou population AIF (OSIPI M.IC2.002).
 
@@ -254,62 +206,21 @@ class GeorgiouAIF(BaseAIF):
 
     GPU/CPU agnostic - operates on same device as input time array.
 
+    Parameters
+    ----------
+    params : GeorgiouAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
     References
     ----------
     .. [1] Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963.
     .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
-    def __init__(self, params: GeorgiouAIFParams | None = None) -> None:
-        """Initialize Georgiou AIF.
-
-        Parameters
-        ----------
-        params : GeorgiouAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or GeorgiouAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Georgiou Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "sigma1": p.sigma1,
-            "a2": p.a2,
-            "m2": p.m2,
-            "sigma2": p.sigma2,
-            "alpha": p.alpha,
-            "beta": p.beta,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = GeorgiouAIFParams
+    params: GeorgiouAIFParams
+    name = "Georgiou Population AIF"
+    reference = "Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
@@ -379,6 +290,7 @@ class FritzHansenAIFParams:
     m2: float = 0.0111  # min⁻¹
 
 
+@POPULATION_AIFS.register("fritz_hansen")
 class FritzHansenAIF(BaseAIF):
     """Fritz-Hansen population AIF.
 
@@ -388,6 +300,11 @@ class FritzHansenAIF(BaseAIF):
 
     GPU/CPU agnostic - operates on same device as input time array.
 
+    Parameters
+    ----------
+    params : FritzHansenAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
     References
     ----------
     Fritz-Hansen T, Rostrup E, Larsson HB, Søndergaard L, Ring P, Henriksen O
@@ -396,52 +313,10 @@ class FritzHansenAIF(BaseAIF):
     doi:10.1002/mrm.1910360209
     """
 
-    def __init__(self, params: FritzHansenAIFParams | None = None) -> None:
-        """Initialize Fritz-Hansen AIF.
-
-        Parameters
-        ----------
-        params : FritzHansenAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or FritzHansenAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Fritz-Hansen Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Fritz-Hansen T et al. (1996). Magn Reson Med 36(2):225-231."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "a2": p.a2,
-            "m2": p.m2,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = FritzHansenAIFParams
+    params: FritzHansenAIFParams
+    name = "Fritz-Hansen Population AIF"
+    reference = "Fritz-Hansen T et al. (1996). Magn Reson Med 36(2):225-231."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
@@ -500,6 +375,7 @@ class WeinmannAIFParams:
     dose: float = 0.1  # typical clinical dose
 
 
+@POPULATION_AIFS.register("weinmann")
 class WeinmannAIF(BaseAIF):
     """Weinmann population AIF.
 
@@ -510,59 +386,21 @@ class WeinmannAIF(BaseAIF):
 
     GPU/CPU agnostic - operates on same device as input time array.
 
+    Parameters
+    ----------
+    params : WeinmannAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
     References
     ----------
     Weinmann HJ et al. (1984). Physiological Chemistry and Physics
     and Medical NMR 16(2):167-172.
     """
 
-    def __init__(self, params: WeinmannAIFParams | None = None) -> None:
-        """Initialize Weinmann AIF.
-
-        Parameters
-        ----------
-        params : WeinmannAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or WeinmannAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Weinmann Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Weinmann HJ et al. (1984). Physiol Chem Phys Med NMR 16(2):167-172."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "a2": p.a2,
-            "m2": p.m2,
-            "dose": p.dose,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = WeinmannAIFParams
+    params: WeinmannAIFParams
+    name = "Weinmann Population AIF"
+    reference = "Weinmann HJ et al. (1984). Physiol Chem Phys Med NMR 16(2):167-172."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
@@ -622,6 +460,7 @@ class McGrathAIFParams:
     beta: float = 0.1  # washout rate (min^-1)
 
 
+@POPULATION_AIFS.register("mcgrath")
 class McGrathAIF(BaseAIF):
     """McGrath preclinical population AIF.
 
@@ -630,64 +469,20 @@ class McGrathAIF(BaseAIF):
 
     GPU/CPU agnostic - operates on same device as input time array.
 
+    Parameters
+    ----------
+    params : McGrathAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
     References
     ----------
     .. [1] McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184.
     """
 
-    def __init__(self, params: McGrathAIFParams | None = None) -> None:
-        """Initialize McGrath AIF.
-
-        Parameters
-        ----------
-        params : McGrathAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or McGrathAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "McGrath Preclinical AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters.
-
-        Returns
-        -------
-        dict[str, float]
-            Parameter names and values.
-        """
-        p = self.params
-        return {
-            "a_gv": p.a_gv,
-            "alpha": p.alpha,
-            "tau": p.tau,
-            "a_exp": p.a_exp,
-            "beta": p.beta,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = McGrathAIFParams
+    params: McGrathAIFParams
+    name = "McGrath Preclinical AIF"
+    reference = "McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
@@ -737,133 +532,3 @@ class McGrathAIF(BaseAIF):
             aif_type=AIFType.POPULATION,
             population_model="McGrath",
         )
-
-
-import logging
-
-_logger = logging.getLogger(__name__)
-
-# Module-level AIF registry for dynamic lookup and extension
-AIF_REGISTRY: dict[str, type[BaseAIF]] = {
-    "parker": ParkerAIF,
-    "georgiou": GeorgiouAIF,
-    "fritz_hansen": FritzHansenAIF,
-    "fritz-hansen": FritzHansenAIF,
-    "weinmann": WeinmannAIF,
-    "mcgrath": McGrathAIF,
-}
-
-
-def register_aif(name: str):
-    """Decorator to register a population AIF model.
-
-    Registers a ``BaseAIF`` subclass in ``AIF_REGISTRY`` so it can be
-    looked up by name via ``get_population_aif()``.
-
-    Parameters
-    ----------
-    name : str
-        Registry key for the AIF (e.g. ``'my_aif'``).
-
-    Returns
-    -------
-    Callable
-        Class decorator.
-
-    Examples
-    --------
-    >>> from osipy.common.aif.population import register_aif
-    >>> from osipy.common.aif.base import BaseAIF
-    >>> @register_aif("custom")
-    ... class CustomAIF(BaseAIF):
-    ...     # implement abstract methods ...
-    ...     pass
-    """
-
-    def decorator(cls: type[BaseAIF]) -> type[BaseAIF]:
-        if name in AIF_REGISTRY:
-            _logger.warning(
-                "Overwriting existing AIF '%s' (%s) with %s",
-                name,
-                AIF_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        AIF_REGISTRY[name] = cls
-        return cls
-
-    return decorator
-
-
-# Factory function for population AIFs
-def get_population_aif(aif_type: str | PopulationAIFType) -> BaseAIF:
-    """Get a population AIF model instance.
-
-    Parameters
-    ----------
-    aif_type : str or PopulationAIFType
-        Type of population AIF: 'parker', 'georgiou', 'fritz_hansen', 'weinmann',
-        or any name added via ``register_aif()``.
-
-    Returns
-    -------
-    BaseAIF
-        AIF model instance.
-
-    Raises
-    ------
-    AIFError
-        If AIF type is not recognized.
-    """
-    if isinstance(aif_type, PopulationAIFType):
-        aif_type = aif_type.value
-
-    if isinstance(aif_type, str):
-        aif_type = aif_type.lower()
-
-    if aif_type not in AIF_REGISTRY:
-        valid = sorted({k for k in AIF_REGISTRY if "-" not in k})
-        msg = f"Unknown AIF type: {aif_type}. Valid types: {valid}"
-        raise AIFError(msg)
-
-    return AIF_REGISTRY[aif_type]()
-
-
-def list_aifs() -> list[str]:
-    """Return names of all registered AIF models.
-
-    Returns only canonical names, filtering out aliases (e.g. hyphenated
-    variants like ``'fritz-hansen'``).
-
-    Returns
-    -------
-    list[str]
-        Sorted list of registered AIF names.
-    """
-    return sorted(k for k in AIF_REGISTRY if "-" not in k)
-
-
-def parker_aif_curve(
-    t: "NDArray[np.floating[Any]]",
-    params: ParkerAIFParams | None = None,
-) -> "NDArray[np.floating[Any]]":
-    """Compute Parker AIF concentration values directly.
-
-    Convenience function that returns just the concentration array
-    without wrapping in an ArterialInputFunction object.
-
-    GPU/CPU agnostic - operates on same device as input.
-
-    Parameters
-    ----------
-    t : NDArray[np.floating]
-        Time points in seconds.
-    params : ParkerAIFParams, optional
-        Model parameters. Uses published defaults if not provided.
-
-    Returns
-    -------
-    NDArray[np.floating]
-        AIF concentration values (mM).
-    """
-    aif = ParkerAIF(params)
-    return aif.get_concentration(t)

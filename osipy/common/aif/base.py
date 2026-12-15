@@ -3,7 +3,7 @@
 This module provides the abstract base class for AIF implementations
 and the ArterialInputFunction dataclass for storing AIF data.
 
-Population AIF models registered with ``@register_aif`` follow the
+Population AIF models registered with ``@POPULATION_AIFS.register`` follow the
 OSIPI CAPLEX convention for model identification (e.g. M.IC2.001
 for the Parker AIF, M.IC2.002 for the Georgiou AIF).
 
@@ -19,8 +19,8 @@ References
 """
 
 from abc import abstractmethod
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
@@ -88,13 +88,7 @@ class ArterialInputFunction:
         self._validate()
 
     def _validate(self) -> None:
-        """Validate AIF data consistency.
-
-        Raises
-        ------
-        ValueError
-            If validation fails.
-        """
+        """Validate AIF data consistency; raise ``AIFError`` on failure."""
         if len(self.time) != len(self.concentration):
             msg = (
                 f"time length ({len(self.time)}) must match "
@@ -131,6 +125,23 @@ class BaseAIF(BaseComponent):
     This enables a consistent interface for using different AIF
     sources in pharmacokinetic modeling.
 
+    A model that keeps its parameters in a dataclass sets ``params_class``.
+    It then gets ``__init__`` and ``get_parameters`` from this class. A
+    model without such a dataclass overrides ``get_parameters``.
+
+    Parameters
+    ----------
+    params : Any
+        Instance of ``params_class`` with the model parameters. If None,
+        the model uses ``params_class()``, the published defaults.
+
+    Attributes
+    ----------
+    params_class : type | None
+        Dataclass of the model parameters, or None.
+    params : Any
+        The model parameters, an instance of ``params_class``.
+
     Examples
     --------
     >>> class MyAIF(BaseAIF):
@@ -146,10 +157,18 @@ class BaseAIF(BaseComponent):
     ...         return {"tau": 100.0}
     """
 
+    params_class: ClassVar[type[Any] | None] = None
+    params: Any
+
+    def __init__(self, params: Any = None) -> None:
+        if params is None and self.params_class is not None:
+            params = self.params_class()
+        self.params = params
+
     @property
     @abstractmethod
     def name(self) -> str:
-        """Return human-readable AIF model name.
+        """Human-readable AIF model name.
 
         Returns
         -------
@@ -161,7 +180,7 @@ class BaseAIF(BaseComponent):
     @property
     @abstractmethod
     def reference(self) -> str:
-        """Return literature citation for this AIF model.
+        """Literature citation for this AIF model.
 
         Returns
         -------
@@ -171,7 +190,7 @@ class BaseAIF(BaseComponent):
         ...
 
     @abstractmethod
-    def __call__(self, t: "NDArray[np.floating[Any]]") -> "NDArray[np.floating[Any]]":
+    def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Evaluate AIF at given time points.
 
         Parameters
@@ -181,43 +200,49 @@ class BaseAIF(BaseComponent):
 
         Returns
         -------
-        NDArray[np.floating]
-            Concentration values at each time point in mM.
+        ArterialInputFunction
+            The AIF, with the concentration at each time point in mM.
         """
         ...
 
-    @abstractmethod
     def get_parameters(self) -> dict[str, float]:
         """Return current AIF model parameters.
+
+        The default gives the fields of ``params`` in their declaration
+        order.
 
         Returns
         -------
         dict[str, float]
             Parameter names and values.
-        """
-        ...
 
-    def to_arterial_input_function(
-        self,
-        time: "NDArray[np.floating[Any]]",
-    ) -> ArterialInputFunction:
-        """Convert to ArterialInputFunction dataclass.
+        Raises
+        ------
+        NotImplementedError
+            If ``params`` is None. A model without a ``params_class``
+            must override this method.
+        """
+        if self.params is None:
+            msg = (
+                f"{type(self).__name__} has no params: set params_class or "
+                "override get_parameters"
+            )
+            raise NotImplementedError(msg)
+        return asdict(self.params)
+
+    def get_concentration(
+        self, t: "NDArray[np.floating[Any]]"
+    ) -> "NDArray[np.floating[Any]]":
+        """Get AIF concentration values at specified time points.
 
         Parameters
         ----------
-        time : NDArray[np.floating]
-            Time points at which to evaluate the AIF.
+        t : NDArray[np.floating]
+            Time points in seconds.
 
         Returns
         -------
-        ArterialInputFunction
-            AIF data container.
+        NDArray[np.floating]
+            AIF concentration values (mM).
         """
-        return ArterialInputFunction(
-            time=time,
-            concentration=self(time),
-            aif_type=AIFType.POPULATION,
-            population_model=self.name,
-            model_parameters=self.get_parameters(),
-            reference=self.reference,
-        )
+        return self(t).concentration

@@ -12,7 +12,7 @@ OSIPI-compliant MRI perfusion analysis library.
 > [!WARNING]
 > osipy is under active development and has **not** been validated for clinical, research, or any other use. Do not use in professional imaging pipelines. APIs may change between releases.
 
-A Python library implementing [OSIPI](https://www.osipi.org/) standards for MRI perfusion data analysis across four modalities: DCE-MRI, DSC-MRI, ASL, and IVIM. Supports multi-vendor DICOM, NIfTI, and BIDS data formats with optional GPU acceleration.
+A Python library implementing [OSIPI](https://www.osipi.org/) standards for MRI perfusion data analysis across four modalities: DCE-MRI, DSC-MRI, ASL, and IVIM. Supports DICOM, NIfTI, and BIDS data formats with optional GPU acceleration.
 
 ## Features
 
@@ -23,7 +23,6 @@ A Python library implementing [OSIPI](https://www.osipi.org/) standards for MRI 
 - **Standards** — Parameter naming, units, and symbols follow [CAPLEX](https://osipi.github.io/OSIPI_CAPLEX/) (DCE/DSC) and the [ASL Lexicon](https://osipi.github.io/ASL-Lexicon/)
 - **Extensible** — Registry-driven architecture: add models, fitters, or methods with a single decorator
 - **GPU-ready** — Transparent CPU/GPU portability via array module abstraction (NumPy/CuPy)
-- **Multi-vendor** — DICOM metadata extraction for GE, Siemens, and Philips scanners
 
 ## Installation
 
@@ -59,10 +58,10 @@ print(ktrans.statistics())
 **DCE-MRI:**
 
 ```python
-from osipy.dce import fit_model, compute_t1_map, list_models
+from osipy.dce import fit_model, compute_t1_map, DCE_MODELS
 
 # Available models
-print(list_models())  # ['tofts', 'extended_tofts', 'patlak', '2cxm', '2cum']
+print(DCE_MODELS.names())  # ['tofts', 'extended_tofts', 'patlak', '2cxm', '2cum']
 
 # T1 mapping
 t1_map = compute_t1_map(signal, flip_angles, tr, method="vfa")
@@ -74,21 +73,22 @@ result = fit_model("extended_tofts", concentration=conc, aif=aif, time=time, mas
 **DSC-MRI:**
 
 ```python
-from osipy.dsc import compute_perfusion_maps, get_deconvolver
+from osipy.dsc import compute_perfusion_maps
 
-maps = compute_perfusion_maps(delta_r2, aif, time, mask=mask, deconvolution_method="oSVD")
+maps = compute_perfusion_maps(delta_r2, aif, time, mask=mask, deconvolution="oSVD")
 # maps.cbv, maps.cbf, maps.mtt, maps.ttp, maps.tmax
 ```
 
 **ASL:**
 
 ```python
-from osipy.asl import quantify_cbf
+from osipy.asl import ASLAcquisitionParams, quantify_cbf
 
-cbf = quantify_cbf(
-    difference_image, labeling_scheme="pcasl",
-    pld=1800, label_duration=1800, m0=m0_data,
+acquisition = ASLAcquisitionParams(
+    labeling_type="pcasl", pld=1800.0, labeling_duration=1800.0
 )
+result = quantify_cbf(difference_image, m0_data, acquisition)
+cbf = result.cbf_map
 ```
 
 **IVIM:**
@@ -96,7 +96,7 @@ cbf = quantify_cbf(
 ```python
 from osipy.ivim import fit_ivim
 
-result = fit_ivim(dwi_data, b_values, fitting_method="segmented", b_threshold=200)
+result = fit_ivim(dwi_data, b_values, model="biexponential", fitting="segmented")
 # result.d_map, result.d_star_map, result.f_map
 ```
 
@@ -120,9 +120,10 @@ osipy --help-me-pls
 
 ```python
 from osipy.common.io import discover_dicom, load_dicom_series, load_nifti
+from osipy.common.types import Modality
 
 # NIfTI (auto-reads an adjacent BIDS sidecar when present)
-dataset = load_nifti("/path/to/dce.nii.gz", modality="dce")
+dataset = load_nifti("/path/to/dce.nii.gz", modality=Modality.DCE)
 
 # DICOM: observe first, then load.
 series = discover_dicom("/path/to/dicom_dir")
@@ -137,10 +138,10 @@ dataset = load_dicom_series(
 All components use a registry pattern. Adding a custom model is one file, one decorator:
 
 ```python
-from osipy.dce.models.registry import register_model
+from osipy.dce.models.registry import DCE_MODELS
 from osipy.dce.models.base import BasePerfusionModel
 
-@register_model("my_model")
+@DCE_MODELS.register("my_model")
 class MyModel(BasePerfusionModel):
     ...
 
@@ -153,10 +154,10 @@ Registries exist for models, fitters, deconvolvers, AIF detectors, leakage corre
 ## Population AIFs
 
 ```python
-from osipy.common.aif import get_population_aif, list_aifs
+from osipy.common.aif import POPULATION_AIFS
 
-print(list_aifs())  # ['parker', 'fritz_hansen', 'georgiou', 'mcgrath']
-aif = get_population_aif("parker")
+print(POPULATION_AIFS.names())  # ['fritz_hansen', 'georgiou', 'mcgrath', 'parker', 'weinmann']
+aif = POPULATION_AIFS.create("parker")
 ```
 
 ## GPU Acceleration
@@ -176,7 +177,7 @@ pytest                    # Run all tests
 pytest tests/unit/        # Unit tests only
 pytest tests/integration/ # Integration tests
 ruff check .              # Lint
-mypy osipy                # Type check
+ty check                  # Type check
 mkdocs serve              # Local docs at http://127.0.0.1:8000
 ```
 

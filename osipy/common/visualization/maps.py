@@ -1,13 +1,13 @@
 """Parameter map visualization functions.
 
 This module provides functions for visualizing perfusion parameter maps.
-
-NO scipy dependency - uses numpy for linear regression.
 """
 
 from typing import TYPE_CHECKING, Any
 
+import matplotlib.pyplot as plt
 import numpy as np
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from osipy.common.exceptions import DataValidationError
 
@@ -15,16 +15,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from osipy.common.parameter_map import ParameterMap
-
-
-# Check for matplotlib availability
-try:
-    import matplotlib.pyplot as plt
-    from mpl_toolkits.axes_grid1 import make_axes_locatable
-
-    HAS_MATPLOTLIB = True
-except ImportError:
-    HAS_MATPLOTLIB = False
 
 
 def plot_parameter_map(
@@ -83,18 +73,14 @@ def plot_parameter_map(
 
     Returns
     -------
-    matplotlib.figure.Figure or matplotlib.axes.Axes
-        The figure or axes with the plot.
+    matplotlib.figure.Figure
+        The figure with the plot. If ``ax`` is given, this is ``ax.figure``.
 
     Raises
     ------
-    ImportError
-        If matplotlib is not available.
+    DataValidationError
+        If the data is not 2D or 3D.
     """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
     # Handle cmap alias
     if cmap is not None:
         colormap = cmap
@@ -120,39 +106,21 @@ def plot_parameter_map(
 
     title = title or default_title
 
-    # Handle 2D data
-    if data.ndim == 2:
-        slice_data = data
-        mask_slice = mask if mask is not None else None
-        underlay_slice = underlay if underlay is not None else None
-        quality_mask_slice = quality_mask
-    elif data.ndim == 3:
-        # Get slice
+    # Take the slice of 3D data. 2D data is already a slice.
+    slice_data, mask_slice, underlay_slice, quality_mask_slice = (
+        data,
+        mask,
+        underlay,
+        quality_mask,
+    )
+    if data.ndim == 3:
         if slice_idx is None:
             slice_idx = data.shape[axis] // 2
-
-        if axis == 0:
-            slice_data = data[slice_idx, :, :]
-            mask_slice = mask[slice_idx, :, :] if mask is not None else None
-            underlay_slice = underlay[slice_idx, :, :] if underlay is not None else None
-            quality_mask_slice = (
-                quality_mask[slice_idx, :, :] if quality_mask is not None else None
-            )
-        elif axis == 1:
-            slice_data = data[:, slice_idx, :]
-            mask_slice = mask[:, slice_idx, :] if mask is not None else None
-            underlay_slice = underlay[:, slice_idx, :] if underlay is not None else None
-            quality_mask_slice = (
-                quality_mask[:, slice_idx, :] if quality_mask is not None else None
-            )
-        else:
-            slice_data = data[:, :, slice_idx]
-            mask_slice = mask[:, :, slice_idx] if mask is not None else None
-            underlay_slice = underlay[:, :, slice_idx] if underlay is not None else None
-            quality_mask_slice = (
-                quality_mask[:, :, slice_idx] if quality_mask is not None else None
-            )
-    else:
+        slice_data = np.take(data, slice_idx, axis=axis)
+        mask_slice = _take_slice(mask, slice_idx, axis)
+        underlay_slice = _take_slice(underlay, slice_idx, axis)
+        quality_mask_slice = _take_slice(quality_mask, slice_idx, axis)
+    elif data.ndim != 2:
         msg = f"Cannot plot {data.ndim}D data"
         raise DataValidationError(msg)
 
@@ -207,119 +175,8 @@ def plot_parameter_map(
     return fig
 
 
-def plot_parameter_comparison(
-    *maps_args: "ParameterMap",
-    maps: list["ParameterMap"] | None = None,
-    slice_idx: int | None = None,
-    axis: int = 2,
-    colormap: str = "viridis",
-    figsize: tuple[float, float] | None = None,
-) -> Any:
-    """Plot multiple parameter maps side by side.
-
-    Parameters
-    ----------
-    *maps_args : ParameterMap
-        Parameter maps to compare (positional arguments).
-    maps : list[ParameterMap], optional
-        List of parameter maps (alternative to positional args).
-    slice_idx : int, optional
-        Slice index to display.
-    axis : int
-        Slice axis.
-    colormap : str
-        Colormap name.
-    figsize : tuple, optional
-        Figure size.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The figure with the plots.
-    """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
-    # Handle both positional args and maps parameter
-    if maps is None:
-        maps = list(maps_args)
-        # If the first argument is already a list, use it directly
-        if len(maps) == 1 and isinstance(maps[0], list):
-            maps = maps[0]
-
-    n_maps = len(maps)
-    if figsize is None:
-        figsize = (4 * n_maps, 4)
-
-    fig, axes = plt.subplots(1, n_maps, figsize=figsize)
-    if n_maps == 1:
-        axes = [axes]
-
-    for ax, pmap in zip(axes, maps, strict=False):
-        plot_parameter_map(
-            pmap, slice_idx=slice_idx, axis=axis, colormap=colormap, ax=ax
-        )
-
-    plt.tight_layout()
-    return fig
-
-
-def create_montage(
-    data: "NDArray[np.floating[Any]]",
-    n_cols: int = 5,
-    colormap: str = "viridis",
-    vmin: float | None = None,
-    vmax: float | None = None,
-    figsize: tuple[float, float] | None = None,
-) -> Any:
-    """Create a montage of all slices in a 3D volume.
-
-    Parameters
-    ----------
-    data : NDArray
-        3D data volume.
-    n_cols : int
-        Number of columns in montage.
-    colormap : str
-        Colormap name.
-    vmin, vmax : float, optional
-        Color limits.
-    figsize : tuple, optional
-        Figure size.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The figure with the montage.
-    """
-    if not HAS_MATPLOTLIB:
-        msg = "matplotlib is required for visualization"
-        raise ImportError(msg)
-
-    n_slices = data.shape[2]
-    n_rows = int(np.ceil(n_slices / n_cols))
-
-    if figsize is None:
-        figsize = (3 * n_cols, 3 * n_rows)
-
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=figsize)
-    axes = np.atleast_2d(axes)
-
-    for i in range(n_slices):
-        row = i // n_cols
-        col = i % n_cols
-        axes[row, col].imshow(
-            data[:, :, i].T, cmap=colormap, vmin=vmin, vmax=vmax, origin="lower"
-        )
-        axes[row, col].axis("off")
-        axes[row, col].set_title(f"Slice {i}")
-
-    # Hide empty axes
-    for i in range(n_slices, n_rows * n_cols):
-        row = i // n_cols
-        col = i % n_cols
-        axes[row, col].axis("off")
-
-    plt.tight_layout()
-    return fig
+def _take_slice(
+    array: "NDArray[Any] | None", slice_idx: int, axis: int
+) -> "NDArray[Any] | None":
+    """Return the 2D slice ``slice_idx`` of a 3D array along ``axis``."""
+    return None if array is None else np.take(array, slice_idx, axis=axis)

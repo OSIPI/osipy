@@ -16,7 +16,7 @@ import time as timer
 import pytest
 
 from osipy.common.backend.array_module import get_array_module
-from osipy.dsc.deconvolution import DeconvolutionResult, get_deconvolver
+from osipy.dsc.deconvolution import DECONVOLUTION_METHODS, DeconvolutionResult
 
 
 class TestOSIPIDSCReferenceData:
@@ -60,7 +60,7 @@ class TestOSIPIDSCReferenceData:
         if self.cases is None:
             pytest.skip("OSIPI DSC DRO CSV data not found")
 
-        deconvolver = get_deconvolver(method)
+        deconvolver = DECONVOLUTION_METHODS.create(method)
 
         n_pass = 0
         n_fail = 0

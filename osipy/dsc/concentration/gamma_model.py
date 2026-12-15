@@ -7,7 +7,7 @@ can use for recirculation removal.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 from osipy.common.backend.array_module import get_array_module
 from osipy.common.models.base import BaseSignalModel
@@ -24,21 +24,17 @@ class _GammaVariateSignalModel(BaseSignalModel):
     Parameters are: k (amplitude), t0 (arrival), alpha (shape), beta (scale).
     """
 
-    @property
-    def name(self) -> str:
-        return "Gamma Variate"
-
-    @property
-    def parameters(self) -> list[str]:
-        return ["k", "t0", "alpha", "beta"]
-
-    @property
-    def parameter_units(self) -> dict[str, str]:
-        return {"k": "a.u.", "t0": "s", "alpha": "", "beta": "s"}
-
-    @property
-    def reference(self) -> str:
-        return "Thompson HK et al. Circ Res 1964;14:502-515."
+    name = "Gamma Variate"
+    reference = "Thompson HK et al. Circ Res 1964;14:502-515."
+    parameters: ClassVar[list[str]] = ["k", "t0", "alpha", "beta"]
+    """Parameter names, in the order of the parameter arrays."""
+    parameter_units: ClassVar[dict[str, str]] = {
+        "k": "a.u.",
+        "t0": "s",
+        "alpha": "",
+        "beta": "s",
+    }
+    """Unit of each parameter."""
 
     def get_bounds(self) -> dict[str, tuple[float, float]]:
         return {
@@ -77,8 +73,8 @@ class BoundGammaVariateModel(BaseBoundModel):
         self._time = xp.asarray(time)
         self._peak_time = peak_time
 
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer time array to the target device."""
         super().ensure_device(xp)
         self._time = xp.asarray(self._time)
 
@@ -178,10 +174,7 @@ class BoundGammaVariateModel(BaseBoundModel):
         full_guess[all_names.index("alpha"), :] = alpha_init
         full_guess[all_names.index("beta"), :] = beta_init
 
-        if not self._fixed:
-            return full_guess
+        return self._select_free(full_guess, xp)
 
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
-        return free_guess
+
+__all__ = ["BoundGammaVariateModel"]

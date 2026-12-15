@@ -6,9 +6,10 @@ Implements ``C(t) = CBF * AIF(t) * R(t)`` (convolution) as a
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 from osipy.common.backend.array_module import get_array_module
+from osipy.common.exceptions import DataValidationError
 from osipy.common.models.base import BaseSignalModel
 from osipy.common.models.fittable import BaseBoundModel
 
@@ -20,7 +21,8 @@ if TYPE_CHECKING:
 class DSCConvolutionModel(BaseSignalModel):
     """DSC perfusion forward model: C(t) = CBF * AIF(t) * R(t).
 
-    Parameters are CBF (mL/100g/min), MTT (s), and Ta (s).
+    Parameters are CBF (mL/100g/min), MTT (s), and the arterial delay
+    ``delay`` (s), symbol Ta (OSIPI: Q.PH1.007).
 
     References
     ----------
@@ -28,32 +30,23 @@ class DSCConvolutionModel(BaseSignalModel):
     .. [2] Ostergaard L et al. MRM 1996;36(5):715-725.
     """
 
-    @property
-    def name(self) -> str:
-        """Return human-readable component name."""
-        return "DSC Convolution"
+    name = "DSC Convolution"
+    reference = "Ostergaard L et al. MRM 1996;36(5):715-725."
+    parameters: ClassVar[list[str]] = ["CBF", "MTT", "delay"]
+    """Parameter names, in the order of the parameter arrays."""
+    parameter_units: ClassVar[dict[str, str]] = {
+        "CBF": "mL/100g/min",
+        "MTT": "s",
+        "delay": "s",
+    }
+    """Unit of each parameter."""
 
-    @property
-    def parameters(self) -> list[str]:
-        """Return list of parameter names: CBF, MTT, Ta."""
-        return ["CBF", "MTT", "Ta"]
-
-    @property
-    def parameter_units(self) -> dict[str, str]:
-        """Return mapping of parameter names to OSIPI-compliant units."""
-        return {"CBF": "mL/100g/min", "MTT": "s", "Ta": "s"}
-
-    @property
-    def reference(self) -> str:
-        """Return primary literature citation."""
-        return "Ostergaard L et al. MRM 1996;36(5):715-725."
-
+    @override
     def get_bounds(self) -> dict[str, tuple[float, float]]:
-        """Return default parameter bounds as {name: (lower, upper)}."""
         return {
             "CBF": (0.0, 1000.0),
             "MTT": (0.0, 60.0),
-            "Ta": (0.0, 30.0),
+            "delay": (0.0, 30.0),
         }
 
 
@@ -76,6 +69,11 @@ class BoundDSCModel(BaseBoundModel):
         ``'circulant'`` (default, delay-insensitive) or ``'toeplitz'`` (causal).
     fixed : dict[str, float] | None
         Parameters to fix.
+
+    Raises
+    ------
+    DataValidationError
+        If ``matrix_type`` is not ``'circulant'`` or ``'toeplitz'``.
     """
 
     def __init__(
@@ -101,13 +99,36 @@ class BoundDSCModel(BaseBoundModel):
 
         if matrix_type == "circulant":
             A = _build_circulant_matrix_xp(self._aif, n, xp) * dt
-        else:
+        elif matrix_type == "toeplitz":
             A = _build_toeplitz_matrix_xp(self._aif, n, xp) * dt
+        else:
+            msg = f"matrix_type must be 'circulant' or 'toeplitz', got {matrix_type!r}"
+            raise DataValidationError(msg)
 
         self._U, self._S, self._Vh = xp.linalg.svd(A, full_matrices=False)
 
+    @property
+    def dt(self) -> float:
+        """Return the time step in seconds."""
+        return self._dt
+
+    @property
+    def svd(
+        self,
+    ) -> tuple[
+        NDArray[np.floating[Any]],
+        NDArray[np.floating[Any]],
+        NDArray[np.floating[Any]],
+    ]:
+        """Return the SVD ``(U, S, Vh)`` of the AIF convolution matrix.
+
+        The matrix is ``U @ diag(S) @ Vh``, and it includes the factor
+        ``dt``. ``S`` is in descending order.
+        """
+        return self._U, self._S, self._Vh
+
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer arrays to the target device."""
         super().ensure_device(xp)
         self._aif = xp.asarray(self._aif)
         self._time = xp.asarray(self._time)
@@ -120,7 +141,7 @@ class BoundDSCModel(BaseBoundModel):
         free_params_batch: NDArray[np.floating[Any]],
         xp: Any,
     ) -> NDArray[np.floating[Any]]:
-        """Forward model: reconstruct C(t) from CBF, MTT, Ta.
+        """Forward model: reconstruct C(t) from CBF, MTT, delay.
 
         Parameters
         ----------
@@ -139,11 +160,11 @@ class BoundDSCModel(BaseBoundModel):
 
         cbf = full_params[all_names.index("CBF"), :]
         mtt = full_params[all_names.index("MTT"), :]
-        ta = full_params[all_names.index("Ta"), :]
+        delay = full_params[all_names.index("delay"), :]
 
-        # Build R(t) = exp(-t/MTT) shifted by Ta
+        # Build R(t) = exp(-t/MTT) shifted by the delay
         t = self._time[:, xp.newaxis]  # (n_t, 1)
-        dt_arr = t - ta[xp.newaxis, :]  # (n_t, n_voxels)
+        dt_arr = t - delay[xp.newaxis, :]  # (n_t, n_voxels)
         mtt_safe = xp.maximum(mtt[xp.newaxis, :], 1e-10)
         R = xp.where(dt_arr >= 0, xp.exp(-dt_arr / mtt_safe), 0.0)
 
@@ -185,15 +206,12 @@ class BoundDSCModel(BaseBoundModel):
         # MTT initial: 4 seconds
         full_guess[all_names.index("MTT"), :] = 4.0
 
-        # Ta initial: from TTP
+        # Delay initial: from TTP
         peak_idx = xp.argmax(observed_batch, axis=0)
-        ta_init = self._time[peak_idx]
-        full_guess[all_names.index("Ta"), :] = ta_init
+        delay_init = self._time[peak_idx]
+        full_guess[all_names.index("delay"), :] = delay_init
 
-        if not self._fixed:
-            return full_guess
+        return self._select_free(full_guess, xp)
 
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
-        return free_guess
+
+__all__ = ["BoundDSCModel", "DSCConvolutionModel"]

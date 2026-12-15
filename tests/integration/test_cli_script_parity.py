@@ -114,9 +114,8 @@ def _build_pipeline_config(inputs: dict) -> DCEPipelineConfig:
     )
     return DCEPipelineConfig(
         model="extended_tofts",
-        t1_mapping_method="vfa",
-        aif_source="population",
-        population_aif="parker",
+        t1_mapping="vfa",
+        aif="population",
         acquisition_params=acq,
     )
 

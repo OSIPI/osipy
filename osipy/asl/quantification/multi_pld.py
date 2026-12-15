@@ -5,8 +5,11 @@ from multi-PLD ASL data using the Buxton general kinetic model.
 Parameter naming follows the OSIPI ASL Lexicon conventions: CBF in
 mL/100g/min and ATT in ms.
 
+The method ``multi_pld`` is in the ``QUANTIFICATION_METHODS`` registry. Its
+config declares the assumed constants and a nested ``fitter`` config. The
+PLDs and the labeling duration come from the acquisition parameters.
+
 GPU/CPU agnostic using the xp array module pattern.
-NO scipy dependency - uses custom Levenberg-Marquardt implementation.
 
 References
 ----------
@@ -24,180 +27,81 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, override
 
 import numpy as np
+from pydantic import Field
 
-from osipy.asl.labeling import LabelingScheme
-from osipy.asl.quantification.att_registry import register_att_model
-from osipy.asl.quantification.base import BaseASLModel
+from osipy.asl.acquisition import check_acquisition
+from osipy.asl.quantification.base import (
+    ASLQuantificationResult,
+    BaseQuantificationMethod,
+)
 from osipy.asl.quantification.binding import BoundASLModel
-from osipy.asl.quantification.registry import register_quantification_model
+from osipy.asl.quantification.registry import QUANTIFICATION_METHODS
 from osipy.common.backend.array_module import get_array_module, to_numpy
+from osipy.common.config import MethodConfig
 from osipy.common.exceptions import DataValidationError
-from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
+from osipy.common.fitting import DEFAULT_FITTER, FITTERS
+from osipy.common.models.base import BaseSignalModel
 from osipy.common.parameter_map import ParameterMap
+from osipy.common.types import LabelingType
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from numpy.typing import NDArray
 
+    from osipy.common.types import ASLAcquisitionParams
 
-@dataclass
-class MultiPLDParams:
-    """Parameters for multi-PLD ASL quantification.
 
-    Attributes
+class MultiPLDConfig(MethodConfig):
+    """Configuration of the multi-PLD quantification (``"multi_pld"``)."""
+
+    method: Literal["multi_pld"] = "multi_pld"
+    t1_blood: float = Field(
+        default=1650.0, gt=0.0, description="ms, longitudinal relaxation time of blood"
+    )
+    t1_tissue: float = Field(
+        default=1330.0, gt=0.0, description="ms, longitudinal relaxation time of tissue"
+    )
+    partition_coefficient: float = Field(
+        default=0.9, gt=0.0, description="blood-brain partition coefficient (mL/g)"
+    )
+    labeling_efficiency: float = Field(
+        default=0.85, gt=0.0, le=1.0, description="labeling efficiency (0 to 1)"
+    )
+    fitter: MethodConfig = FITTERS.choice(
+        default=DEFAULT_FITTER,
+        description="fitter for the CBF and ATT estimation + parameters",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Buxton signal model
+# ---------------------------------------------------------------------------
+
+
+class BuxtonMultiPLDModel(BaseSignalModel):
+    """Buxton general kinetic model (pCASL form) with its fixed values.
+
+    The fit parameters are CBF (mL/100g/min) and ATT (seconds).
+    ``BoundASLModel`` wraps this model for the shared fitters.
+
+    Parameters
     ----------
-    labeling_scheme : LabelingScheme
-        Type of labeling (PASL, CASL, pCASL).
-    plds : NDArray[np.floating]
-        Array of post-labeling delays in milliseconds.
-    label_duration : float
-        Labeling duration in milliseconds (for pCASL/CASL).
+    plds : Sequence[float]
+        Post-labeling delays in milliseconds.
+    labeling_duration : float
+        Labeling duration in milliseconds.
     t1_blood : float
         T1 of arterial blood in milliseconds.
     t1_tissue : float
         T1 of gray matter tissue in milliseconds.
     partition_coefficient : float
-        Blood-brain partition coefficient (λ).
+        Blood-brain partition coefficient in mL/g.
     labeling_efficiency : float
-        Labeling efficiency (α).
-    """
-
-    labeling_scheme: LabelingScheme = LabelingScheme.PCASL
-    plds: NDArray[np.floating[Any]] = None  # type: ignore
-    label_duration: float = 1800.0  # ms
-    t1_blood: float = 1650.0  # ms at 3T
-    t1_tissue: float = 1330.0  # ms at 3T
-    partition_coefficient: float = 0.9  # ml/g
-    labeling_efficiency: float = 0.85
-
-    def __post_init__(self) -> None:
-        """Set default PLD schedule if none provided."""
-        if self.plds is None:
-            # Default multi-PLD scheme
-            self.plds = np.array([200, 500, 1000, 1500, 2000, 2500], dtype=float)
-
-
-@dataclass
-class MultiPLDResult:
-    """Result of multi-PLD ASL quantification.
-
-    Attributes
-    ----------
-    cbf_map : ParameterMap
-        CBF map in mL/100g/min (OSIPI ASL Lexicon).
-    att_map : ParameterMap
-        Arterial transit time (ATT) map in ms (OSIPI ASL Lexicon).
-    quality_mask : NDArray[np.bool_]
-        Mask of reliable voxels.
-    r_squared : NDArray[np.floating] | None
-        Goodness of fit (R-squared) map.
-    """
-
-    cbf_map: ParameterMap
-    att_map: ParameterMap
-    quality_mask: NDArray[np.bool_]
-    r_squared: NDArray[np.floating[Any]] | None = None
-
-
-# ---------------------------------------------------------------------------
-# Vectorized Buxton model (used by BoundASLModel and BuxtonATTModel)
-# ---------------------------------------------------------------------------
-
-
-def _buxton_model_pcasl_batch(
-    plds: NDArray[np.floating[Any]],
-    cbf: NDArray[np.floating[Any]],
-    att: NDArray[np.floating[Any]],
-    m0: NDArray[np.floating[Any]],
-    tau: float,
-    t1_blood: float,
-    t1_tissue: float,
-    alpha: float,
-    lam: float,
-    xp: Any,
-) -> NDArray[np.floating[Any]]:
-    """Vectorized Buxton model for multiple voxels.
-
-    Parameters
-    ----------
-    plds : NDArray
-        PLDs in seconds, shape (n_plds,).
-    cbf : NDArray
-        CBF in ml/100g/min, shape (n_voxels,).
-    att : NDArray
-        ATT in seconds, shape (n_voxels,).
-    m0 : NDArray
-        M0 values, shape (n_voxels,).
-    tau : float
-        Labeling duration in seconds.
-    t1_blood : float
-        T1 of blood in seconds.
-    t1_tissue : float
-        T1 of tissue in seconds.
-    alpha : float
         Labeling efficiency.
-    lam : float
-        Partition coefficient.
-    xp : module
-        Array module.
-
-    Returns
-    -------
-    NDArray
-        Predicted signals, shape (n_plds, n_voxels).
-    """
-    # Convert CBF to SI: ml/100g/min -> ml/g/s
-    f = cbf / 6000.0  # (n_voxels,)
-
-    # T1 apparent
-    t1_app = 1.0 / (1.0 / t1_tissue + f / lam)  # (n_voxels,)
-
-    # Broadcast: plds (n_plds, 1), att (1, n_voxels)
-    pld_2d = plds[:, xp.newaxis]  # (n_plds, 1)
-    att_2d = att[xp.newaxis, :]  # (1, n_voxels)
-    m0_2d = m0[xp.newaxis, :]  # (1, n_voxels)
-    f_2d = f[xp.newaxis, :]  # (1, n_voxels)
-    t1_app_2d = t1_app[xp.newaxis, :]  # (1, n_voxels)
-
-    # Three regions: pld < att, att <= pld < att+tau, pld >= att+tau
-    region1 = pld_2d < att_2d
-    region2 = (pld_2d >= att_2d) & (pld_2d < att_2d + tau)
-    # Region 2: during labeling
-    q2 = 1.0 - xp.exp(-(pld_2d - att_2d) / (t1_app_2d + 1e-10))
-    dm2 = 2.0 * m0_2d * f_2d * t1_app_2d * alpha * xp.exp(-att_2d / t1_blood) * q2
-
-    # Region 3: after labeling
-    q3 = 1.0 - xp.exp(-tau / (t1_app_2d + 1e-10))
-    dm3 = (
-        2.0
-        * m0_2d
-        * f_2d
-        * t1_app_2d
-        * alpha
-        * xp.exp(-att_2d / t1_blood)
-        * xp.exp(-(pld_2d - tau - att_2d) / (t1_app_2d + 1e-10))
-        * q3
-    )
-
-    # Combine regions
-    delta_m = xp.where(region1, 0.0, xp.where(region2, dm2, dm3))
-
-    return delta_m
-
-
-# ---------------------------------------------------------------------------
-# Registered ATT model (E4)
-# ---------------------------------------------------------------------------
-
-
-@register_quantification_model("buxton_multi_pld")
-class BuxtonMultiPLDModel(BaseASLModel):
-    """Buxton general kinetic model for multi-PLD ATT estimation.
-
-    Estimates CBF (mL/100g/min) and ATT (seconds) from multi-PLD ASL.
 
     References
     ----------
@@ -205,213 +109,268 @@ class BuxtonMultiPLDModel(BaseASLModel):
     .. [2] Buxton RB et al. MRM 1998;40(3):383-396.
     """
 
-    @property
-    def name(self) -> str:
-        """Return model registry name."""
-        return "buxton_multi_pld"
+    name = "buxton_multi_pld"
+    reference = "Buxton RB et al. MRM 1998;40(3):383-396."
+    parameters: ClassVar[list[str]] = ["CBF", "ATT"]
+    """Parameter names, in the order of the parameter arrays."""
+    parameter_units: ClassVar[dict[str, str]] = {"CBF": "mL/100g/min", "ATT": "s"}
+    """Unit of each parameter."""
 
-    @property
-    def parameters(self) -> list[str]:
-        """Return fitted parameter names."""
-        return ["CBF", "ATT"]
+    def __init__(
+        self,
+        plds: Sequence[float],
+        labeling_duration: float = 1800.0,
+        t1_blood: float = 1650.0,
+        t1_tissue: float = 1330.0,
+        partition_coefficient: float = 0.9,
+        labeling_efficiency: float = 0.85,
+    ) -> None:
+        self.plds: NDArray[np.floating[Any]] = np.asarray(plds, dtype=float)
+        self.labeling_duration = labeling_duration
+        self.t1_blood = t1_blood
+        self.t1_tissue = t1_tissue
+        self.partition_coefficient = partition_coefficient
+        self.labeling_efficiency = labeling_efficiency
 
-    @property
-    def parameter_units(self) -> dict[str, str]:
-        """Return parameter units per OSIPI ASL Lexicon."""
-        return {"CBF": "mL/100g/min", "ATT": "s"}
-
-    @property
-    def reference(self) -> str:
-        """Return literature reference for this model."""
-        return "Buxton RB et al. MRM 1998;40(3):383-396."
-
-    @property
-    def labeling_type(self) -> str:
-        """Return ASL labeling type."""
-        return "pcasl"
-
+    @override
     def get_bounds(self) -> dict[str, tuple[float, float]]:
-        """Return parameter bounds for CBF and ATT fitting."""
         return {"CBF": (0.0, 200.0), "ATT": (0.1, 5.0)}
 
 
-# Register in ATT registry under short name
-register_att_model("buxton")(BuxtonMultiPLDModel)
-
-
 # ---------------------------------------------------------------------------
-# Public API
+# Registered quantification method
 # ---------------------------------------------------------------------------
 
 
-def quantify_multi_pld(
-    delta_m: NDArray[np.floating[Any]],
-    m0: NDArray[np.floating[Any]] | float,
-    params: MultiPLDParams | None = None,
-    mask: NDArray[np.bool_] | None = None,
-) -> MultiPLDResult:
-    """Quantify CBF and ATT from multi-PLD ASL data.
+@QUANTIFICATION_METHODS.register("multi_pld", config=MultiPLDConfig)
+class MultiPLDQuantification(BaseQuantificationMethod):
+    """Multi-PLD CBF and ATT estimation with the Buxton kinetic model.
 
-    Uses voxel-wise fitting of the Buxton general kinetic model
-    to simultaneously estimate CBF and ATT via ``fit_image()``.
-    Output units follow the OSIPI ASL Lexicon: CBF in mL/100g/min,
-    ATT in ms.
+    Estimates CBF (mL/100g/min) and ATT (ms) from multi-PLD ASL data with
+    a voxel-wise fit of the Buxton general kinetic model.
+
+    The method uses the pCASL form of the model for each labeling type.
+    It does not read ``labeling_type`` or ``bolus_duration`` of the
+    acquisition. This is a known limitation: PASL and CASL data get the
+    pCASL model.
 
     Parameters
     ----------
-    delta_m : NDArray[np.floating]
-        Difference magnetization at each PLD, shape (..., n_plds).
-        Last dimension corresponds to PLDs.
-    m0 : NDArray[np.floating] | float
-        Equilibrium magnetization (M0, a.u.) from calibration.
-    params : MultiPLDParams | None
-        Quantification parameters.
-    mask : NDArray[np.bool_] | None
-        Brain mask.
+    t1_blood : float
+        T1 of arterial blood in milliseconds.
+    t1_tissue : float
+        T1 of gray matter tissue in milliseconds.
+    partition_coefficient : float
+        Blood-brain partition coefficient in mL/g.
+    labeling_efficiency : float
+        Labeling efficiency.
+    fitter : str | MethodConfig
+        Fitter for the voxel-wise fit: a name in the ``FITTERS`` registry,
+        or the config of a fitter with its options.
 
-    Returns
-    -------
-    MultiPLDResult
-        CBF map (mL/100g/min) and ATT map (ms) with quality metrics.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from osipy.asl.quantification.multi_pld import quantify_multi_pld, MultiPLDParams
-    >>> delta_m = np.random.rand(64, 64, 20, 6) * 50
-    >>> params = MultiPLDParams(plds=np.array([200, 500, 1000, 1500, 2000, 2500]))
-    >>> result = quantify_multi_pld(delta_m, m0=1000.0, params=params)
+    Raises
+    ------
+    DataValidationError
+        If ``fitter`` does not select a registered fitter.
 
     References
     ----------
     .. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
+    .. [2] Buxton RB et al. MRM 1998;40(3):383-396.
     """
-    params = params or MultiPLDParams()
 
-    xp = get_array_module(delta_m)
+    multi_pld: ClassVar[bool] = True
+    # The model is the continuous-labeling form. Pulsed data also get this
+    # form (known limitation, see the class docstring). Velocity-selective
+    # labeling has no arterial transit time in this sense and is rejected.
+    labeling_types: ClassVar[frozenset[LabelingType] | None] = frozenset(
+        {
+            LabelingType.PCASL,
+            LabelingType.CASL,
+            LabelingType.PASL,
+            LabelingType.PASL_FAIR,
+            LabelingType.PASL_EPISTAR,
+            LabelingType.PASL_PICORE,
+        }
+    )
+    name = "multi_pld"
+    reference = "Buxton RB et al. MRM 1998;40(3):383-396."
 
-    # Validate input dimensions
-    n_plds = len(params.plds)
-    if delta_m.shape[-1] != n_plds:
-        msg = (
-            f"Last dimension of delta_m ({delta_m.shape[-1]}) "
-            f"must match number of PLDs ({n_plds})"
+    def __init__(
+        self,
+        t1_blood: float = 1650.0,
+        t1_tissue: float = 1330.0,
+        partition_coefficient: float = 0.9,
+        labeling_efficiency: float = 0.85,
+        fitter: str | MethodConfig = DEFAULT_FITTER,
+    ) -> None:
+        self.t1_blood = t1_blood
+        self.t1_tissue = t1_tissue
+        self.partition_coefficient = partition_coefficient
+        self.labeling_efficiency = labeling_efficiency
+        self.fitter = FITTERS.to_config(fitter, default=DEFAULT_FITTER)
+
+    def quantify(
+        self,
+        delta_m: NDArray[np.floating[Any]],
+        m0: NDArray[np.floating[Any]] | float,
+        acquisition: ASLAcquisitionParams,
+        mask: NDArray[np.bool_] | None = None,
+    ) -> ASLQuantificationResult:
+        """Quantify CBF and ATT from multi-PLD ASL data.
+
+        Uses voxel-wise fitting of the Buxton general kinetic model
+        to simultaneously estimate CBF and ATT via ``fit_image()``.
+        Output units follow the OSIPI ASL Lexicon: CBF in mL/100g/min,
+        ATT in ms.
+
+        Parameters
+        ----------
+        delta_m : NDArray[np.floating]
+            Difference magnetization at each PLD, shape (..., n_plds).
+            Last dimension corresponds to PLDs.
+        m0 : NDArray[np.floating] | float
+            Equilibrium magnetization (M0, a.u.) from calibration.
+        acquisition : ASLAcquisitionParams
+            Acquisition parameters. ``pld`` must be a sequence with one
+            value for each volume on the last axis of ``delta_m``.
+        mask : NDArray[np.bool_] | None
+            Brain mask.
+
+        Returns
+        -------
+        ASLQuantificationResult
+            CBF map (mL/100g/min), ATT map (ms), quality mask and
+            R-squared map. A voxel is in the quality mask if it was fit,
+            0 < CBF < 200 and 100 < ATT < 4000. ``m0_used`` is the M0
+            array, or None when ``m0`` is a scalar.
+
+        Raises
+        ------
+        DataValidationError
+            If ``pld`` of the acquisition is not a sequence, if the last
+            dimension of ``delta_m`` does not match the number of PLDs, or
+            if ``delta_m`` has more than 3 spatial dimensions.
+        """
+        check_acquisition(acquisition)
+        self.check_labeling_type(acquisition.labeling_type, "multi_pld")
+        if not acquisition.is_multi_pld:
+            msg = (
+                "multi_pld needs a sequence of PLDs in the acquisition "
+                f"parameters, got pld={acquisition.pld!r}"
+            )
+            raise DataValidationError(msg)
+        model = BuxtonMultiPLDModel(
+            plds=acquisition.plds,
+            labeling_duration=acquisition.effective_labeling_duration,
+            t1_blood=self.t1_blood,
+            t1_tissue=self.t1_tissue,
+            partition_coefficient=self.partition_coefficient,
+            labeling_efficiency=self.labeling_efficiency,
         )
-        raise DataValidationError(msg)
 
-    spatial_shape = delta_m.shape[:-1]
+        xp = get_array_module(delta_m)
 
-    # Convert M0 to array if scalar
-    if np.isscalar(m0):
-        m0_array = xp.full(spatial_shape, m0, dtype=float)
-    else:
-        m0_array = xp.asarray(m0)
+        # Validate input dimensions
+        n_plds = len(model.plds)
+        if delta_m.shape[-1] != n_plds:
+            msg = (
+                f"Last dimension of delta_m ({delta_m.shape[-1]}) "
+                f"must match number of PLDs ({n_plds})"
+            )
+            raise DataValidationError(msg)
 
-    # Normalize delta-M by M0 so the BoundASLModel (which predicts with
-    # unit M0) can be compared directly to observed data.
-    m0_safe = xp.maximum(m0_array, 1e-10)
-    normalized = delta_m / m0_safe[..., xp.newaxis]
+        spatial_shape = delta_m.shape[:-1]
 
-    # Ensure 4D for fit_image: (x, y, z, n_plds)
-    ndim = len(spatial_shape)
-    if ndim == 1:
-        data_4d = normalized.reshape(spatial_shape[0], 1, 1, n_plds)
-        spatial_3d = (spatial_shape[0], 1, 1)
-    elif ndim == 2:
-        data_4d = normalized[:, :, xp.newaxis, :]
-        spatial_3d = (spatial_shape[0], spatial_shape[1], 1)
-    elif ndim == 3:
-        data_4d = normalized
-        spatial_3d = spatial_shape
-    else:
-        msg = f"Invalid delta_m shape: {delta_m.shape}"
-        raise DataValidationError(msg)
-
-    # Ensure numpy for fit_image (it handles GPU transfer internally)
-    data_4d_np = to_numpy(data_4d)
-
-    # Build mask
-    if mask is None:
-        mask_3d = np.ones(spatial_3d, dtype=bool)
-    else:
-        mask_np = to_numpy(mask)
-        if ndim == 1:
-            mask_3d = mask_np.reshape(spatial_3d)
-        elif ndim == 2:
-            mask_3d = mask_np[:, :, np.newaxis]
-            mask_3d = np.broadcast_to(mask_3d, spatial_3d).copy()
+        # Convert M0 to array if scalar
+        m0_is_scalar = np.isscalar(m0)
+        if m0_is_scalar:
+            m0_array = xp.full(spatial_shape, m0, dtype=float)
         else:
-            mask_3d = mask_np
+            m0_array = xp.asarray(m0)
 
-    # Create bound model and fitter, then delegate to fit_image
-    bound_model = BoundASLModel(params)
-    fitter = LevenbergMarquardtFitter()
+        # Normalize delta-M by M0 so the BoundASLModel (which predicts with
+        # unit M0) can be compared directly to observed data.
+        m0_safe = xp.maximum(m0_array, 1e-10)
+        normalized = delta_m / m0_safe[..., xp.newaxis]
 
-    param_maps = fitter.fit_image(
-        model=bound_model,
-        data=data_4d_np,
-        mask=mask_3d,
-    )
+        n_spatial = len(spatial_shape)
+        if n_spatial not in (1, 2, 3):
+            msg = f"Invalid delta_m shape: {delta_m.shape}"
+            raise DataValidationError(msg)
 
-    # Extract fitted maps (3D volumes from fit_image)
-    cbf_data = param_maps["CBF"].values
-    att_s_data = param_maps["ATT"].values
-    r2_data = param_maps["r_squared"].values
-    fit_quality = param_maps["CBF"].quality_mask
+        # fit_image takes 3D volumes. It handles the GPU transfer, thus the
+        # data go to it as numpy arrays.
+        data_4d = to_numpy(_to_3d(normalized, n_spatial))
+        if mask is None:
+            mask_3d = np.ones(data_4d.shape[:3], dtype=bool)
+        else:
+            mask_3d = _to_3d(to_numpy(mask), n_spatial)
 
-    # Convert ATT from seconds to ms for OSIPI compliance
-    att_data = att_s_data * 1000.0
+        fitter = FITTERS.create(self.fitter)
+        param_maps = fitter.fit_image(
+            model=BoundASLModel(model), data=data_4d, mask=mask_3d
+        )
 
-    # Apply domain-specific quality constraints
-    quality_mask = (
-        fit_quality
-        & (cbf_data > 0)
-        & (cbf_data < 200)
-        & (att_data > 100)
-        & (att_data < 4000)
-    )
+        cbf_data = param_maps["CBF"].values
+        # The model fits ATT in seconds. OSIPI reports ATT in ms.
+        att_data = param_maps["ATT"].values * 1000.0
+        r2_data = param_maps["r_squared"].values
+        quality_mask = _quality_mask(param_maps["CBF"].quality_mask, cbf_data, att_data)
 
-    # Collapse back to original spatial dims if needed
-    if ndim == 1:
-        cbf_data = cbf_data.ravel()[: spatial_shape[0]]
-        att_data = att_data.ravel()[: spatial_shape[0]]
-        r2_data = r2_data.ravel()[: spatial_shape[0]]
-        quality_mask = quality_mask.ravel()[: spatial_shape[0]]
-    elif ndim == 2:
-        cbf_data = cbf_data[:, :, 0]
-        att_data = att_data[:, :, 0]
-        r2_data = r2_data[:, :, 0]
-        quality_mask = quality_mask[:, :, 0]
+        # The maps keep their 3D shape, which ParameterMap needs. The R-squared
+        # map gets the spatial shape of delta_m. 1D data also give 1D maps,
+        # which ParameterMap rejects below.
+        r2_data = r2_data.reshape(spatial_shape)
+        if n_spatial == 1:
+            cbf_data = cbf_data.reshape(spatial_shape)
+            att_data = att_data.reshape(spatial_shape)
+            quality_mask = quality_mask.reshape(spatial_shape)
 
-    # Ensure 3D shape for ParameterMap when input is 2D spatial
-    if cbf_data.ndim == 2:
-        cbf_data = cbf_data[..., np.newaxis]
-        att_data = att_data[..., np.newaxis]
-        quality_mask = quality_mask[..., np.newaxis]
+        affine = np.eye(4)
 
-    affine = np.eye(4)
+        cbf_map = ParameterMap(
+            name="CBF",
+            symbol="CBF",
+            units="mL/100g/min",
+            values=cbf_data,
+            affine=affine,
+            quality_mask=quality_mask,
+        )
 
-    cbf_map = ParameterMap(
-        name="CBF",
-        symbol="CBF",
-        units="mL/100g/min",
-        values=cbf_data,
-        affine=affine,
-        quality_mask=quality_mask,
-    )
+        att_map = ParameterMap(
+            name="ATT",
+            symbol="ATT",
+            units="ms",
+            values=att_data,
+            affine=affine,
+            quality_mask=quality_mask,
+        )
 
-    att_map = ParameterMap(
-        name="ATT",
-        symbol="ATT",
-        units="ms",
-        values=att_data,
-        affine=affine,
-        quality_mask=quality_mask,
-    )
+        return ASLQuantificationResult(
+            cbf_map=cbf_map,
+            quality_mask=quality_mask,
+            m0_used=None if m0_is_scalar else m0_array,
+            scaling_factor=6000.0,
+            att_map=att_map,
+            r_squared=r2_data,
+        )
 
-    return MultiPLDResult(
-        cbf_map=cbf_map,
-        att_map=att_map,
-        quality_mask=quality_mask,
-        r_squared=r2_data,
-    )
+
+def _to_3d(array: NDArray[Any], n_spatial: int) -> NDArray[Any]:
+    """Add axes of length 1 after the ``n_spatial`` spatial axes.
+
+    The result has 3 spatial axes, followed by the other axes of ``array``.
+    """
+    shape = array.shape
+    singletons = (1,) * (3 - n_spatial)
+    return array.reshape(*shape[:n_spatial], *singletons, *shape[n_spatial:])
+
+
+def _quality_mask(
+    fit_quality: NDArray[np.bool_],
+    cbf: NDArray[np.floating[Any]],
+    att_ms: NDArray[np.floating[Any]],
+) -> NDArray[np.bool_]:
+    """Return the fit voxels with 0 < CBF < 200 and 100 ms < ATT < 4000 ms."""
+    return fit_quality & (cbf > 0) & (cbf < 200) & (att_ms > 100) & (att_ms < 4000)

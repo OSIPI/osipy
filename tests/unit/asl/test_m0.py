@@ -1,6 +1,6 @@
 """Unit tests for M0 calibration.
 
-Tests for osipy/asl/calibration/m0.py.
+Tests for osipy/asl/calibration/.
 """
 
 from __future__ import annotations
@@ -8,39 +8,201 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from osipy.asl.calibration.m0 import (
-    M0CalibrationParams,
-    apply_m0_calibration,
-    compute_m0_from_pd,
+from osipy.asl import (
+    M0_CALIBRATIONS,
+    BaseM0Calibration,
+    ReferenceRegionM0Config,
+    SingleM0Config,
+    VoxelwiseM0Config,
 )
+from osipy.asl.calibration.m0 import (
+    ReferenceRegionM0Calibration,
+    apply_m0_calibration,
+)
+from osipy.common.exceptions import DataValidationError
+
+M0_CONFIG_CLASSES = [SingleM0Config, VoxelwiseM0Config, ReferenceRegionM0Config]
 
 
-class TestM0CalibrationParams:
-    """Tests for M0CalibrationParams dataclass."""
+def _synthetic_data() -> dict:
+    """Create synthetic ASL and M0 data."""
+    rng = np.random.default_rng(42)
+    nx, ny, nz = 16, 16, 4
 
-    def test_default_params(self) -> None:
-        """Test default parameter values."""
-        params = M0CalibrationParams()
-        assert params.method == "single"
-        assert params.reference_region == "csf"
-        assert params.t1_tissue == 1330.0  # ms
-        assert params.t2_star_tissue is None
-        assert params.tr_m0 == 6000.0  # ms
-        assert params.te_m0 == 13.0  # ms
+    # M0 image (equilibrium magnetization)
+    m0_image = rng.uniform(800, 1200, (nx, ny, nz))
 
-    def test_custom_params(self) -> None:
-        """Test custom parameter values."""
-        params = M0CalibrationParams(
-            method="voxelwise",
+    # ASL difference image
+    asl_data = rng.uniform(5, 20, (nx, ny, nz))
+
+    mask = np.ones((nx, ny, nz), dtype=bool)
+    mask[:2, :, :] = False
+
+    return {
+        "asl_data": asl_data,
+        "m0_image": m0_image,
+        "mask": mask,
+        "shape": (nx, ny, nz),
+    }
+
+
+class TestM0Configs:
+    """Tests for the M0 calibration config models."""
+
+    @pytest.mark.parametrize("config_cls", M0_CONFIG_CLASSES)
+    def test_default_options(self, config_cls) -> None:
+        """Test default option values."""
+        config = config_cls()
+        assert config.t1_tissue == 1330.0  # ms
+        assert config.t2_star_tissue is None
+        assert config.tr_m0 == 6000.0  # ms
+        assert config.te_m0 == 13.0  # ms
+
+    def test_reference_region_default(self) -> None:
+        assert ReferenceRegionM0Config().reference_region == "csf"
+
+    def test_custom_options(self) -> None:
+        """Test custom option values."""
+        config = ReferenceRegionM0Config(
             reference_region="white_matter",
             t1_tissue=1400.0,
             t2_star_tissue=50.0,
             tr_m0=8000.0,
             te_m0=10.0,
         )
-        assert params.method == "voxelwise"
-        assert params.reference_region == "white_matter"
-        assert params.t2_star_tissue == 50.0
+        assert config.method == "reference_region"
+        assert config.reference_region == "white_matter"
+        assert config.t2_star_tissue == 50.0
+
+    def test_unknown_key_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="reference_region"):
+            SingleM0Config(reference_region="csf")
+
+    def test_unknown_reference_region_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="reference_region"):
+            ReferenceRegionM0Config(reference_region="gray_matter")
+
+
+class TestM0CalibrationRegistry:
+    """Tests for the M0 calibration registry."""
+
+    def test_list(self) -> None:
+        assert M0_CALIBRATIONS.names() == ["reference_region", "single", "voxelwise"]
+
+    @pytest.mark.parametrize("name", ["reference_region", "single", "voxelwise"])
+    def test_get_returns_component(self, name: str) -> None:
+        calibration = M0_CALIBRATIONS.create(name)
+        assert isinstance(calibration, BaseM0Calibration)
+        assert isinstance(calibration, M0_CALIBRATIONS.component_class(name))
+        assert calibration.name == name
+
+    def test_unknown_name_raises(self) -> None:
+        with pytest.raises(DataValidationError, match="Unknown M0 calibration"):
+            M0_CALIBRATIONS.create("no_such_method")
+
+    def test_apply_unknown_name_raises(self) -> None:
+        data = _synthetic_data()
+        with pytest.raises(DataValidationError, match="Unknown M0 calibration"):
+            apply_m0_calibration(data["asl_data"], data["m0_image"], "no_such_method")
+
+    @pytest.mark.parametrize("config_cls", M0_CONFIG_CLASSES)
+    def test_config_constructs_component_with_options(self, config_cls) -> None:
+        config = config_cls(
+            t1_tissue=1200.0, tr_m0=4000.0, te_m0=20.0, t2_star_tissue=45.0
+        )
+        calibration = M0_CALIBRATIONS.create(config)
+        assert isinstance(calibration, M0_CALIBRATIONS.component_class(config.method))
+        assert calibration.t1_tissue == 1200.0
+        assert calibration.tr_m0 == 4000.0
+        assert calibration.te_m0 == 20.0
+        assert calibration.t2_star_tissue == 45.0
+
+    def test_reference_region_option_reaches_component(self) -> None:
+        calibration = M0_CALIBRATIONS.create(
+            ReferenceRegionM0Config(reference_region="white_matter")
+        )
+        assert isinstance(calibration, ReferenceRegionM0Calibration)
+        assert calibration.reference_region == "white_matter"
+
+    def test_constructor_rejects_unknown_reference_region(self) -> None:
+        with pytest.raises(DataValidationError, match="Unknown reference region"):
+            ReferenceRegionM0Calibration(reference_region="gray_matter")
+
+
+class TestM0OptionsChangeOutput:
+    """Each option, set through the config, changes the output of the method."""
+
+    @staticmethod
+    def _run(config) -> tuple[np.ndarray, np.ndarray]:
+        data = _synthetic_data()
+        return apply_m0_calibration(
+            data["asl_data"], data["m0_image"], config, data["mask"]
+        )
+
+    @pytest.mark.parametrize("config_cls", M0_CONFIG_CLASSES)
+    @pytest.mark.parametrize(
+        ("reference", "changed"),
+        [
+            # t1_tissue is tested at a short TR, where the recovery factor
+            # is sensitive to T1.
+            ({"tr_m0": 2000.0}, {"tr_m0": 2000.0, "t1_tissue": 1600.0}),
+            ({}, {"tr_m0": 2000.0}),
+            ({}, {"t2_star_tissue": 50.0}),
+        ],
+        ids=["t1_tissue", "tr_m0", "t2_star_tissue"],
+    )
+    def test_option_changes_output(self, config_cls, reference, changed) -> None:
+        base_cal, base_m0 = self._run(config_cls(**reference))
+        new_cal, new_m0 = self._run(config_cls(**changed))
+        assert not np.allclose(new_m0, base_m0)
+        assert not np.allclose(new_cal, base_cal)
+
+    @pytest.mark.parametrize("config_cls", M0_CONFIG_CLASSES)
+    def test_te_m0_changes_output_with_t2_star(self, config_cls) -> None:
+        base_cal, base_m0 = self._run(config_cls(t2_star_tissue=50.0, te_m0=13.0))
+        new_cal, new_m0 = self._run(config_cls(t2_star_tissue=50.0, te_m0=30.0))
+        assert not np.allclose(new_m0, base_m0)
+        assert not np.allclose(new_cal, base_cal)
+
+    @pytest.mark.parametrize("config_cls", M0_CONFIG_CLASSES)
+    def test_te_m0_has_no_effect_without_t2_star(self, config_cls) -> None:
+        """Without t2_star_tissue there is no T2* correction, thus no TE term."""
+        base_cal, base_m0 = self._run(config_cls(te_m0=13.0))
+        new_cal, new_m0 = self._run(config_cls(te_m0=30.0))
+        np.testing.assert_array_equal(new_m0, base_m0)
+        np.testing.assert_array_equal(new_cal, base_cal)
+
+    def test_default_t2_star_is_no_correction(self) -> None:
+        """The default (None) gives the T1-recovery correction only."""
+        data = _synthetic_data()
+        _, m0_corrected = self._run(SingleM0Config())
+        expected = data["m0_image"] / (1.0 - np.exp(-6.0 / 1.33))
+        np.testing.assert_allclose(m0_corrected, expected, rtol=1e-12)
+
+    def test_reference_region_changes_output(self) -> None:
+        results = {
+            region: self._run(ReferenceRegionM0Config(reference_region=region))[0]
+            for region in ("csf", "white_matter", "custom")
+        }
+        assert not np.allclose(results["csf"], results["white_matter"])
+        assert not np.allclose(results["csf"], results["custom"])
+        assert not np.allclose(results["white_matter"], results["custom"])
+
+    def test_reference_region_custom_uses_whole_mask(self) -> None:
+        """Known limitation: ``custom`` has no mask input and uses the whole mask."""
+        data = _synthetic_data()
+        calibrated, m0_corrected = self._run(
+            ReferenceRegionM0Config(reference_region="custom")
+        )
+        expected = data["asl_data"] / np.mean(m0_corrected[data["mask"]])
+        np.testing.assert_allclose(calibrated, expected, rtol=1e-12)
+
+    def test_method_changes_calibrated_data(self) -> None:
+        single = self._run("single")[0]
+        voxelwise = self._run("voxelwise")[0]
+        reference = self._run("reference_region")[0]
+        assert not np.allclose(single, voxelwise)
+        assert not np.allclose(single, reference)
 
 
 class TestApplyM0Calibration:
@@ -49,36 +211,14 @@ class TestApplyM0Calibration:
     @pytest.fixture
     def synthetic_data(self) -> dict:
         """Create synthetic ASL and M0 data."""
-        np.random.seed(42)
-
-        # Spatial dimensions
-        nx, ny, nz = 16, 16, 4
-
-        # M0 image (equilibrium magnetization)
-        m0_image = np.random.uniform(800, 1200, (nx, ny, nz))
-
-        # ASL difference image
-        asl_data = np.random.uniform(5, 20, (nx, ny, nz))
-
-        # Mask
-        mask = np.ones((nx, ny, nz), dtype=bool)
-        mask[:2, :, :] = False
-
-        return {
-            "asl_data": asl_data,
-            "m0_image": m0_image,
-            "mask": mask,
-            "shape": (nx, ny, nz),
-        }
+        return _synthetic_data()
 
     def test_apply_m0_calibration_single(self, synthetic_data: dict) -> None:
         """Test M0 calibration with single (mean) method."""
-        params = M0CalibrationParams(method="single")
-
         calibrated, m0_corrected = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params,
+            method="single",
             mask=synthetic_data["mask"],
         )
 
@@ -89,12 +229,10 @@ class TestApplyM0Calibration:
 
     def test_apply_m0_calibration_voxelwise(self, synthetic_data: dict) -> None:
         """Test M0 calibration with voxelwise method."""
-        params = M0CalibrationParams(method="voxelwise")
-
         calibrated, m0_corrected = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params,
+            method="voxelwise",
             mask=synthetic_data["mask"],
         )
 
@@ -109,38 +247,6 @@ class TestApplyM0Calibration:
             decimal=5,
         )
 
-    def test_apply_m0_calibration_reference_region(self, synthetic_data: dict) -> None:
-        """Test M0 calibration with reference region method."""
-        params = M0CalibrationParams(
-            method="reference_region",
-            reference_region="csf",
-        )
-
-        calibrated, _m0_corrected = apply_m0_calibration(
-            asl_data=synthetic_data["asl_data"],
-            m0_image=synthetic_data["m0_image"],
-            params=params,
-            mask=synthetic_data["mask"],
-        )
-
-        assert calibrated.shape == synthetic_data["shape"]
-
-    def test_apply_m0_calibration_white_matter_ref(self, synthetic_data: dict) -> None:
-        """Test M0 calibration with white matter reference."""
-        params = M0CalibrationParams(
-            method="reference_region",
-            reference_region="white_matter",
-        )
-
-        calibrated, _m0_corrected = apply_m0_calibration(
-            asl_data=synthetic_data["asl_data"],
-            m0_image=synthetic_data["m0_image"],
-            params=params,
-            mask=synthetic_data["mask"],
-        )
-
-        assert calibrated.shape == synthetic_data["shape"]
-
     def test_apply_m0_calibration_without_mask(self, synthetic_data: dict) -> None:
         """Test M0 calibration without mask."""
         calibrated, _m0_corrected = apply_m0_calibration(
@@ -153,26 +259,17 @@ class TestApplyM0Calibration:
     def test_apply_m0_calibration_t1_correction(self, synthetic_data: dict) -> None:
         """Test that T1 recovery correction is applied."""
         # Short TR should have larger correction factor
-        params_short_tr = M0CalibrationParams(
-            tr_m0=2000.0,  # Short TR
-            t1_tissue=1330.0,
-        )
-
-        params_long_tr = M0CalibrationParams(
-            tr_m0=10000.0,  # Long TR (full recovery)
-            t1_tissue=1330.0,
-        )
-
         _, m0_short = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params_short_tr,
+            method=SingleM0Config(tr_m0=2000.0, t1_tissue=1330.0),
         )
 
+        # Long TR (full recovery)
         _, m0_long = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params_long_tr,
+            method=SingleM0Config(tr_m0=10000.0, t1_tissue=1330.0),
         )
 
         # Short TR should have higher corrected M0 (compensating for less recovery)
@@ -182,26 +279,16 @@ class TestApplyM0Calibration:
         self, synthetic_data: dict
     ) -> None:
         """Test that T2* correction is applied when specified."""
-        params_no_t2 = M0CalibrationParams(
-            t2_star_tissue=None,
-            te_m0=20.0,
-        )
-
-        params_with_t2 = M0CalibrationParams(
-            t2_star_tissue=50.0,  # 50ms T2*
-            te_m0=20.0,
-        )
-
         _, m0_no_t2 = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params_no_t2,
+            method=SingleM0Config(t2_star_tissue=None, te_m0=20.0),
         )
 
         _, m0_with_t2 = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=synthetic_data["m0_image"],
-            params=params_with_t2,
+            method=SingleM0Config(t2_star_tissue=50.0, te_m0=20.0),
         )
 
         # With T2* correction, M0 should be higher (compensating for decay)
@@ -209,8 +296,6 @@ class TestApplyM0Calibration:
 
     def test_apply_m0_calibration_shape_mismatch(self, synthetic_data: dict) -> None:
         """Test that shape mismatch raises error."""
-        from osipy.common.exceptions import DataValidationError
-
         wrong_m0 = np.ones((8, 8, 2)) * 1000
 
         with pytest.raises(DataValidationError, match="Shape mismatch"):
@@ -219,96 +304,30 @@ class TestApplyM0Calibration:
                 m0_image=wrong_m0,
             )
 
+    def test_wrong_config_type_is_rejected(self, synthetic_data: dict) -> None:
+        """A config of another registry does not select an M0 calibration."""
+        from osipy.asl import DIFFERENCE_METHODS
+
+        with pytest.raises(DataValidationError):
+            apply_m0_calibration(
+                synthetic_data["asl_data"],
+                synthetic_data["m0_image"],
+                DIFFERENCE_METHODS.to_config("pairwise"),
+            )
+
     def test_calibrated_removes_nan_inf(self, synthetic_data: dict) -> None:
         """Test that NaN and Inf values are handled."""
         # Create M0 with zero value
         m0_with_zero = synthetic_data["m0_image"].copy()
         m0_with_zero[5, 5, 2] = 0
 
-        params = M0CalibrationParams(method="voxelwise")
-
         calibrated, _ = apply_m0_calibration(
             asl_data=synthetic_data["asl_data"],
             m0_image=m0_with_zero,
-            params=params,
+            method="voxelwise",
             mask=synthetic_data["mask"],
         )
 
         # Should have no NaN or Inf
         assert not np.any(np.isnan(calibrated))
         assert not np.any(np.isinf(calibrated))
-
-
-class TestComputeM0FromPD:
-    """Tests for compute_m0_from_pd function."""
-
-    def test_compute_m0_basic(self) -> None:
-        """Test basic M0 computation from PD."""
-        pd_image = np.ones((10, 10, 5)) * 500
-
-        m0 = compute_m0_from_pd(
-            pd_image=pd_image,
-            t1_tissue=1330.0,
-            t2_tissue=80.0,
-            tr=6000.0,
-            te=13.0,
-        )
-
-        assert m0.shape == pd_image.shape
-        # M0 should be larger than PD (corrections for T1/T2)
-        assert np.mean(m0) >= np.mean(pd_image)
-
-    def test_compute_m0_long_tr(self) -> None:
-        """Test M0 computation with long TR (minimal T1 correction)."""
-        pd_image = np.ones((5, 5, 3)) * 500
-
-        # Very long TR - T1 correction factor should be ~1
-        m0 = compute_m0_from_pd(
-            pd_image=pd_image,
-            t1_tissue=1330.0,
-            tr=30000.0,  # 30s TR
-            te=0.0,  # No T2 decay
-        )
-
-        # Should be approximately equal to PD
-        np.testing.assert_array_almost_equal(m0, pd_image, decimal=0)
-
-    def test_compute_m0_short_tr_increases_m0(self) -> None:
-        """Test that shorter TR increases estimated M0."""
-        pd_image = np.ones((5, 5, 3)) * 500
-
-        m0_long_tr = compute_m0_from_pd(
-            pd_image=pd_image,
-            tr=10000.0,
-            te=10.0,
-        )
-
-        m0_short_tr = compute_m0_from_pd(
-            pd_image=pd_image,
-            tr=2000.0,
-            te=10.0,
-        )
-
-        # Shorter TR needs larger correction
-        assert np.mean(m0_short_tr) > np.mean(m0_long_tr)
-
-    def test_compute_m0_te_effect(self) -> None:
-        """Test T2 decay correction effect."""
-        pd_image = np.ones((5, 5, 3)) * 500
-
-        m0_short_te = compute_m0_from_pd(
-            pd_image=pd_image,
-            tr=10000.0,
-            te=5.0,
-            t2_tissue=80.0,
-        )
-
-        m0_long_te = compute_m0_from_pd(
-            pd_image=pd_image,
-            tr=10000.0,
-            te=30.0,
-            t2_tissue=80.0,
-        )
-
-        # Longer TE needs larger T2 correction
-        assert np.mean(m0_long_te) > np.mean(m0_short_te)

@@ -73,7 +73,7 @@ Pharmacokinetic modeling: Tofts, Extended Tofts, Patlak, 2CXM, 2CUM. T1 mapping,
 
 ### DSC-MRI
 
-SVD-based deconvolution (sSVD, cSVD, oSVD, Tikhonov). Bolus arrival detection, leakage correction, concentration-time curve processing.
+SVD-based deconvolution (sSVD, cSVD, oSVD, Tikhonov). Leakage correction, normalization to white matter, concentration-time curve processing.
 
 [Tutorial :octicons-arrow-right-24:](tutorials/dsc-analysis.md)
 
@@ -93,7 +93,7 @@ CBF quantification for pCASL and PASL. Single and multi-PLD support, M0 calibrat
 
 ### IVIM
 
-Bi-exponential diffusion fitting: segmented, full, and Bayesian strategies for D, D*, and perfusion fraction.
+Bi-exponential diffusion fitting: segmented, full, and Bayesian fitting methods for D, D*, and perfusion fraction.
 
 [Tutorial :octicons-arrow-right-24:](tutorials/ivim-analysis.md)
 

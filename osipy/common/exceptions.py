@@ -1,8 +1,8 @@
 """Custom exceptions for osipy.
 
 This module defines the exception hierarchy for error handling across
-all osipy modules. Following Constitution Principle VI, all exceptions
-provide explicit, informative error messages.
+all osipy modules. Each exception gives an explicit, informative error
+message.
 """
 
 

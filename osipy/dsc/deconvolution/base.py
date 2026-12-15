@@ -17,56 +17,308 @@ References
    MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
-from abc import abstractmethod
-from typing import TYPE_CHECKING, Any
+from __future__ import annotations
 
-from osipy.common.models.base import BaseComponent
+from abc import abstractmethod
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
+
+from osipy.common.backend.array_module import get_array_module
+from osipy.common.fitting.base import BaseFitter
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from osipy.common.models.fittable import FittableModel
+    from osipy.dsc.deconvolution.signal_model import BoundDSCModel
 
-class BaseDeconvolver(BaseComponent):
+
+def _extract_perfusion_params(
+    residue_batch: NDArray[np.floating[Any]],
+    dt: float,
+    xp: Any,
+) -> tuple[
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+]:
+    """Extract CBF, MTT and the arterial delay from residue functions.
+
+    ``residue_batch`` has shape ``(n_timepoints, n_voxels)`` and ``dt`` is in
+    seconds. Each result has shape ``(n_voxels,)``.
+    """
+    # Non-negative
+    residue_batch = xp.maximum(residue_batch, 0.0)
+
+    cbf = xp.max(residue_batch, axis=0)
+    mtt = xp.where(
+        cbf > 0,
+        xp.sum(residue_batch, axis=0) * dt / cbf,
+        0.0,
+    )
+    delay = xp.argmax(residue_batch, axis=0).astype(residue_batch.dtype) * dt
+    return cbf, mtt, delay
+
+
+def _compute_r2(
+    observed: NDArray[np.floating[Any]],
+    predicted: NDArray[np.floating[Any]],
+    xp: Any,
+) -> NDArray[np.floating[Any]]:
+    """Compute R-squared for batch."""
+    ss_res = xp.sum((observed - predicted) ** 2, axis=0)
+    ss_tot = xp.sum(
+        (observed - xp.mean(observed, axis=0, keepdims=True)) ** 2,
+        axis=0,
+    )
+    r2: NDArray[np.floating[Any]] = xp.where(
+        ss_tot > 0, 1.0 - ss_res / (ss_tot + 1e-10), 0.0
+    )
+    return r2
+
+
+def _reconstruct_r2(
+    observed: NDArray[np.floating[Any]],
+    R_batch: NDArray[np.floating[Any]],
+    model: BoundDSCModel,
+    xp: Any,
+) -> NDArray[np.floating[Any]]:
+    """Compute R2 from reconstructed signal."""
+    R_nn = xp.maximum(R_batch, 0.0)
+    U, S, Vh = model.svd
+    recon = U @ (S[:, xp.newaxis] * (Vh @ R_nn))
+    return _compute_r2(observed, recon, xp)
+
+
+@dataclass
+class DeconvolutionResult:
+    """Result of deconvolution.
+
+    Attributes
+    ----------
+    residue_function : NDArray
+        Estimated residue function R(t), shape (..., n_timepoints). Values
+        below 0 are set to 0.
+    cbf : NDArray
+        Cerebral blood flow (OSIPI: Q.PH1.003), max of scaled R(t),
+        shape (...). Units depend on input scaling.
+    mtt : NDArray
+        Mean transit time (OSIPI: Q.PH1.006), area/max of R(t),
+        shape (...). Units are same as time input.
+    delay : NDArray
+        Arterial delay Ta (OSIPI: Q.PH1.007) relative to AIF, shape (...).
+    threshold_used : float | None
+        SVD truncation threshold that the method used, as a fraction of the
+        largest singular value. For a method that selects a threshold for
+        each voxel, this is the mean. None if the method does not truncate.
+    """
+
+    residue_function: NDArray[np.floating[Any]]
+    cbf: NDArray[np.floating[Any]]
+    mtt: NDArray[np.floating[Any]]
+    delay: NDArray[np.floating[Any]]
+    threshold_used: float | None
+
+
+class BaseDeconvolver(BaseFitter):
     """Abstract base class for deconvolution methods.
 
-    Subclasses implement specific deconvolution algorithms (sSVD, cSVD, oSVD)
-    to recover the residue function and estimate perfusion parameters
-    including CBF (OSIPI: Q.PH1.003), MTT (OSIPI: Q.PH1.006), and
-    arterial delay Ta (OSIPI: Q.PH1.007).
+    A deconvolver is a fitter for ``BoundDSCModel``. That model holds the
+    SVD of the AIF convolution matrix. A subclass regularizes the inversion
+    in ``solve_residue()``. The base class derives CBF (OSIPI: Q.PH1.003),
+    MTT (OSIPI: Q.PH1.006) and arterial delay Ta (OSIPI: Q.PH1.007) from the
+    residue function. Thus a subclass implements only ``solve_residue()``
+    and the ``name`` and ``reference`` properties.
+
+    There are two ways to use a deconvolver:
+
+    - ``fit_image()`` (from ``BaseFitter``) returns ``ParameterMap`` objects
+      for CBF, MTT and ``delay``. ``compute_perfusion_maps`` and the pipeline use
+      it.
+    - ``deconvolve()`` returns a ``DeconvolutionResult`` that also holds the
+      residue function.
+
+    Attributes
+    ----------
+    matrix_type : {"circulant", "toeplitz"}
+        Convolution matrix that the method needs. ``bind()`` builds the
+        ``BoundDSCModel`` with this value.
 
     References
     ----------
     .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
+    matrix_type: ClassVar[Literal["circulant", "toeplitz"]] = "circulant"
+
     @abstractmethod
+    def solve_residue(
+        self,
+        model: BoundDSCModel,
+        observed_batch: NDArray[np.floating[Any]],
+    ) -> tuple[NDArray[np.floating[Any]], float | None]:
+        """Recover the residue functions of a batch of voxels.
+
+        Parameters
+        ----------
+        model : BoundDSCModel
+            Bound DSC model with pre-computed SVD.
+        observed_batch : NDArray
+            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+
+        Returns
+        -------
+        residue : NDArray
+            Residue functions scaled by CBF, shape
+            ``(n_timepoints, n_voxels)``. Values below 0 are not removed.
+        threshold_used : float | None
+            SVD truncation threshold (the mean of the voxels for a per-voxel
+            threshold), or None if the method does not truncate.
+        """
+        ...
+
+    def fit_batch(
+        self,
+        model: FittableModel,
+        observed_batch: NDArray[np.floating[Any]],
+        bounds_override: dict[str, tuple[float, float]] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
+        """Deconvolve a batch of voxels and derive CBF, MTT and the delay.
+
+        Parameters
+        ----------
+        model : FittableModel
+            Bound DSC model with pre-computed SVD (``BoundDSCModel``).
+        observed_batch : NDArray
+            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+        bounds_override : dict or None
+            Not used by deconvolution; accepted for interface compatibility.
+
+        Returns
+        -------
+        params : NDArray
+            Fitted [CBF, MTT, delay], shape ``(3, n_voxels)``.
+        r2 : NDArray
+            R-squared of the curve that the residue function gives, shape
+            ``(n_voxels,)``.
+        converged : NDArray
+            Boolean flags, shape ``(n_voxels,)``. Deconvolution is not
+            iterative, thus each flag is True.
+        """
+        xp = get_array_module(observed_batch)
+        _n_t, n_voxels = observed_batch.shape
+        bound = cast("BoundDSCModel", model)
+
+        R_batch, _ = self.solve_residue(bound, observed_batch)
+
+        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
+        params = xp.stack([cbf, mtt, delay])
+
+        r2 = _reconstruct_r2(observed_batch, R_batch, bound, xp)
+        converged = xp.ones(n_voxels, dtype=bool)
+        return params, r2, converged
+
+    def bind(
+        self,
+        aif: NDArray[np.floating[Any]],
+        time: NDArray[np.floating[Any]],
+    ) -> BoundDSCModel:
+        """Return the DSC model bound to ``aif`` and ``time`` for this method.
+
+        Parameters
+        ----------
+        aif : NDArray[np.floating]
+            Arterial input function, shape ``(n_timepoints,)``.
+        time : NDArray[np.floating]
+            Time points in seconds, shape ``(n_timepoints,)``.
+
+        Returns
+        -------
+        BoundDSCModel
+            Model with the convolution matrix of ``matrix_type``.
+        """
+        from osipy.dsc.deconvolution.signal_model import (
+            BoundDSCModel,
+            DSCConvolutionModel,
+        )
+
+        return BoundDSCModel(
+            DSCConvolutionModel(), aif, time, matrix_type=self.matrix_type
+        )
+
     def deconvolve(
         self,
-        concentration: "NDArray[np.floating[Any]]",
-        aif: "NDArray[np.floating[Any]]",
-        time: "NDArray[np.floating[Any]]",
-        mask: "NDArray[np.bool_] | None" = None,
-        **kwargs: Any,
-    ) -> Any:
-        """Perform deconvolution to recover the residue function.
+        concentration: NDArray[np.floating[Any]],
+        aif: NDArray[np.floating[Any]],
+        time: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_] | None = None,
+    ) -> DeconvolutionResult:
+        """Perform deconvolution and keep the residue function.
 
         Parameters
         ----------
         concentration : NDArray[np.floating]
-            Tissue concentration curves.
+            Tissue concentration curves, shape (..., n_timepoints).
         aif : NDArray[np.floating]
-            Arterial input function.
+            Arterial input function, shape (n_timepoints,).
         time : NDArray[np.floating]
             Time points in seconds.
         mask : NDArray[np.bool_] | None
-            Brain mask.
-        **kwargs : Any
-            Method-specific parameters.
+            Brain mask, shape (...). If None, all voxels are used.
 
         Returns
         -------
         DeconvolutionResult
-            Residue function and derived perfusion parameters.
+            Residue function and derived perfusion parameters. Voxels
+            outside the mask hold 0.
         """
-        ...
+        xp = get_array_module(concentration, aif, time)
+        concentration = xp.asarray(concentration)
+        aif = xp.asarray(aif)
+        time = xp.asarray(time)
+
+        spatial_shape = concentration.shape[:-1]
+        n_timepoints = concentration.shape[-1]
+        mask = xp.ones(spatial_shape, dtype=bool) if mask is None else xp.asarray(mask)
+
+        model = self.bind(aif, time)
+        dt = model.dt
+
+        flat_conc = concentration.reshape(-1, n_timepoints)
+        flat_mask = mask.ravel()
+        masked_conc = flat_conc[flat_mask]  # (n_masked, n_timepoints)
+
+        raw_residue, threshold_used = self.solve_residue(model, masked_conc.T)
+        masked_residue = xp.maximum(raw_residue.T, 0.0)
+
+        masked_cbf = xp.max(masked_residue, axis=1)
+        masked_mtt = xp.where(
+            masked_cbf > 0,
+            xp.sum(masked_residue, axis=1) * dt / masked_cbf,
+            0.0,
+        )
+        masked_delay = (
+            xp.argmax(masked_residue, axis=1).astype(concentration.dtype) * dt
+        )
+
+        residue = xp.zeros_like(flat_conc)
+        residue[flat_mask] = masked_residue
+        n_flat = flat_conc.shape[0]
+        cbf = xp.zeros(n_flat, dtype=concentration.dtype)
+        cbf[flat_mask] = masked_cbf
+        mtt = xp.zeros(n_flat, dtype=concentration.dtype)
+        mtt[flat_mask] = masked_mtt
+        delay = xp.zeros(n_flat, dtype=concentration.dtype)
+        delay[flat_mask] = masked_delay
+
+        return DeconvolutionResult(
+            residue_function=residue.reshape(concentration.shape),
+            cbf=cbf.reshape(spatial_shape),
+            mtt=mtt.reshape(spatial_shape),
+            delay=delay.reshape(spatial_shape),
+            threshold_used=threshold_used,
+        )
+
+
+__all__ = ["BaseDeconvolver", "DeconvolutionResult"]

@@ -1,113 +1,94 @@
 """Unit tests for osipy.common.fitting module."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 
-from osipy.common.fitting.result import FittingResult
+
+class TestEmptyMask:
+    """A fit with no voxel in the mask returns maps of zeros."""
+
+    @pytest.mark.parametrize("fitter_name", ["lm", "bayesian"])
+    def test_fit_image_with_all_false_mask(self, fitter_name: str) -> None:
+        from osipy.common.fitting import FITTERS
+        from osipy.dce.models.binding import BoundDCEModel
+        from osipy.dce.models.tofts import ToftsModel
+
+        time = np.linspace(0, 300, 20)
+        aif = np.exp(-time / 60) * 2
+        model = BoundDCEModel(ToftsModel(), time, aif)
+        data = np.ones((2, 2, 1, 20))
+        mask = np.zeros((2, 2, 1), dtype=bool)
+
+        fitter = FITTERS.create(fitter_name)
+        maps = fitter.fit_image(model, data, mask=mask)
+
+        assert set(maps) >= {"Ktrans", "ve", "r_squared"}
+        for name in ("Ktrans", "ve", "r_squared"):
+            assert maps[name].values.shape == (2, 2, 1)
+            assert not maps[name].values.any()
+            assert not maps[name].quality_mask.any()
+        assert maps["Ktrans"].units == "1/min"
+        assert maps["Ktrans"].model_name == model.name
+        assert maps["Ktrans"].fitting_method == fitter.fitting_method_name
 
 
-class TestFittingResult:
-    """Tests for FittingResult dataclass."""
+class _ProtocolOnlyLinearModel:
+    """Model ``y = a * x + b`` with only the ``FittableModel`` members.
 
-    @pytest.fixture
-    def sample_result(self) -> FittingResult:
-        """Create sample fitting result."""
-        return FittingResult(
-            parameters={"Ktrans": 0.15, "ve": 0.3, "vp": 0.02},
-            uncertainties={"Ktrans": 0.01, "ve": 0.05, "vp": 0.002},
-            residuals=np.random.randn(30) * 0.01,
-            r_squared=0.95,
-            converged=True,
-            n_iterations=15,
-            termination_reason="converged",
-            model_name="ExtendedTofts",
-            initial_guess={"Ktrans": 0.1, "ve": 0.2, "vp": 0.01},
-            bounds={"Ktrans": (0, 5), "ve": (0, 1), "vp": (0, 0.2)},
-        )
+    It has no ``ensure_device`` method.
+    """
 
-    def test_is_valid_good_fit(self, sample_result: FittingResult) -> None:
-        """Test is_valid for good fit."""
-        assert sample_result.is_valid is True
+    def __init__(self, x: np.ndarray) -> None:
+        self._x = x
 
-    def test_is_valid_unconverged(self) -> None:
-        """Test is_valid for unconverged fit."""
-        result = FittingResult(
-            parameters={"Ktrans": 0.15},
-            residuals=np.zeros(10),
-            r_squared=0.8,
-            converged=False,
-            n_iterations=1000,
-            termination_reason="max_iter",
-            model_name="Tofts",
-        )
-        assert result.is_valid is False
+    @property
+    def name(self) -> str:
+        return "Linear"
 
-    def test_is_valid_poor_r_squared(self) -> None:
-        """Test is_valid for poor R² fit."""
-        result = FittingResult(
-            parameters={"Ktrans": 0.15},
-            residuals=np.zeros(10),
-            r_squared=0.3,
-            converged=True,
-            n_iterations=10,
-            termination_reason="converged",
-            model_name="Tofts",
-        )
-        assert result.is_valid is False
+    @property
+    def parameters(self) -> list[str]:
+        return ["a", "b"]
 
-    def test_rmse(self) -> None:
-        """Test RMSE calculation."""
-        residuals = np.array([0.1, -0.1, 0.1, -0.1])
-        result = FittingResult(
-            parameters={"Ktrans": 0.15},
-            residuals=residuals,
-            r_squared=0.9,
-            converged=True,
-            n_iterations=10,
-            termination_reason="converged",
-            model_name="Tofts",
-        )
-        assert result.rmse == pytest.approx(0.1)
+    @property
+    def parameter_units(self) -> dict[str, str]:
+        return {"a": "", "b": ""}
 
-    def test_rmse_empty_residuals(self) -> None:
-        """Test RMSE with empty residuals."""
-        result = FittingResult(
-            parameters={"Ktrans": 0.15},
-            residuals=np.array([]),
-            r_squared=0.9,
-            converged=True,
-            n_iterations=10,
-            termination_reason="converged",
-            model_name="Tofts",
-        )
-        assert np.isnan(result.rmse)
+    @property
+    def reference(self) -> str:
+        return "Test model"
 
-    def test_n_parameters(self, sample_result: FittingResult) -> None:
-        """Test n_parameters property."""
-        assert sample_result.n_parameters == 3
+    def get_bounds(self) -> dict[str, tuple[float, float]]:
+        return {"a": (-10.0, 10.0), "b": (-10.0, 10.0)}
 
-    def test_get_parameter(self, sample_result: FittingResult) -> None:
-        """Test get_parameter method."""
-        assert sample_result.get_parameter("Ktrans") == 0.15
-        assert sample_result.get_parameter("ve") == 0.3
-        assert np.isnan(sample_result.get_parameter("nonexistent"))
-        assert sample_result.get_parameter("nonexistent", 0.0) == 0.0
+    def get_initial_guess_batch(self, observed_batch: Any, xp: Any, /) -> Any:
+        return xp.ones((2, observed_batch.shape[1]), dtype=observed_batch.dtype)
 
-    def test_get_uncertainty(self, sample_result: FittingResult) -> None:
-        """Test get_uncertainty method."""
-        assert sample_result.get_uncertainty("Ktrans") == 0.01
-        assert np.isnan(sample_result.get_uncertainty("nonexistent"))
+    def predict_array_batch(self, params_batch: Any, xp: Any, /) -> Any:
+        x = xp.asarray(self._x)[:, None]
+        return params_batch[0][None, :] * x + params_batch[1][None, :]
 
-    def test_get_uncertainty_no_uncertainties(self) -> None:
-        """Test get_uncertainty when uncertainties is None."""
-        result = FittingResult(
-            parameters={"Ktrans": 0.15},
-            uncertainties=None,
-            residuals=np.zeros(10),
-            r_squared=0.9,
-            converged=True,
-            n_iterations=10,
-            termination_reason="converged",
-            model_name="Tofts",
-        )
-        assert np.isnan(result.get_uncertainty("Ktrans"))
+    def compute_jacobian_batch(
+        self, params_batch: Any, predicted: Any, xp: Any, /
+    ) -> None:
+        return None
+
+
+class TestModelWithoutEnsureDevice:
+    """``ensure_device`` is optional for a model."""
+
+    def test_fit_image(self) -> None:
+        from osipy.common.fitting import LevenbergMarquardtFitter
+        from osipy.common.models.fittable import FittableModel
+
+        x = np.linspace(0.0, 1.0, 10)
+        model = _ProtocolOnlyLinearModel(x)
+        assert isinstance(model, FittableModel)
+        assert not hasattr(model, "ensure_device")
+        data = np.broadcast_to(2.0 * x + 0.5, (2, 2, 1, 10)).copy()
+
+        maps = LevenbergMarquardtFitter().fit_image(model, data)
+
+        np.testing.assert_allclose(maps["a"].values, 2.0, rtol=1e-4)
+        np.testing.assert_allclose(maps["b"].values, 0.5, rtol=1e-4)

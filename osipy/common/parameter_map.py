@@ -115,13 +115,7 @@ class ParameterMap:
         self._validate()
 
     def _validate(self) -> None:
-        """Validate parameter map dimensions and consistency.
-
-        Raises
-        ------
-        ValueError
-            If validation fails.
-        """
+        """Validate map dimensions; raise ``DataValidationError`` on failure."""
         # Check values dimensions
         if self.values.ndim != 3:
             msg = f"Values must be 3D, got {self.values.ndim}D"

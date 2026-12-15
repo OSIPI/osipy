@@ -15,7 +15,7 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import nibabel as nib
 import numpy as np
@@ -23,9 +23,13 @@ import numpy as np
 from osipy._version import __version__
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import IOError as OsipyIOError
+from osipy.common.io._sidecar import read_sidecar, sidecar_path_for
 from osipy.common.io.metadata.mapper import MetadataMapper
 from osipy.common.parameter_map import ParameterMap
 from osipy.common.types import Modality
+
+if TYPE_CHECKING:
+    from nibabel.spatialimages import SpatialImage
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +63,8 @@ def export_bids(
 
     Raises
     ------
-    ValueError
-        If parameter_maps is empty or subject_id is invalid.
+    IOError
+        If parameter_maps is empty or subject_id is empty.
 
     Examples
     --------
@@ -113,17 +117,9 @@ def export_bids(
         with dataset_desc_path.open("w", encoding="utf-8") as f:
             json.dump(dataset_description, f, indent=2)
 
-    # Build subject directory path
-    subject_dir = output_dir / f"sub-{subject_id}"
-    if session_id:
-        subject_dir = subject_dir / f"ses-{session_id}"
-    perf_dir = subject_dir / "perf"
+    perf_dir = _subject_dir(output_dir, subject_id, session_id) / "perf"
     perf_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build filename prefix
-    prefix = f"sub-{subject_id}"
-    if session_id:
-        prefix = f"{prefix}_ses-{session_id}"
+    prefix = _entity_prefix(subject_id, session_id, run=None)
 
     # Export each parameter map
     for param_name, param_map in parameter_maps.items():
@@ -244,70 +240,39 @@ def load_bids(
     if not dataset_desc.exists():
         logger.warning("Missing dataset_description.json - may not be valid BIDS")
 
-    # Build path to subject data
-    subject_dir = bids_dir / f"sub-{subject}"
-    if session:
-        subject_dir = subject_dir / f"ses-{session}"
-
+    subject_dir = _subject_dir(bids_dir, subject, session)
     if not subject_dir.exists():
         msg = f"Subject directory not found: {subject_dir}"
         raise FileNotFoundError(msg)
 
-    # Determine data type directory based on modality
-    # Check multiple potential locations for compatibility with different BIDS structures
-    if modality == Modality.ASL:
-        # ASL data can be in perf/ or directly in subject directory
-        data_dir = subject_dir / "perf"
-        if not data_dir.exists():
-            # Some ASL-BIDS datasets have files directly in subject dir
-            data_dir = subject_dir
-    elif modality == Modality.IVIM:
-        data_dir = subject_dir / "dwi"
-        if not data_dir.exists():
-            data_dir = subject_dir
-    else:
-        # DCE/DSC typically in func or perf
-        data_dir = subject_dir / "perf"
-        if not data_dir.exists():
-            data_dir = subject_dir / "func"
-        if not data_dir.exists():
-            data_dir = subject_dir
-
+    data_dir = _data_dir(subject_dir, modality)
     if not data_dir.exists():
         msg = f"Data directory not found: {data_dir}"
         raise FileNotFoundError(msg)
 
-    # Find the data files
     nifti_file, sidecar_file = _find_bids_files(
         data_dir, subject, session, modality, run
     )
 
-    # Load sidecar JSON
     sidecar: dict[str, Any] = {}
     if sidecar_file and sidecar_file.exists():
-        with sidecar_file.open(encoding="utf-8") as f:
-            sidecar = json.load(f)
+        sidecar = read_sidecar(sidecar_file)
     else:
         logger.warning(f"No sidecar JSON found for {nifti_file}")
 
-    # Load NIfTI data
-    nifti_img = nib.load(nifti_file)
+    # load_bids reads the NIfTI file itself and does not call load_nifti,
+    # because its rules differ: it does not check the number of dimensions
+    # or for non-finite values, it reads the TR as seconds with no unit
+    # guess and no header fallback (see _time_points), and it always runs
+    # the metadata mapper. Unifying the two loaders changes results.
+    nifti_img = cast("SpatialImage", nib.load(nifti_file))
     data = np.asarray(nifti_img.dataobj, dtype=np.float64)
     affine = nifti_img.affine
 
-    # Generate time points if 4D
     time_points = None
     if data.ndim == 4:
-        n_volumes = data.shape[3]
-        tr = sidecar.get("RepetitionTimePreparation") or sidecar.get("RepetitionTime")
-        if tr:
-            # BIDS stores TR in seconds
-            tr_sec = float(tr)
-            time_points = np.arange(n_volumes) * tr_sec
-        else:
-            time_points = np.arange(n_volumes, dtype=np.float64)
+        time_points = _time_points(data.shape[3], sidecar)
 
-    # Map metadata to acquisition params
     mapper = MetadataMapper(modality, interactive=interactive)
     acquisition_params = mapper.map_to_acquisition_params(bids_sidecar=sidecar)
 
@@ -367,27 +332,17 @@ def load_bids_with_m0(
     # Load main ASL data
     asl_dataset = load_bids(bids_dir, subject, Modality.ASL, session, run, interactive)
 
-    # Try to find M0 scan
     m0_dataset = None
+    m0_file = _find_file(
+        _asl_search_dirs(_subject_dir(bids_dir, subject, session)),
+        subject,
+        _entity_prefix(subject, session, run),
+        "_m0scan.nii*",
+    )
 
-    subject_dir = bids_dir / f"sub-{subject}"
-    if session:
-        subject_dir = subject_dir / f"ses-{session}"
-
-    # Check multiple locations for M0 file (perf/ and subject directory)
-    perf_dir = subject_dir / "perf"
-    search_dirs = [perf_dir, subject_dir] if perf_dir.exists() else [subject_dir]
-
-    m0_file = None
-    for search_dir in search_dirs:
-        if search_dir.exists():
-            m0_file = _find_m0_file(search_dir, subject, session, run)
-            if m0_file and m0_file.exists():
-                break
-
-    if m0_file and m0_file.exists():
+    if m0_file is not None:
         # Load M0 NIfTI
-        m0_img = nib.load(m0_file)
+        m0_img = cast("SpatialImage", nib.load(m0_file))
         m0_data = np.asarray(m0_img.dataobj, dtype=np.float64)
 
         # Handle 4D M0 data (e.g., multiple averages)
@@ -447,26 +402,15 @@ def load_asl_context(
     The aslcontext.tsv file is required by BIDS ASL and indicates
     the type of each volume in the ASL timeseries.
     """
-    bids_dir = Path(bids_dir)
-
-    subject_dir = bids_dir / f"sub-{subject}"
-    if session:
-        subject_dir = subject_dir / f"ses-{session}"
-
-    # Check multiple locations for context file
-    perf_dir = subject_dir / "perf"
-    search_dirs = [perf_dir, subject_dir] if perf_dir.exists() else [subject_dir]
-
-    # Find context file
-    context_file = None
-    for search_dir in search_dirs:
-        if search_dir.exists():
-            context_file = _find_context_file(search_dir, subject, session, run)
-            if context_file and context_file.exists():
-                break
-
-    if not context_file or not context_file.exists():
-        msg = f"ASL context file not found in {perf_dir}"
+    subject_dir = _subject_dir(Path(bids_dir), subject, session)
+    context_file = _find_file(
+        _asl_search_dirs(subject_dir),
+        subject,
+        _entity_prefix(subject, session, run),
+        "_aslcontext.tsv",
+    )
+    if context_file is None:
+        msg = f"ASL context file not found in {subject_dir / 'perf'}"
         raise FileNotFoundError(msg)
 
     return _parse_asl_context(context_file)
@@ -479,33 +423,10 @@ def _find_bids_files(
     modality: Modality,
     run: int | None,
 ) -> tuple[Path, Path | None]:
-    """Find BIDS NIfTI and sidecar files.
+    """Find the BIDS NIfTI file and its sidecar JSON (None if absent).
 
-    Parameters
-    ----------
-    data_dir : Path
-        Data type directory (perf/, dwi/, func/).
-    subject : str
-        Subject ID.
-    session : str | None
-        Session ID.
-    modality : Modality
-        Perfusion modality.
-    run : int | None
-        Run number.
-
-    Returns
-    -------
-    tuple[Path, Path | None]
-        (NIfTI file path, sidecar JSON path or None).
+    ``data_dir`` is the data type directory (perf/, dwi/, func/).
     """
-    # Build filename pattern
-    prefix = f"sub-{subject}"
-    if session:
-        prefix = f"{prefix}_ses-{session}"
-    if run:
-        prefix = f"{prefix}_run-{run:02d}"
-
     # Modality suffix
     suffix_map = {
         Modality.ASL: "_asl",
@@ -515,142 +436,90 @@ def _find_bids_files(
     }
     suffix = suffix_map.get(modality, "_perf")
 
-    # Look for NIfTI file
-    nifti_pattern = f"{prefix}*{suffix}.nii*"
-    nifti_files = list(data_dir.glob(nifti_pattern))
-
-    if not nifti_files:
-        # Try without run
-        nifti_pattern = f"sub-{subject}*{suffix}.nii*"
-        nifti_files = list(data_dir.glob(nifti_pattern))
-
-    if not nifti_files:
+    nifti_file = _find_file(
+        [data_dir], subject, _entity_prefix(subject, session, run), f"{suffix}.nii*"
+    )
+    if nifti_file is None:
         msg = f"No {modality.value} NIfTI files found in {data_dir}"
         raise FileNotFoundError(msg)
 
-    # Prefer .nii.gz
-    nifti_file = None
-    for f in nifti_files:
-        if f.name.endswith(".nii.gz"):
-            nifti_file = f
-            break
-    if nifti_file is None:
-        nifti_file = nifti_files[0]
-
-    # Find matching sidecar
-    if nifti_file.name.endswith(".nii.gz"):
-        sidecar_name = nifti_file.name[:-7] + ".json"
-    else:
-        sidecar_name = nifti_file.stem + ".json"
-    sidecar_file = data_dir / sidecar_name
-
+    sidecar_file = sidecar_path_for(nifti_file)
     return nifti_file, sidecar_file if sidecar_file.exists() else None
 
 
-def _find_m0_file(
-    perf_dir: Path,
-    subject: str,
-    session: str | None,
-    run: int | None,
-) -> Path | None:
-    """Find M0 calibration scan file.
+def _subject_dir(root: Path, subject: str, session: str | None) -> Path:
+    """Return ``root/sub-<subject>[/ses-<session>]``."""
+    subject_dir = root / f"sub-{subject}"
+    if session:
+        subject_dir = subject_dir / f"ses-{session}"
+    return subject_dir
 
-    Parameters
-    ----------
-    perf_dir : Path
-        Perfusion data directory.
-    subject : str
-        Subject ID.
-    session : str | None
-        Session ID.
-    run : int | None
-        Run number.
 
-    Returns
-    -------
-    Path | None
-        M0 file path or None if not found.
-    """
+def _entity_prefix(subject: str, session: str | None, run: int | None) -> str:
+    """Return the BIDS file name prefix ``sub-<subject>[_ses-<session>][_run-<NN>]``."""
     prefix = f"sub-{subject}"
     if session:
         prefix = f"{prefix}_ses-{session}"
     if run:
         prefix = f"{prefix}_run-{run:02d}"
+    return prefix
 
-    # Look for M0 scan
-    m0_pattern = f"{prefix}*_m0scan.nii*"
-    m0_files = list(perf_dir.glob(m0_pattern))
 
-    if not m0_files:
-        # Try without run
-        m0_pattern = f"sub-{subject}*_m0scan.nii*"
-        m0_files = list(perf_dir.glob(m0_pattern))
+def _data_dir(subject_dir: Path, modality: Modality) -> Path:
+    """Return the directory that holds the data of a modality.
 
-    if m0_files:
-        # Prefer .nii.gz
-        for f in m0_files:
-            if f.name.endswith(".nii.gz"):
-                return f
-        return m0_files[0]
+    ASL data is in ``perf/``, IVIM data in ``dwi/``, and DCE/DSC data in
+    ``perf/`` or ``func/``. If that directory does not exist, the data is
+    taken to be directly in the subject directory.
+    """
+    if modality == Modality.ASL:
+        candidates = [subject_dir / "perf"]
+    elif modality == Modality.IVIM:
+        candidates = [subject_dir / "dwi"]
+    else:
+        candidates = [subject_dir / "perf", subject_dir / "func"]
+    return next((d for d in candidates if d.exists()), subject_dir)
 
+
+def _asl_search_dirs(subject_dir: Path) -> list[Path]:
+    """Return the directories to search for ASL side files (M0, context)."""
+    perf_dir = subject_dir / "perf"
+    return [perf_dir, subject_dir] if perf_dir.exists() else [subject_dir]
+
+
+def _find_file(
+    search_dirs: list[Path], subject: str, prefix: str, suffix: str
+) -> Path | None:
+    """Find the first BIDS file that matches a prefix and a suffix.
+
+    Each directory is searched in turn for ``<prefix>*<suffix>``. If there is
+    no match, the search is done again with only the subject entity, which
+    ignores the session and the run. A ``.nii.gz`` match is preferred.
+
+    ``subject`` has no 'sub-' prefix, ``prefix`` comes from
+    :func:`_entity_prefix`, and ``suffix`` is a glob suffix, for example
+    ``"_m0scan.nii*"``.
+    """
+    for search_dir in search_dirs:
+        matches = list(search_dir.glob(f"{prefix}*{suffix}"))
+        if not matches:
+            matches = list(search_dir.glob(f"sub-{subject}*{suffix}"))
+        if matches:
+            return next((f for f in matches if f.name.endswith(".nii.gz")), matches[0])
     return None
 
 
-def _find_context_file(
-    perf_dir: Path,
-    subject: str,
-    session: str | None,
-    run: int | None,
-) -> Path | None:
-    """Find ASL context TSV file.
-
-    Parameters
-    ----------
-    perf_dir : Path
-        Perfusion data directory.
-    subject : str
-        Subject ID.
-    session : str | None
-        Session ID.
-    run : int | None
-        Run number.
-
-    Returns
-    -------
-    Path | None
-        Context file path or None if not found.
-    """
-    prefix = f"sub-{subject}"
-    if session:
-        prefix = f"{prefix}_ses-{session}"
-    if run:
-        prefix = f"{prefix}_run-{run:02d}"
-
-    # Look for context file
-    context_pattern = f"{prefix}*_aslcontext.tsv"
-    context_files = list(perf_dir.glob(context_pattern))
-
-    if not context_files:
-        # Try without run
-        context_pattern = f"sub-{subject}*_aslcontext.tsv"
-        context_files = list(perf_dir.glob(context_pattern))
-
-    return context_files[0] if context_files else None
+def _time_points(n_volumes: int, sidecar: dict[str, Any]) -> np.ndarray:
+    """Build the time vector of a 4D BIDS file from the sidecar TR, in seconds."""
+    tr = sidecar.get("RepetitionTimePreparation") or sidecar.get("RepetitionTime")
+    if tr:
+        # BIDS stores TR in seconds
+        return np.arange(n_volumes) * float(tr)
+    return np.arange(n_volumes, dtype=np.float64)
 
 
 def _parse_asl_context(context_file: Path) -> list[str]:
-    """Parse ASL context TSV file.
-
-    Parameters
-    ----------
-    context_file : Path
-        Path to aslcontext.tsv file.
-
-    Returns
-    -------
-    list[str]
-        List of volume types.
-    """
+    """Return the volume types listed in an aslcontext.tsv file."""
     context: list[str] = []
 
     with context_file.open(newline="", encoding="utf-8") as f:
@@ -681,26 +550,3 @@ def is_bids_dataset(path: str | Path) -> bool:
 
     # Check for dataset_description.json
     return (path / "dataset_description.json").exists()
-
-
-def get_bids_subjects(bids_dir: str | Path) -> list[str]:
-    """Get list of subjects in a BIDS dataset.
-
-    Parameters
-    ----------
-    bids_dir : str | Path
-        Path to BIDS dataset root.
-
-    Returns
-    -------
-    list[str]
-        List of subject IDs (without 'sub-' prefix).
-    """
-    bids_dir = Path(bids_dir)
-    subjects = []
-
-    for item in bids_dir.iterdir():
-        if item.is_dir() and item.name.startswith("sub-"):
-            subjects.append(item.name[4:])  # Remove 'sub-' prefix
-
-    return sorted(subjects)
