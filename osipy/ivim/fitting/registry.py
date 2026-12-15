@@ -18,6 +18,10 @@ from osipy.ivim.fitting.base import BaseIVIMFittingMethod
 IVIM_FITTING_METHODS: Registry[BaseIVIMFittingMethod] = Registry(
     "IVIM fitting method", BaseIVIMFittingMethod
 )
+"""Registry of the IVIM fitting methods (``BaseIVIMFittingMethod`` subclasses).
+
+``IVIM_FITTING_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "IVIM_FITTING_METHODS",

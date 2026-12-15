@@ -14,6 +14,10 @@ from osipy.common.fitting.base import BaseFitter
 from osipy.common.registry import Registry
 
 FITTERS: Registry[BaseFitter] = Registry("fitter", BaseFitter)
+"""Registry of the fitters for parametric signal models (``BaseFitter`` subclasses).
+
+``FITTERS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "FITTERS",

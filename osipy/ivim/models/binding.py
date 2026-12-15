@@ -4,7 +4,7 @@
 producing a ``FittableModel`` that the shared fitter can use without
 knowing about IVIM-specific context.
 
-Provides an analytical Jacobian for efficient Levenberg-Marquardt
+Provides an analytical Jacobian for the Levenberg-Marquardt
 optimization.
 """
 
@@ -131,7 +131,6 @@ class BoundIVIMModel(BaseBoundModel):
         if s0_idx is not None:
             full_guess[s0_idx, :] = s0
 
-        # Normalize signal
         signal_norm = observed_batch / s0[xp.newaxis, :]
         signal_norm = xp.maximum(signal_norm, 1e-10)
 
@@ -184,7 +183,6 @@ class BoundIVIMModel(BaseBoundModel):
             # Fallback: 10x D heuristic
             d_star_init = xp.clip(d_init * 10, ds_bounds[0], ds_bounds[1])
 
-        # Fill full guess
         d_idx = all_params.index("D")
         f_idx = all_params.index("f")
         full_guess[d_idx, :] = d_init
@@ -232,7 +230,6 @@ class BoundIVIMModel(BaseBoundModel):
         all_params = self._ivim_model.parameters
         b = self._b_values[:, xp.newaxis]  # (n_b, 1)
 
-        # Extract all parameters
         param_dict = {}
         for i, name in enumerate(all_params):
             param_dict[name] = full_params[i, :]  # (n_voxels,)

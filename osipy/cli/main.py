@@ -5,15 +5,15 @@ pipelines from YAML configuration files.
 
 Examples
 --------
-Run a pipeline::
+Run a pipeline:
 
     osipy config.yaml /path/to/data
 
-Validate a config file::
+Validate a config file:
 
     osipy --validate config.yaml
 
-Print a default YAML template::
+Print a default YAML template:
 
     osipy --dump-defaults dce
 """
@@ -105,7 +105,6 @@ def main() -> None:
     parser = create_parser()
     args = parser.parse_args()
 
-    # --dump-defaults: print template and exit
     if args.dump_defaults is not None:
         from osipy.cli.config import dump_defaults
 
@@ -115,14 +114,12 @@ def main() -> None:
             parser.error(str(exc))
         return
 
-    # --help-me-pls: interactive wizard
     if args.help_me_pls:
         from osipy.cli.wizard import run_wizard
 
         run_wizard()
         return
 
-    # --validate: validate config and exit
     if args.validate is not None:
         try:
             from osipy.cli.config import load_config
@@ -139,7 +136,6 @@ def main() -> None:
     if args.config is None or args.data_path is None:
         parser.error("the following arguments are required: config, data_path")
 
-    # Configure logging
     log_level = logging.DEBUG if args.verbose else logging.INFO
     logging.basicConfig(
         level=log_level,

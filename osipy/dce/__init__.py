@@ -5,18 +5,20 @@ including T1 mapping, signal-to-concentration conversion, and
 pharmacokinetic model fitting following the OSIPI CAPLEX lexicon.
 
 Available models:
-    - Tofts (OSIPI: M.IC1.004)
-    - Extended Tofts (OSIPI: M.IC1.005)
-    - Patlak (OSIPI: M.IC1.006)
-    - Two-Compartment Exchange Model (OSIPI: M.IC1.009)
-    - Two-Compartment Uptake Model (OSIPI: M.IC1.007)
 
-Key quantities:
-    - Ktrans: Volume transfer constant (OSIPI: Q.PH1.008), 1/min
-    - ve: Extravascular extracellular volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
-    - vp: Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
-    - Fp: Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL
-    - PS: Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL
+- Tofts (OSIPI: M.IC1.004)
+- Extended Tofts (OSIPI: M.IC1.005)
+- Patlak (OSIPI: M.IC1.006)
+- Two-Compartment Exchange Model (OSIPI: M.IC1.009)
+- Two-Compartment Uptake Model (OSIPI: M.IC1.007)
+
+Quantities:
+
+- Ktrans: Volume transfer constant (OSIPI: Q.PH1.008), 1/min
+- ve: Extravascular extracellular volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
+- vp: Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
+- Fp: Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL
+- PS: Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL
 
 DCE has three component types. Each one has a registry and a base class.
 Use ``REGISTRY.register`` to add a component, ``REGISTRY.create`` to make

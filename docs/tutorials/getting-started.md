@@ -1,43 +1,33 @@
 # Getting Started with osipy
 
-Install osipy, verify your setup, and run your first perfusion analysis.
+Install osipy, verify your setup, and fit a DCE-MRI model to example data in Python.
 
 ## Prerequisites
 
 - Python 3.12 or later
-- Basic familiarity with the command line (for CLI usage) or Python and NumPy (for the Python API)
+- Basic familiarity with Python and NumPy
 
 ## Step 1: Install osipy
 
-Install with pip:
+=== "pip"
 
-```bash
-pip install osipy
-```
+    ```bash
+    pip install osipy
+    ```
 
-Or install with uv:
+=== "uv"
 
-```bash
-uv add osipy
-```
+    ```bash
+    uv add osipy
+    ```
 
-!!! tip "GPU Acceleration"
-
-    For GPU support with CuPy, install the GPU extras:
+=== "GPU (CUDA 12)"
 
     ```bash
     pip install osipy[gpu]
     ```
 
-    GPU acceleration can significantly speed up fitting on large datasets.
-
 ## Step 2: Verify Your Installation
-
-```bash
-osipy --version
-```
-
-Or from Python:
 
 ```python
 import osipy
@@ -45,105 +35,50 @@ print(f"osipy version: {osipy.__version__}")
 print(f"GPU available: {osipy.is_gpu_available()}")
 ```
 
-## Step 3: Run Your First Analysis (CLI)
+## Step 3: Run Your First Analysis
 
-### Option A: Interactive wizard (recommended for first-time users)
+`fit_model` needs three inputs:
 
-The wizard walks you through selecting a modality, configuring models and
-methods, and pointing to your data.  It writes a validated YAML config file:
+- `concentration`: contrast agent concentration in mM, shape `(x, y, z, t)`.
+- `time`: the time of each frame in seconds, shape `(t,)`.
+- `aif`: the arterial input function, sampled at `time`.
 
-```bash
-osipy --help-me-pls
-```
+??? example "No data? Make example concentration data"
 
-You will be prompted for:
+    This script makes `time`, `aif` (the Parker population AIF) and `concentration` (8 x 8 x 4 voxels, 60 frames). The curves follow the Extended Tofts model with Ktrans near 0.1 min⁻¹, ve near 0.2 and vp near 0.02, plus noise. The script also writes the concentration to `concentration.nii.gz`.
 
-1. **Modality** -- DCE, DSC, ASL, or IVIM
-2. **Pipeline settings** -- models, AIF source, fitting method, etc.
-3. **Data paths** -- input files, masks, and optional data (T1 maps, M0 scans, b-values)
+    ```python
+    import numpy as np
+    import osipy
+    from osipy.common.io import save_nifti
 
-The wizard adapts its questions to your choices.  For example, if you select
-DCE and give an assumed T1 value, it does not ask for a T1 mapping method.
+    rng = np.random.default_rng(42)
+    time = np.linspace(0, 300, 60)  # seconds
+    aif = osipy.ParkerAIF()(time)
 
-Once the wizard finishes, run the generated config:
+    # Extended Tofts curves near Ktrans=0.1 /min, ve=0.2, vp=0.02, with noise
+    model = osipy.ExtendedToftsModel()
+    concentration = np.zeros((8, 8, 4, time.size))  # mM
+    for index in np.ndindex(8, 8, 4):
+        params = model.params_to_array({
+            "Ktrans": 0.1 * (0.8 + 0.4 * rng.random()),
+            "ve": 0.2 * (0.8 + 0.4 * rng.random()),
+            "vp": 0.02 * (0.8 + 0.4 * rng.random()),
+        })
+        ct = model.predict(time, aif.concentration, params)
+        concentration[index] = ct + rng.normal(0, 0.005, time.size)
 
-```bash
-osipy config.yaml /path/to/dce_data.nii.gz
-```
-
-### Option B: Start from a template
-
-If you already know which settings you need, generate a commented template
-and edit it directly:
-
-```bash
-osipy --dump-defaults dce > config.yaml
-# Edit config.yaml to set your model, AIF, and other options, then run:
-osipy config.yaml /path/to/dce_data.nii.gz
-```
-
-This produces parameter maps (Ktrans, ve, vp), a quality mask, and provenance metadata in the output directory. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md) for the full config reference.
-
-## Step 4: Using the Python API
-
-For programmatic control — custom AIFs, batch processing, visualization — use the Python API directly.
-
-### Create Sample Data
-
-We'll use synthetic DCE-MRI data here; in practice, load from NIfTI or DICOM.
-
-```python
-import numpy as np
-import osipy
-
-# Create time points (60 time points over 5 minutes)
-n_timepoints = 60
-time = np.linspace(0, 300, n_timepoints)  # seconds
-
-# Create a small 3D volume (8x8x4 voxels)
-shape = (8, 8, 4, n_timepoints)
-
-# Generate a population AIF (Parker model)
-aif = osipy.ParkerAIF()(time)
-
-# Create synthetic concentration curves
-# Ground truth parameters
-ktrans_true = 0.1   # min^-1
-ve_true = 0.2       # fraction
-vp_true = 0.02      # fraction
-
-# Generate concentration using Extended Tofts model
-# This simulates what real tissue would produce
-np.random.seed(42)
-concentration = np.zeros(shape)
-
-for i in range(shape[0]):
-    for j in range(shape[1]):
-        for k in range(shape[2]):
-            # Add some variation across voxels
-            ktrans = ktrans_true * (0.8 + 0.4 * np.random.rand())
-            ve = ve_true * (0.8 + 0.4 * np.random.rand())
-            vp = vp_true * (0.8 + 0.4 * np.random.rand())
-            # Simple Extended Tofts forward model
-            # (In practice, use osipy's model prediction)
-            cp = aif.concentration
-            kep = ktrans / ve
-            time_min = time / 60  # Convert to minutes
-            # Convolution integral (simplified)
-            dt = time_min[1] - time_min[0]
-            impulse = ktrans * np.exp(-kep * time_min)
-            ct = np.convolve(cp, impulse)[:n_timepoints] * dt + vp * cp
-            # Add noise
-            noise = np.random.normal(0, 0.005, n_timepoints)
-            concentration[i, j, k, :] = ct + noise
-
-print(f"Created synthetic data with shape: {concentration.shape}")
-```
+    save_nifti(concentration, "concentration.nii.gz", affine=np.eye(4))
+    # The sidecar gives the time between frames in seconds.
+    with open("concentration.json", "w") as sidecar:
+        sidecar.write('{"RepetitionTimePreparation": %.4f}' % (time[1] - time[0]))
+    ```
 
 ### Fit the Model
 
 ```python
-# Fit Extended Tofts model
+import osipy
+
 result = osipy.fit_model(
     "extended_tofts",
     concentration=concentration,
@@ -151,138 +86,109 @@ result = osipy.fit_model(
     time=time,
 )
 
-print(f"Fitting complete.")
 print(f"Model: {result.model_name}")
-print(f"Parameters: {list(result.parameter_maps.keys())}")
+print(f"Parameters: {list(result.parameter_maps)}")
 ```
 
-The result is a `DCEFitResult` object containing parameter maps:
+The result is a `DCEFitResult` object that contains the parameter maps:
 
 ```text
-Fitting complete!
-Model: extended_tofts
+Model: Extended Tofts
 Parameters: ['Ktrans', 've', 'vp']
 ```
 
 ### Examine the Results
 
+The `quality_mask` is a boolean array. `True` marks a voxel that osipy fitted. The mask does not apply an R² threshold, thus a fitted voxel can have a poor fit. Voxels outside the quality mask can contain NaN or zero values. Select the fitted voxels that also have R² >= 0.5 before you calculate statistics on a parameter map.
+
 ```python
-# Extract parameter maps from DCEFitResult
 ktrans_map = result.parameter_maps["Ktrans"].values
 ve_map = result.parameter_maps["ve"].values
 vp_map = result.parameter_maps["vp"].values
 r_squared = result.r_squared_map
-quality_mask = result.quality_mask
 
-# Calculate statistics on valid voxels
-valid = quality_mask
+# Fitted voxels that also have R² >= 0.5
+valid = result.quality_mask & (r_squared >= 0.5)
 
-print(f"\nParameter Statistics (valid voxels only):")
 print(f"Ktrans: mean={ktrans_map[valid].mean():.4f}, std={ktrans_map[valid].std():.4f}")
 print(f"ve:     mean={ve_map[valid].mean():.4f}, std={ve_map[valid].std():.4f}")
 print(f"vp:     mean={vp_map[valid].mean():.4f}, std={vp_map[valid].std():.4f}")
 print(f"R²:     mean={r_squared[valid].mean():.4f}")
-print(f"\nValid voxels: {valid.sum()} / {quality_mask.size}")
+print(f"Valid voxels: {valid.sum()} / {valid.size}")
 ```
 
 Output:
 
 ```text
-Parameter Statistics (valid voxels only):
-Ktrans: mean=0.0987, std=0.0198
-ve:     mean=0.1985, std=0.0412
-vp:     mean=0.0203, std=0.0051
-R²:     mean=0.9823
-
+Ktrans: mean=0.0992, std=0.0121
+ve:     mean=0.1972, std=0.0233
+vp:     mean=0.0198, std=0.0026
+R²:     mean=0.9610
 Valid voxels: 256 / 256
 ```
 
-The fitted values are close to ground truth (Ktrans=0.1, ve=0.2, vp=0.02).
-
-### Understanding the Quality Mask
-
-The `quality_mask` is crucial for reliable results:
-
-```python
-# The quality mask indicates which voxels have reliable fits
-# - Values > 0: Valid fits (R² above threshold)
-# - Values == 0: Failed fits or poor quality
-
-print(f"Quality mask unique values: {np.unique(quality_mask)}")
-
-# By default, R² threshold is 0.5
-# You can check R² directly:
-good_fits = r_squared > 0.5
-print(f"Voxels with R² > 0.5: {good_fits.sum()}")
-```
-
-!!! warning "Always Use Quality Masks"
-
-    When analyzing parameter maps, always apply the quality mask to exclude unreliable voxels. Invalid voxels may contain NaN or zero values that will skew your statistics.
+The fitted values are close to the values of the example data (Ktrans=0.1, ve=0.2, vp=0.02).
 
 ### Visualize Results
+
+This block shows slice 2 of each map. For color maps and layouts, see [How to Visualize Parameter Maps](../how-to/visualize-parameter-maps.md).
 
 ```python
 import matplotlib.pyplot as plt
 
-# Select a slice
-slice_idx = 2
-
+maps = {"Ktrans (min⁻¹)": ktrans_map, "ve": ve_map, "vp": vp_map, "R²": r_squared}
 fig, axes = plt.subplots(1, 4, figsize=(14, 3))
-
-# Ktrans
-im0 = axes[0].imshow(ktrans_map[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.2)
-axes[0].set_title('Ktrans (min⁻¹)')
-plt.colorbar(im0, ax=axes[0])
-
-# ve
-im1 = axes[1].imshow(ve_map[:, :, slice_idx], cmap='viridis', vmin=0, vmax=0.5)
-axes[1].set_title('ve (fraction)')
-plt.colorbar(im1, ax=axes[1])
-
-# vp
-im2 = axes[2].imshow(vp_map[:, :, slice_idx], cmap='plasma', vmin=0, vmax=0.1)
-axes[2].set_title('vp (fraction)')
-plt.colorbar(im2, ax=axes[2])
-
-# R²
-im3 = axes[3].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0, vmax=1)
-axes[3].set_title('R²')
-plt.colorbar(im3, ax=axes[3])
-
-for ax in axes:
-    ax.axis('off')
-
-plt.tight_layout()
-plt.savefig('dce_results.png', dpi=150)
-plt.show()
+for ax, (title, values) in zip(axes, maps.items()):
+    fig.colorbar(ax.imshow(values[:, :, 2]), ax=ax)
+    ax.set_title(title)
+fig.savefig("dce_results.png")
 ```
 
-### Working with Real Data
+### Use Your Own Data
 
-In practice, you'll load data from files:
+`fit_model` takes concentration in mM. A DCE-MRI file from the scanner holds signal, not concentration. Convert the signal to concentration before the fit: see Steps 2 to 4 of the [DCE-MRI Analysis Tutorial](dce-analysis.md).
+
+`load_nifti` reads a file and returns a `PerfusionDataset`. The `data` attribute of the dataset is the array. You must also supply `time` and `aif`.
 
 ```python
-# Load NIfTI data (returns PerfusionDataset)
-dataset = osipy.load_nifti("path/to/dce_data.nii.gz")
-
-# Access the data array
-concentration = dataset.data
-print(f"Data shape: {concentration.shape}")
-
-# Load from BIDS dataset
-# from osipy.common.io import load_bids
-# dataset = load_bids("path/to/bids/dataset", subject="01")
+dataset = osipy.load_nifti("concentration.nii.gz")
+concentration = dataset.data  # shape (x, y, z, t)
 ```
 
-See [How to Load Perfusion Data](../how-to/load-perfusion-data.md) for detailed loading instructions.
+See [How to Load Perfusion Data](../how-to/load-perfusion-data.md) for DICOM and BIDS data.
+
+## Run from the Command Line
+
+The `osipy` command runs a full pipeline from a YAML config file, without Python code:
+
+```bash
+osipy --dump-defaults dce > config.yaml
+osipy config.yaml /path/to/dce_data.nii.gz
+```
+
+The first command writes a config template. `osipy --help-me-pls` is an alternative: it asks for each option and writes the config file.
+
+For a NIfTI file of signal, set these keys in `config.yaml` before the run:
+
+- `acquisition.t1_assumed`: the T1 of the tissue in ms. As an alternative, set `data.t1_map` to the file of a T1 map. Without a T1 value, the CLI fits the signal as concentration and gives no message.
+- `acquisition.tr`: the repetition time in ms.
+- `acquisition.flip_angles`: a list with one value, the flip angle of the dynamic series in degrees. For a NIfTI file, the CLI uses only the first value of the list.
+- `fitting.fit_delay: true`, if the series has frames before the contrast agent arrives.
+
+!!! warning "The config has no key for the time between frames"
+
+    The CLI takes the time between frames from the JSON sidecar of the file (`RepetitionTimePreparation`, or `RepetitionTime` if that key is absent). Without a sidecar, it takes the time step of the NIfTI header. If the value is not the time between two frames in seconds, the parameter maps are wrong and the CLI gives no message. To see the time axis that the CLI uses, print `osipy.load_nifti("dce_data.nii.gz").time_points`.
+
+To try the command on the example file `concentration.nii.gz`, use the template as it is. The file holds concentration, thus it needs no T1 value, and its sidecar `concentration.json` gives the time between frames.
+
+With these values, the CLI writes the parameter maps (Ktrans, ve, vp), a quality mask, and a metadata file to the output directory. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md) for the config structure, and [How to Load Perfusion Data](../how-to/load-perfusion-data.md) for the sidecar keys.
 
 ## Next Steps
 
-- [DCE-MRI Analysis Tutorial](dce-analysis.md) -- complete workflow with real data
-- [ASL Tutorial](asl-analysis.md) -- CBF quantification
-- [IVIM Tutorial](ivim-analysis.md) -- diffusion-perfusion separation
-- [DSC Tutorial](dsc-analysis.md) -- perfusion maps from DSC-MRI
+- [DCE-MRI Analysis Tutorial](dce-analysis.md): the full workflow from signal to parameter maps
+- [ASL Tutorial](asl-analysis.md): CBF quantification
+- [IVIM Tutorial](ivim-analysis.md): diffusion-perfusion separation
+- [DSC Tutorial](dsc-analysis.md): perfusion maps from DSC-MRI
 
 ## Troubleshooting
 
@@ -290,14 +196,14 @@ See [How to Load Perfusion Data](../how-to/load-perfusion-data.md) for detailed 
 
 If you see `ModuleNotFoundError: No module named 'osipy'`:
 
-1. Ensure you've activated the correct virtual environment
+1. Make sure that the correct virtual environment is active
 2. Reinstall: `pip install --force-reinstall osipy`
 
 ### GPU Not Detected
 
 If `is_gpu_available()` returns `False` but you have a GPU:
 
-1. Install CuPy: `pip install cupy-cuda12x` (match your CUDA version)
+1. Install the GPU extra: `pip install osipy[gpu]` (CUDA 12)
 2. Verify CUDA is installed: `nvidia-smi`
 
 ### Poor Fitting Results

@@ -61,28 +61,25 @@ class TwoCompartmentUptakeModel(BasePerfusionModel[TwoCompartmentUptakeParams]):
     (no backflux). This is a simplification of the 2CXM with 3 parameters
     instead of 4.
 
-    Attributes
-    ----------
-    Fp : float
-        Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL.
-    PS : float
-        Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL.
-    vp : float
-        Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1].
+    The model parameters are the fields of ``TwoCompartmentUptakeParams``:
+    ``Fp`` (OSIPI: Q.PH1.002), ``PS`` (OSIPI: Q.PH1.004) and ``vp``
+    (OSIPI: Q.PH1.001).
 
     Notes
     -----
     The tissue concentration is:
+
         E  = PS / (Fp + PS)           (extraction fraction)
         T  = vp / (Fp + PS)           (time constant)
         Ct(t) = Fp * [(1-E) * exp(-t/T) ⊛ Ca(t) + E * ∫₀ᵗ Ca(τ)dτ]
 
     where:
-        - Ca is arterial concentration (AIF)
-        - Fp is plasma flow (OSIPI: Q.PH1.002)
-        - PS is permeability-surface area product (OSIPI: Q.PH1.004)
-        - vp is plasma volume fraction (OSIPI: Q.PH1.001)
-        - ⊛ denotes convolution
+
+    - Ca is arterial concentration (AIF)
+    - Fp is plasma flow (OSIPI: Q.PH1.002)
+    - PS is permeability-surface area product (OSIPI: Q.PH1.004)
+    - vp is plasma volume fraction (OSIPI: Q.PH1.001)
+    - ⊛ denotes convolution
 
     GPU/CPU agnostic - operates on same device as input arrays.
 

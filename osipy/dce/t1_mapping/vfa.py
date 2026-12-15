@@ -133,7 +133,6 @@ class VFAT1Mapping(BaseT1Method):
             If the acquisition parameters are not valid for this method or
             the number of volumes differs from the number of flip angles.
         """
-        # Validate input
         if not isinstance(dataset.acquisition_params, DCEAcquisitionParams):
             msg = "VFA T1 mapping requires DCEAcquisitionParams"
             raise DataValidationError(msg)
@@ -164,7 +163,6 @@ class VFAT1Mapping(BaseT1Method):
 
         flip_angles_rad = xp.deg2rad(flip_angles)
 
-        # Get spatial dimensions
         if dataset.data.ndim == 4:
             nx, ny, nz, _ = dataset.data.shape
         else:
@@ -194,7 +192,6 @@ class VFAT1Mapping(BaseT1Method):
             logger.info("  Running linear fit to select the voxels...")
             t1_init, _ = _fit_t1_linear_vectorized(data, flip_angles_rad, tr)
 
-            # Create signal model and binding adapter
             signal_model = SPGRSignalModel()
             bound_model = BoundSPGRModel(signal_model, flip_angles_rad, tr)
 
@@ -213,7 +210,6 @@ class VFAT1Mapping(BaseT1Method):
                 mask=fit_mask,
             )
 
-            # Extract T1 and M0 from returned ParameterMaps
             t1_values = param_maps["T1"].values
             m0_values = param_maps["M0"].values
             quality_mask = param_maps["T1"].quality_mask
@@ -268,13 +264,12 @@ def _fit_t1_linear_vectorized(
     """
     xp = get_array_module(data)
 
-    # Ensure data is on correct device
+    # Make sure data is on correct device
     data = xp.asarray(data)
     flip_angles_rad = xp.asarray(flip_angles_rad)
 
     nx, ny, nz, n_fa = data.shape
 
-    # Precompute trigonometric values
     sin_fa = xp.sin(flip_angles_rad)  # Shape: (n_fa,)
     tan_fa = xp.tan(flip_angles_rad)  # Shape: (n_fa,)
 
@@ -319,7 +314,6 @@ def _fit_t1_linear_vectorized(
     t1 = xp.where(valid_t1, t1, xp.nan)
     m0 = xp.where(valid_t1, m0, xp.nan)
 
-    # Reshape back to 3D
     t1_map = t1.reshape(nx, ny, nz)
     m0_map = m0.reshape(nx, ny, nz)
 

@@ -15,6 +15,10 @@ from osipy.common.registry import Registry
 M0_CALIBRATIONS: Registry[BaseM0Calibration] = Registry(
     "M0 calibration", BaseM0Calibration
 )
+"""Registry of the M0 calibration methods (``BaseM0Calibration`` subclasses).
+
+``M0_CALIBRATIONS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "M0_CALIBRATIONS",

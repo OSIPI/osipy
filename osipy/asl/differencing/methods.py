@@ -245,15 +245,17 @@ def compute_control_label_difference(
     >>> import numpy as np
     >>> from osipy.asl import compute_control_label_difference
     >>> # Simulated interleaved ASL data
-    >>> data = np.random.rand(64, 64, 20, 80) * 1000
-    >>> context = ['control', 'label'] * 40
+    >>> data = np.random.rand(8, 8, 4, 16) * 1000
+    >>> context = ['control', 'label'] * 8
     >>> delta_m = compute_control_label_difference(data, context)
-    >>> print(delta_m.shape)  # (64, 64, 20)
+    >>> print(delta_m.shape)
+    (8, 8, 4)
     >>> delta_m = compute_control_label_difference(data, context, "surround")
 
     Notes
     -----
     The context list should match the aslcontext.tsv format:
+
     - 'control': Control (no labeling) images
     - 'label': Labeled blood images
     - 'm0scan': M0 calibration images (excluded from difference)
@@ -262,7 +264,6 @@ def compute_control_label_difference(
     """
     xp = get_array_module(asl_data)
 
-    # Validate inputs
     if asl_data.ndim != 4:
         msg = f"asl_data must be 4D, got {asl_data.ndim}D"
         raise DataValidationError(msg)
@@ -272,12 +273,10 @@ def compute_control_label_difference(
         msg = f"Context length ({len(context)}) must match data volumes ({n_volumes})"
         raise DataValidationError(msg)
 
-    # Normalize context to lowercase
     context_lower = [c.lower() for c in context]
 
     delta_m: NDArray[np.floating[Any]]
 
-    # Check for pre-computed deltam
     if "deltam" in context_lower:
         deltam_indices = [i for i, c in enumerate(context_lower) if c == "deltam"]
         delta_m = asl_data[..., deltam_indices]
@@ -289,7 +288,6 @@ def compute_control_label_difference(
             delta_m = xp.where(mask, delta_m, 0)
         return delta_m
 
-    # Find control and label indices
     control_indices = [i for i, c in enumerate(context_lower) if c == "control"]
     label_indices = [i for i, c in enumerate(context_lower) if c == "label"]
 
@@ -300,11 +298,9 @@ def compute_control_label_difference(
         msg = "No 'label' volumes found in context"
         raise DataValidationError(msg)
 
-    # Build the selected method through the registry
     difference = DIFFERENCE_METHODS.create(method)
     delta_m = difference.compute_difference(asl_data, control_indices, label_indices)
 
-    # Apply mask if provided
     if mask is not None:
         delta_m = xp.where(mask, delta_m, 0)
 
@@ -340,10 +336,11 @@ def compute_pcasl_difference(
     --------
     >>> import numpy as np
     >>> from osipy.asl import compute_pcasl_difference
-    >>> control = np.random.rand(64, 64, 20, 10) * 1000 + 100
+    >>> control = np.random.rand(8, 8, 4, 10) * 1000 + 100
     >>> label = control - 50  # Simulated signal reduction
     >>> delta_m = compute_pcasl_difference(label, control)
-    >>> print(delta_m.shape)  # (64, 64, 20)
+    >>> print(delta_m.shape)
+    (8, 8, 4)
     """
     xp = get_array_module(label, control)
 
@@ -361,7 +358,6 @@ def compute_pcasl_difference(
     if delta_m.ndim == 4:
         delta_m = xp.mean(delta_m, axis=-1)
 
-    # Apply mask if provided
     if mask is not None:
         delta_m = xp.where(mask, delta_m, 0)
 

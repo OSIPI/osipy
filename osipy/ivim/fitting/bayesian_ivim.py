@@ -1,6 +1,7 @@
 """Two-stage Bayesian IVIM fitting with empirical priors.
 
 Implements the Barbieri et al. (MRM 2016) approach:
+
 1. Stage 1: Least-squares fit on all voxels
 2. Build empirical per-parameter priors from the population of Stage 1 fits
 3. Stage 2: MAP fitting with empirical priors and per-voxel initial guesses
@@ -260,7 +261,6 @@ class BayesianIVIMFitting(BaseIVIMFittingMethod):
                 model, (nx, ny, nz), fitting_method=_FITTING_METHOD_NAME
             )
 
-        # Determine device
         on_gpu = use_gpu()
         logger.info(
             "Two-stage Bayesian: fitting %d voxels (%s)",
@@ -279,7 +279,6 @@ class BayesianIVIMFitting(BaseIVIMFittingMethod):
         observed_masked = observed_masked.astype(working_dtype(xp))
         _move_to_device(model, xp)
 
-        # Select chunk size
         if on_gpu:
             gpu_threads = get_gpu_batch_size()
             chunk_size = gpu_threads if gpu_threads > 0 else 10000

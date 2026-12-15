@@ -157,7 +157,6 @@ def _buxton_model_pcasl_batch(
     # Convert CBF to SI: ml/100g/min -> ml/g/s
     f = cbf / 6000.0  # (n_voxels,)
 
-    # T1 apparent
     t1_app = 1.0 / (1.0 / t1_tissue + f / lam)  # (n_voxels,)
 
     # Broadcast: plds (n_plds, 1), att (1, n_voxels)
@@ -185,7 +184,6 @@ def _buxton_model_pcasl_batch(
         * q3
     )
 
-    # Combine regions
     delta_m: NDArray[np.floating[Any]] = xp.where(
         region1, 0.0, xp.where(region2, dm2, dm3)
     )

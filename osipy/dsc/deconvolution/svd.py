@@ -45,7 +45,6 @@ def _compute_oscillation_index_batch(
     r_max = xp.max(xp.abs(r), axis=1)  # (n_voxels,)
     n_t = r.shape[1]
 
-    # Sum of absolute differences along time axis
     diff_sum = xp.sum(xp.abs(r[:, 1:] - r[:, :-1]), axis=1)  # (n_voxels,)
 
     oi: NDArray[np.floating[Any]] = xp.where(
@@ -71,7 +70,6 @@ def _build_circulant_matrix_xp(
     idx = (xp.arange(2 * n)[:, None] - xp.arange(2 * n)[None, :]) % (2 * n)
     A = aif_padded[idx]
 
-    # Return upper-left n x n block
     block: NDArray[np.floating[Any]] = A[:n, :n]
     return block
 

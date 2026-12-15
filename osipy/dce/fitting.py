@@ -1,15 +1,15 @@
 """High-level fitting functions for DCE-MRI analysis.
 
-This module provides user-friendly interfaces for fitting pharmacokinetic
-models to DCE-MRI data, with automatic parameter estimation, uncertainty
-quantification, and quality assessment.
+This module fits pharmacokinetic models to DCE-MRI data, with parameter
+estimation, uncertainty quantification, and quality assessment.
 
 Fits OSIPI CAPLEX quantities including:
-    - Ktrans (OSIPI: Q.PH1.008): Volume transfer constant, 1/min
-    - ve (OSIPI: Q.PH1.001): Extravascular extracellular volume fraction, unitless fraction [0, 1]
-    - vp (OSIPI: Q.PH1.001): Plasma volume fraction, unitless fraction [0, 1]
-    - Fp (OSIPI: Q.PH1.002): Plasma flow, mL/min/100mL
-    - PS (OSIPI: Q.PH1.004): Permeability-surface area product, mL/min/100mL
+
+- Ktrans (OSIPI: Q.PH1.008): Volume transfer constant, 1/min
+- ve (OSIPI: Q.PH1.001): Extravascular extracellular volume fraction, unitless fraction [0, 1]
+- vp (OSIPI: Q.PH1.001): Plasma volume fraction, unitless fraction [0, 1]
+- Fp (OSIPI: Q.PH1.002): Plasma flow, mL/min/100mL
+- PS (OSIPI: Q.PH1.004): Permeability-surface area product, mL/min/100mL
 
 GPU Acceleration Note:
     This module accepts GPU arrays (CuPy) as input. The fitters of the
@@ -154,14 +154,21 @@ def fit_model(
 
     Examples
     --------
+    The concentration ``(4, 4, 2, 60)`` holds one curve of the model with
+    Ktrans = 0.2 1/min in each voxel. The fit recovers the value.
+
     >>> import numpy as np
-    >>> from osipy.common.fitting import LMFitterConfig
-    >>> from osipy.dce.fitting import fit_model
     >>> from osipy.common.aif import ParkerAIF
+    >>> from osipy.common.fitting import LMFitterConfig
+    >>> from osipy.dce import DCE_MODELS, fit_model
     >>>
     >>> t = np.linspace(0, 300, 60)
     >>> aif = ParkerAIF()(t)
-    >>> concentration = np.random.rand(64, 64, 20, 60)
+    >>> truth = {"Ktrans": 0.2, "ve": 0.3, "vp": 0.05}
+    >>> curve = DCE_MODELS.create("extended_tofts").predict(
+    ...     t, aif.concentration, truth
+    ... )
+    >>> concentration = np.tile(curve, (4, 4, 2, 1))
     >>>
     >>> result = fit_model("extended_tofts", concentration, aif, t)
     >>> result = fit_model(
@@ -172,6 +179,8 @@ def fit_model(
     ...     fitter=LMFitterConfig(max_iterations=200),
     ... )
     >>> ktrans_map = result.parameter_maps["Ktrans"]
+    >>> print(round(float(ktrans_map.values.mean()), 3))
+    0.2
     """
     pk_model: Any = DCE_MODELS.create(model)
     if fit_delay:
@@ -180,7 +189,7 @@ def fit_model(
 
     aif_conc = aif.concentration if isinstance(aif, ArterialInputFunction) else aif
 
-    # Move all data to GPU once if available — stays there until export
+    # Move all data to GPU once if available. It stays there until export.
     if use_gpu():
         concentration = to_gpu(concentration)
         aif_conc = to_gpu(aif_conc)
@@ -256,7 +265,7 @@ def fit_model(
         msg = f"Fitting failed: {e}"
         raise FittingError(msg) from e
 
-    # Quality mask just marks which voxels were fit — no r²/positivity gate.
+    # Quality mask marks which voxels were fit. No r²/positivity gate.
     # Callers filter on r_squared_map or parameter values themselves.
     first_param_name = next(name for name in param_maps if name != "r_squared")
     first_map = param_maps[first_param_name]
@@ -288,7 +297,7 @@ def fit_model(
         quality_mask = quality_mask[keep]
         r_squared_map = r_squared_map[keep]
 
-    # Ensure outputs are numpy for downstream compatibility (saves, stats)
+    # Outputs are numpy for downstream compatibility (saves, stats)
     quality_mask = to_numpy(quality_mask)
     r_squared_map = to_numpy(r_squared_map)
 
@@ -351,7 +360,7 @@ class _DelayAwareModel:
         base_params = params_batch[:n_base, :]
         delays = params_batch[n_base, :]
 
-        # Batch-shift AIF: (n_time, n_voxels) — one shifted AIF per voxel
+        # Batch-shift AIF: (n_time, n_voxels), one shifted AIF per voxel
         shifted_aifs = shift_aif(aif, t, delays, xp)
 
         # Base model handles 2D AIF via updated convolution functions

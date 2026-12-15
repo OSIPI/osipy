@@ -57,7 +57,6 @@ def run_pipeline(
         msg = f"Data path not found: {data_path}"
         raise FileNotFoundError(msg)
 
-    # Determine output directory
     if output_dir is not None:
         out = Path(output_dir)
     elif data_path.is_dir():
@@ -66,14 +65,12 @@ def run_pipeline(
         out = data_path.parent / "osipy_output"
     out.mkdir(parents=True, exist_ok=True)
 
-    # Configure backend
     if config.backend.force_cpu:
         from osipy.common.backend import GPUConfig, set_backend
 
         set_backend(GPUConfig(force_cpu=True))
         logger.info("Forced CPU execution")
 
-    # Dispatch to modality handler
     from osipy.cli.config import _MODALITY_PIPELINE_MODELS
 
     logger.info("Running %s pipeline...", config.modality.upper())
@@ -81,7 +78,6 @@ def run_pipeline(
     _MODALITY_PIPELINE_MODELS[config.modality].run(config, data_path, out)
     elapsed = time.perf_counter() - t_start
 
-    # Save run metadata
     _save_metadata(config, data_path, out, elapsed_seconds=elapsed)
     logger.info("Results saved to %s", out)
     logger.info("Total pipeline time: %.1f s", elapsed)
@@ -268,10 +264,11 @@ def _select_dataset_series(series_list: list[Any]) -> Any:
     """Pick the series (or group) to load from a discovery result.
 
     Preference order:
-        * largest ``dynamic_frame`` group (stacked as 4D multi-series)
-        * first ``dynamic`` series
-        * first ``t1_look_locker`` series
-        * single imaged series if nothing better matches
+
+    * largest ``dynamic_frame`` group (stacked as 4D multi-series)
+    * first ``dynamic`` series
+    * first ``t1_look_locker`` series
+    * single imaged series if nothing better matches
 
     This rule is for the generic loader. ``_discover_dce_dicom`` has its
     own rule for the dynamic series of DCE data with VFA data: it prefers
@@ -355,7 +352,7 @@ def _discover_dce_dicom(data_path: Path) -> tuple[list[Any], Any] | None:
     Runs :func:`discover_dicom`, then extracts:
 
     * the list of VFA single-flip series (role ``vfa``), sorted by FA;
-    * the dynamic dataset — either a single ``dynamic`` series (all
+    * the dynamic dataset: either a single ``dynamic`` series (all
       timepoints in one ``SeriesInstanceUID``) or a ``dynamic_frame``
       cluster (one 3D series per timepoint, accumulated into a list).
 
@@ -465,7 +462,6 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
     affine = dataset.affine
     mask = _load_mask(config.data.mask, base_dir)
 
-    # Load optional pre-computed T1 map
     t1_map = None
     if config.data.t1_map is not None:
         loaded = _load_nifti_array(config.data.t1_map, base_dir)
@@ -517,7 +513,6 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
 
     pipeline_cfg = mc.to_pipeline_config(acq_params)
 
-    # Construct time vector
     time_array = dataset.time_points
     if time_array is None:
         tr_sec = (acq.tr / 1000.0) if acq.tr is not None else 1.0
@@ -547,8 +542,8 @@ def _run_dce_from_dicom(
     ``discovered`` is ``(vfa_series_sorted_by_flip_angle, dce_series)``
     where ``dce_series`` is either a single :class:`SeriesInfo` whose
     ``SeriesInstanceUID`` already contains every timepoint, or a list
-    of per-timepoint :class:`SeriesInfo` objects — one 3D series per
-    dynamic frame — which ``load_dicom_series`` stacks into 4D. The
+    of per-timepoint :class:`SeriesInfo` objects (one 3D series per
+    dynamic frame), which ``load_dicom_series`` stacks into 4D. The
     function loads both, then delegates fitting to :class:`DCEPipeline`
     so that the DICOM entry shares one code path with the NIfTI/YAML
     entry.
@@ -686,7 +681,6 @@ def _run_asl(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
     affine = dataset.affine
     mask = _load_mask(config.data.mask, base_dir)
 
-    # Load M0 calibration data
     m0: NDArray[np.floating[Any]] | float
     if config.data.m0_data is not None:
         loaded = _load_nifti_array(config.data.m0_data, base_dir)

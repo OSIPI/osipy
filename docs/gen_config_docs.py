@@ -15,6 +15,7 @@ import inspect
 import re
 import types
 import typing
+from enum import Enum
 from typing import Any, get_args, get_origin
 
 import mkdocs_gen_files
@@ -28,6 +29,7 @@ from osipy.cli.config import (
     LoggingConfig,
     OutputConfig,
     PipelineConfig,
+    dump_defaults,
 )
 from osipy.common.config import METHOD_KEY, MethodConfig
 from osipy.common.registry_choice import registry_choice_of
@@ -40,18 +42,81 @@ from osipy.common.registry_choice import registry_choice_of
 def _valid_values(model: type[BaseModel], name: str, field_info: Any) -> list[Any]:
     """Return the values of the Valid values column of a field.
 
-    The values come from the ``Literal`` annotation of the field. The
-    ``modality`` field is a string with a validator, so its values come from
-    the modality table of ``osipy.cli.config``. A table of a selectable
-    component has no values in this column: its heading gives the selection.
+    The values come from the ``Literal`` or ``Enum`` annotation of the field.
+    The ``modality`` field is a string with a validator, so its values come
+    from the modality table of ``osipy.cli.config``. The ``method`` field of
+    a selectable component has no values in this column: the heading of its
+    table gives the selection.
     """
     if model is PipelineConfig and name == "modality":
         return list(_MODALITY_PIPELINE_MODELS)
-    if issubclass(model, MethodConfig):
+    if issubclass(model, MethodConfig) and name == METHOD_KEY:
         return []
-    if get_origin(field_info.annotation) is typing.Literal:
-        return list(get_args(field_info.annotation))
+    annotation = field_info.annotation
+    if get_origin(annotation) is typing.Literal:
+        return list(get_args(annotation))
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return [member.value for member in annotation]
     return []
+
+
+# ---------------------------------------------------------------------------
+# Descriptions
+# ---------------------------------------------------------------------------
+
+# Descriptions of the fields that have no ``Field(description=...)`` and that
+# are not a nested block.
+_FALLBACK_DESCRIPTIONS: dict[tuple[type[BaseModel], str], str] = {
+    (PipelineConfig, "modality"): "modality of the data, selects the pipeline",
+    (PipelineConfig, "pipeline"): (
+        "settings of the pipeline of the modality (see the section of the modality)"
+    ),
+}
+
+
+def _description(model: type[BaseModel], name: str, field_info: Any) -> str:
+    """Return the text of the Description column of a field.
+
+    The text is the ``description`` of the field. A nested block without a
+    description gives the first line of the docstring of its model.
+    """
+    if field_info.description:
+        return field_info.description.strip()
+    if (model, name) in _FALLBACK_DESCRIPTIONS:
+        return _FALLBACK_DESCRIPTIONS[(model, name)]
+    if issubclass(model, MethodConfig) and name == METHOD_KEY:
+        return "registry name of the component, selects this table"
+    annotation = field_info.annotation
+    if (
+        isinstance(annotation, type)
+        and issubclass(annotation, BaseModel)
+        and annotation.__doc__
+    ):
+        return annotation.__doc__.strip().split("\n")[0]
+    return ""
+
+
+def _escape_text(text: str) -> str:
+    """Escape plain text for a table cell (``|``, ``*``, ``_``, ``<``)."""
+    return re.sub(r"([\\|*_<`])", r"\\\1", " ".join(text.split()))
+
+
+def _row(cells: list[str]) -> str:
+    """Join cells into a table row.
+
+    A ``|`` in a cell is escaped, so that the cell does not split. A ``|``
+    in a code span stays as it is: the table parser does not split there.
+    """
+    escaped = []
+    for cell in cells:
+        parts = re.split(r"(`[^`]*`)", cell)
+        escaped.append(
+            "".join(
+                part if part.startswith("`") else re.sub(r"(?<!\\)\|", r"\\|", part)
+                for part in parts
+            )
+        )
+    return "| " + " | ".join(escaped) + " |"
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +185,22 @@ def _format_type(annotation: Any, anchor_of: Any = None) -> str:
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return f"[{annotation.__name__}](#{anchor_of(annotation)})"
 
+    # Literal and Enum: the type of the values. The Valid values column
+    # lists the values.
+    if origin is typing.Literal:
+        return _value_types(get_args(annotation))
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return _value_types([member.value for member in annotation])
+
     return _TYPE_NAMES.get(annotation, getattr(annotation, "__name__", str(annotation)))
+
+
+def _value_types(values: Any) -> str:
+    """Return the type names of a list of values, for example ``string``."""
+    names = dict.fromkeys(
+        _TYPE_NAMES.get(type(value), type(value).__name__) for value in values
+    )
+    return " | ".join(names)
 
 
 def _default_anchor(model: type[BaseModel]) -> str:
@@ -141,6 +221,9 @@ def _format_default(default: Any, anchor_of: Any = None) -> str:
         return f"*(see [{cls_name}](#{anchor_of(type(default))}))*"
     if default is None:
         return "null"
+    if isinstance(default, Enum):
+        # The YAML value of an Enum member is its value.
+        default = default.value
     if isinstance(default, bool):
         return str(default).lower()
     if isinstance(default, str):
@@ -208,8 +291,8 @@ def _render_table(
         lines.append(model.__doc__.strip().split("\n")[0])
         lines.append("")
 
-    lines.append("| Field | Type | Default | Valid values |")
-    lines.append("|-------|------|---------|--------------|")
+    lines.append("| Field | Type | Default | Valid values | Description |")
+    lines.append("|-------|------|---------|--------------|-------------|")
 
     for name, field_info in model.model_fields.items():
 
@@ -221,13 +304,21 @@ def _render_table(
             default = getattr(defaults, name)
         else:
             default = field_info.get_default(call_default_factory=True)
-        default_str = _format_default(default, anchor_of)
+        if registry_choice_of(field_info) is not None and isinstance(
+            default, MethodConfig
+        ):
+            # A selection: the registry name of the default component, with
+            # a link to its table.
+            default_str = f"[`{default.method}`](#{anchor_of(type(default))})"
+        else:
+            default_str = _format_default(default, anchor_of)
         yaml_key = f"`{yaml_prefix}{name}`" if yaml_prefix else f"`{name}`"
 
         vals = _valid_values(model, name, field_info)
         valid_str = ", ".join(f"`{v}`" for v in vals)
+        description = _escape_text(_description(model, name, field_info))
 
-        lines.append(f"| {yaml_key} | {type_str} | {default_str} | {valid_str} |")
+        lines.append(_row([yaml_key, type_str, default_str, valid_str, description]))
 
     lines.append("")
     return lines
@@ -459,8 +550,8 @@ def _modality_component_tables(
 def _render_component_tables(tables: list[_ComponentTable]) -> list[str]:
     """Render the tables of the selectable components of a modality.
 
-    Each table is a sub-table (heading level 4), so the reference mirrors
-    the nested YAML shape.
+    Each table has a heading of level 3, so that the table of contents of
+    the page lists it (``toc_depth`` is 3 in ``mkdocs.yml``).
     """
     lines: list[str] = []
     for table in tables:
@@ -468,7 +559,7 @@ def _render_component_tables(tables: list[_ComponentTable]) -> list[str]:
             _render_table(
                 table.model,
                 heading=table.heading,
-                heading_level=4,
+                heading_level=3,
                 anchor=table.anchor,
                 defaults=table.defaults,
                 links=table.links,
@@ -531,10 +622,23 @@ def _headings(
     return [
         (modality_model, f"`pipeline:` ({modality_model.__name__})", 3),
         *(
-            (block, f"`pipeline.{key}:` ({block.__name__})", 4)
+            (block, f"`pipeline.{key}:` ({block.__name__})", 3)
             for key, block in _blocks(modality_model)
         ),
     ]
+
+
+def _default_config_block(modality: str) -> list[str]:
+    """Return the collapsed block with the default config of a modality.
+
+    The text is that of ``osipy --dump-defaults <modality>``.
+    """
+    lines = [f'??? example "Default {modality.upper()} config"', "", "    ```yaml"]
+    lines.extend(
+        f"    {line}".rstrip() for line in dump_defaults(modality).splitlines()
+    )
+    lines.extend(["    ```", ""])
+    return lines
 
 
 def generate() -> str:
@@ -567,10 +671,12 @@ def generate() -> str:
     doc.append("# YAML Configuration Reference")
     doc.append("")
     doc.append(
-        "Auto-generated from the Pydantic config models in "
-        "`osipy.cli.config` and runtime registries. "
-        "This page is rebuilt on every documentation build, so it always "
-        "reflects the current code."
+        "Each table is one mapping of the YAML file. "
+        "`osipy --dump-defaults <modality>` writes a complete file with the "
+        "defaults (`dce`, `dsc`, `asl` or `ivim`), and "
+        "`osipy --validate <file>` checks a file. "
+        "The section of each modality starts with its default file. "
+        "The page is generated from the config models and the registries."
     )
     doc.append("")
 
@@ -597,6 +703,7 @@ def generate() -> str:
         doc.append("")
         doc.append(f"Set `modality: {modality}` and configure these under `pipeline:`.")
         doc.append("")
+        doc.extend(_default_config_block(modality))
         for model, heading, level in _headings(parent):
             doc.extend(
                 _render_table(

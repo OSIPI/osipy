@@ -16,6 +16,10 @@ from osipy.dce.models.base import BasePerfusionModel
 DCE_MODELS: Registry[BasePerfusionModel[Any]] = Registry(
     "DCE model", BasePerfusionModel
 )
+"""Registry of the DCE pharmacokinetic models (``BasePerfusionModel`` subclasses).
+
+``DCE_MODELS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "DCE_MODELS",

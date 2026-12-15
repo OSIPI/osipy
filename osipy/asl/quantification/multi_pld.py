@@ -271,7 +271,6 @@ class MultiPLDQuantification(BaseQuantificationMethod):
 
         xp = get_array_module(delta_m)
 
-        # Validate input dimensions
         n_plds = len(model.plds)
         if delta_m.shape[-1] != n_plds:
             msg = (
@@ -282,7 +281,6 @@ class MultiPLDQuantification(BaseQuantificationMethod):
 
         spatial_shape = delta_m.shape[:-1]
 
-        # Convert M0 to array if scalar
         m0_is_scalar = np.isscalar(m0)
         if m0_is_scalar:
             m0_array = xp.full(spatial_shape, m0, dtype=float)

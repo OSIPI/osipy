@@ -5,6 +5,7 @@ for IVIM parameters, and ``fit_ivim``, which builds a signal model and a
 fitting method from their registries.
 
 Output parameter maps:
+
 - D: diffusion coefficient in mm^2/s
 - D*: pseudo-diffusion coefficient in mm^2/s
 - f: perfusion fraction, dimensionless
@@ -353,7 +354,7 @@ def fit_ivim(
     >>> import numpy as np
     >>> from osipy.common.fitting import LMFitterConfig
     >>> from osipy.ivim import SegmentedFittingConfig, fit_ivim
-    >>> signal = np.random.rand(64, 64, 10, 8) * 1000
+    >>> signal = np.random.rand(8, 8, 2, 8) * 1000
     >>> b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])
     >>> result = fit_ivim(signal, b_values)
     >>> result = fit_ivim(
@@ -369,7 +370,6 @@ def fit_ivim(
     method = IVIM_FITTING_METHODS.create(fitting)
     method.check_model(signal_model)
 
-    # Validate inputs
     if signal.shape[-1] != len(b_values):
         msg = (
             f"Signal last dimension ({signal.shape[-1]}) "
@@ -412,7 +412,6 @@ def fit_ivim(
     r_squared = param_maps.get("r_squared")
     r_squared_values = r_squared.values if r_squared is not None else None
 
-    # Compute statistics
     fitting_stats = fitting_statistics(
         {"D": d_map.values, "D*": d_star_map.values, "f": f_map.values},
         quality_mask,

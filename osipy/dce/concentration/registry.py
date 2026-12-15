@@ -15,6 +15,10 @@ from osipy.dce.concentration.base import BaseConcentrationModel
 CONCENTRATION_MODELS: Registry[BaseConcentrationModel] = Registry(
     "concentration model", BaseConcentrationModel
 )
+"""Registry of the signal-to-concentration models (``BaseConcentrationModel`` subclasses).
+
+``CONCENTRATION_MODELS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "CONCENTRATION_MODELS",

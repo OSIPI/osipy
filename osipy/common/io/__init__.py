@@ -4,7 +4,8 @@ This module provides functions for loading and exporting
 perfusion imaging data in various formats including NIfTI,
 DICOM, and BIDS.
 
-Key functions:
+Functions:
+
 - `discover_dicom()`: Scan a directory for DICOM series
 - `load_dicom_series()`: Load one or more discovered series
 - `load_nifti()`: Load NIfTI files

@@ -30,7 +30,7 @@ class MethodConfig(BaseModel):
     """Base class for the configuration model of a component.
 
     A subclass sets the ``method`` field to a ``Literal`` of its registry
-    name. Then it lists the options of the component as pydantic fields::
+    name. Then it lists the options of the component as pydantic fields:
 
         class OSVDConfig(MethodConfig):
             method: Literal["oSVD"] = "oSVD"

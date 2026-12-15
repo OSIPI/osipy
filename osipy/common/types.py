@@ -143,7 +143,7 @@ class DCEAcquisitionParams(AcquisitionParams):
         Gd-DTPA r1 in water at 3T (Sasaki et al.,
         Magn Reson Med Sci 2005;4(3):145, PMID 16462135: R1_3T_water=4.50).
         In vivo (plasma) r1 at 3T is lower (Pintaske et al.,
-        Invest Radiol 2006;41:213, PMID 16481903 — direction only, no
+        Invest Radiol 2006;41:213, PMID 16481903, direction only, no
         absolute value in abstract; Rohrer et al., Invest Radiol
         2005;40:715, PMID 16230904). For agent-specific accuracy on
         in-vivo DCE, override with a plasma- and agent-specific value.
@@ -153,6 +153,7 @@ class DCEAcquisitionParams(AcquisitionParams):
         signal-to-concentration conversion. Typical values at 3T
         (Wansapura et al., JMRI 1999;9:531, PMID 10232510 for brain;
         Lu et al., MRM 2004;52:679, PMID 15334591 for blood):
+
         - Breast tissue: ~1400 ms
         - Brain white matter: ~832 ms
         - Brain gray matter: ~1331 ms
@@ -462,7 +463,6 @@ class IVIMAcquisitionParams(AcquisitionParams):
     )
 
 
-# Type alias for any acquisition params
 AnyAcquisitionParams = (
     AcquisitionParams
     | DCEAcquisitionParams

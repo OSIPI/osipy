@@ -4,11 +4,12 @@ This module provides implementations of standard tracer kinetic
 models for DCE-MRI analysis following the OSIPI CAPLEX lexicon.
 
 Available models:
-    - Tofts (OSIPI: M.IC1.004)
-    - Extended Tofts (OSIPI: M.IC1.005)
-    - Patlak (OSIPI: M.IC1.006)
-    - Two-Compartment Exchange Model (OSIPI: M.IC1.009)
-    - Two-Compartment Uptake Model (OSIPI: M.IC1.007)
+
+- Tofts (OSIPI: M.IC1.004)
+- Extended Tofts (OSIPI: M.IC1.005)
+- Patlak (OSIPI: M.IC1.006)
+- Two-Compartment Exchange Model (OSIPI: M.IC1.009)
+- Two-Compartment Uptake Model (OSIPI: M.IC1.007)
 
 ``DCE_MODELS`` is the registry of the models. Use
 ``DCE_MODELS.register`` to add a model, ``DCE_MODELS.create`` to make

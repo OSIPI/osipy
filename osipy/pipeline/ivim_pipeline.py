@@ -126,12 +126,16 @@ class IVIMPipeline:
     """End-to-end IVIM-DWI analysis pipeline.
 
     This pipeline performs:
+
     1. Signal normalization (optional)
     2. IVIM signal model fitting
     3. Parameter map generation (D, D*, f)
 
     Examples
     --------
+    Here ``dwi_data`` is the signal ``(x, y, z, n_b)`` and ``b_values`` is
+    ``(n_b,)`` in s/mm^2.
+
     >>> from osipy.ivim import SegmentedFittingConfig
     >>> from osipy.pipeline import IVIMPipeline, IVIMPipelineConfig
     >>> config = IVIMPipelineConfig(
@@ -177,7 +181,6 @@ class IVIMPipeline:
         IVIMPipelineResult
             Pipeline results.
         """
-        # Extract data array
         signal = dwi_data.data if isinstance(dwi_data, PerfusionDataset) else dwi_data
 
         with progress_step(progress_callback, "Preprocessing"):

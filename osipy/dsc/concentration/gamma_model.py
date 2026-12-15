@@ -151,12 +151,11 @@ class BoundGammaVariateModel(BaseBoundModel):
 
         full_guess = xp.zeros((len(all_names), n_voxels), dtype=observed_batch.dtype)
 
-        # Peak detection per voxel
         peak_idx = xp.argmax(observed_batch, axis=0)
         peak_conc = xp.max(observed_batch, axis=0)
 
         # t0: estimate from first significant rise
-        # Simple heuristic: t0 is a few frames before peak
+        # Heuristic: t0 is a few frames before peak
         t0_idx = xp.maximum(peak_idx - 3, 0)
         t0_init = self._time[t0_idx]
 

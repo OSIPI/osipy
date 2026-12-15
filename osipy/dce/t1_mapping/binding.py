@@ -5,7 +5,7 @@ signal models together with their fixed independent variables (flip
 angles / TR, inversion times), producing ``FittableModel`` instances
 that the shared ``LevenbergMarquardtFitter`` can use.
 
-Both provide analytical Jacobians for efficient convergence.
+Both provide analytical Jacobians.
 """
 
 from __future__ import annotations
@@ -83,7 +83,6 @@ class BoundSPGRModel(BaseBoundModel):
         xp = get_array_module(flip_angles_rad)
         self._flip_angles_rad = xp.asarray(flip_angles_rad)
         self._tr = tr
-        # Precompute trig values
         self._sin_fa = xp.sin(self._flip_angles_rad)
         self._cos_fa = xp.cos(self._flip_angles_rad)
 

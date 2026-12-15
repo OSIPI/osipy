@@ -19,6 +19,10 @@ from osipy.dsc.deconvolution.base import BaseDeconvolver
 DECONVOLUTION_METHODS: Registry[BaseDeconvolver] = Registry(
     "deconvolution method", BaseDeconvolver
 )
+"""Registry of the DSC deconvolution methods (``BaseDeconvolver`` subclasses).
+
+``DECONVOLUTION_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "DECONVOLUTION_METHODS",

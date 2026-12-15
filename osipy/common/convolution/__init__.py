@@ -1,8 +1,9 @@
 """Convolution operations for pharmacokinetic modeling.
 
-Key functions:
-    - expconv(): Recursive exponential convolution (Flouri et al. 2016)
-    - convolve_aif(): FFT-based AIF/impulse-response convolution
+Functions:
+
+- expconv(): Recursive exponential convolution (Flouri et al. 2016)
+- convolve_aif(): FFT-based AIF/impulse-response convolution
 
 References
 ----------

@@ -1,15 +1,15 @@
 """osipy: OSIPI-compliant MRI perfusion analysis library.
 
-A comprehensive, modular Python library for MRI perfusion data analysis
-serving researchers, clinicians, and medical imaging software developers.
+A Python library for MRI perfusion data analysis for researchers,
+clinicians, and medical imaging software developers.
 
 GPU Acceleration
 ----------------
 osipy supports optional GPU acceleration via CuPy. When CuPy is installed
-and a CUDA-capable GPU is available, many operations are automatically
-GPU-accelerated for improved performance on large datasets.
+and a CUDA-capable GPU is available, many operations run on the GPU.
 
 GPU acceleration is available for:
+
 - DCE T1 mapping (VFA, Look-Locker)
 - DCE pharmacokinetic model fitting (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM)
 - DSC signal processing and concentration conversion
@@ -17,16 +17,16 @@ GPU acceleration is available for:
 - IVIM bi-exponential fitting
 - Convolution and deconvolution operations
 
-Note: SVD-based deconvolution computes one SVD of the AIF matrix with
+SVD-based deconvolution computes one SVD of the AIF matrix with
 xp.linalg.svd and applies it to all voxels with matrix products.
 
-To check GPU availability::
+To check GPU availability:
 
     from osipy.common.backend import is_gpu_available, get_backend
     print(f"GPU available: {is_gpu_available()}")
     print(f"Current backend: {get_backend()}")
 
-To force CPU execution even when GPU is available::
+To force CPU execution even when GPU is available:
 
     from osipy.common.backend import set_backend, GPUConfig
     set_backend(GPUConfig(force_cpu=True))

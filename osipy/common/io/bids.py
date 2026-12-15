@@ -68,10 +68,12 @@ def export_bids(
 
     Examples
     --------
+    Here ``ktrans_map`` and ``ve_map`` are ``ParameterMap`` objects.
+
     >>> from osipy.common.io.bids import export_bids
     >>> results = {"Ktrans": ktrans_map, "ve": ve_map}
     >>> path = export_bids(results, "derivatives/osipy", "01")
-    >>> print(path)
+    >>> print(path.as_posix())
     derivatives/osipy/sub-01/perf
 
     Notes
@@ -98,7 +100,6 @@ def export_bids(
 
     output_dir = Path(output_dir)
 
-    # Create dataset_description.json if it doesn't exist
     dataset_desc_path = output_dir / "dataset_description.json"
     if not dataset_desc_path.exists():
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -121,15 +122,12 @@ def export_bids(
     perf_dir.mkdir(parents=True, exist_ok=True)
     prefix = _entity_prefix(subject_id, session_id, run=None)
 
-    # Export each parameter map
     for param_name, param_map in parameter_maps.items():
-        # Create NIfTI image
         nifti_img = nib.Nifti1Image(
             param_map.values.astype(np.float32),
             param_map.affine,
         )
 
-        # Set description in header
         # NIfTI intent_name only supports ASCII, so encode/decode to sanitize
         intent_name = f"{param_name} ({param_map.units})"
         intent_name_ascii = intent_name.encode("ascii", errors="replace").decode(
@@ -140,14 +138,12 @@ def export_bids(
             name=intent_name_ascii[:16],  # NIfTI intent_name max 16 chars
         )
 
-        # Save NIfTI file
         filename = f"{prefix}_{param_name}.nii.gz"
         nifti_path = perf_dir / filename
         nib.save(nifti_img, nifti_path)
 
         logger.info(f"Exported {param_name} to {nifti_path}")
 
-    # Create sidecar JSON with provenance
     sidecar = {
         "Description": "Perfusion parameter maps from osipy analysis",
         "GeneratedBy": {
@@ -158,7 +154,6 @@ def export_bids(
         "Parameters": {},
     }
 
-    # Add parameter-specific metadata
     for param_name, param_map in parameter_maps.items():
         sidecar["Parameters"][param_name] = {
             "Units": param_map.units,
@@ -169,11 +164,9 @@ def export_bids(
             "Statistics": param_map.statistics(),
         }
 
-    # Add custom metadata if provided
     if metadata:
         sidecar.update(metadata)
 
-    # Write sidecar JSON
     sidecar_path = perf_dir / f"{prefix}_perf.json"
     with sidecar_path.open("w", encoding="utf-8") as f:
         json.dump(sidecar, f, indent=2)
@@ -222,6 +215,9 @@ def load_bids(
 
     Examples
     --------
+    This example needs a BIDS folder ``bids_dataset/`` that has the ASL
+    series of subject ``01`` and its sidecar. The shape is that of the file.
+
     >>> from osipy.common.io.bids import load_bids
     >>> from osipy.common.types import Modality
     >>> dataset = load_bids("bids_dataset/", "01", Modality.ASL)
@@ -235,7 +231,6 @@ def load_bids(
         msg = f"BIDS directory not found: {bids_dir}"
         raise FileNotFoundError(msg)
 
-    # Check for dataset_description.json
     dataset_desc = bids_dir / "dataset_description.json"
     if not dataset_desc.exists():
         logger.warning("Missing dataset_description.json - may not be valid BIDS")
@@ -317,19 +312,22 @@ def load_bids_with_m0(
 
     Examples
     --------
+    This example needs a BIDS folder ``bids_dataset/`` that has the ASL
+    series of subject ``01``. The M0 scan is optional.
+
+    >>> from osipy.common.io import load_bids_with_m0
     >>> asl_data, m0_data = load_bids_with_m0("bids_dataset/", "01")
-    >>> if m0_data is not None:
-    ...     print(f"M0 shape: {m0_data.shape}")
+    >>> has_m0 = m0_data is not None
 
     Notes
     -----
     BIDS ASL M0 scans can be:
+
     - Separate file: `*_m0scan.nii.gz`
     - Included in ASL timeseries (indicated by M0Type in sidecar)
     """
     bids_dir = Path(bids_dir)
 
-    # Load main ASL data
     asl_dataset = load_bids(bids_dir, subject, Modality.ASL, session, run, interactive)
 
     m0_dataset = None
@@ -341,7 +339,6 @@ def load_bids_with_m0(
     )
 
     if m0_file is not None:
-        # Load M0 NIfTI
         m0_img = cast("SpatialImage", nib.load(m0_file))
         m0_data = np.asarray(m0_img.dataobj, dtype=np.float64)
 
@@ -393,6 +390,10 @@ def load_asl_context(
 
     Examples
     --------
+    This example needs a BIDS folder ``bids_dataset/`` that has the file
+    ``sub-01/perf/sub-01_aslcontext.tsv``.
+
+    >>> from osipy.common.io import load_asl_context
     >>> context = load_asl_context("bids_dataset/", "01")
     >>> print(context[:4])
     ['control', 'label', 'control', 'label']
@@ -427,7 +428,6 @@ def _find_bids_files(
 
     ``data_dir`` is the data type directory (perf/, dwi/, func/).
     """
-    # Modality suffix
     suffix_map = {
         Modality.ASL: "_asl",
         Modality.IVIM: "_dwi",
@@ -548,5 +548,4 @@ def is_bids_dataset(path: str | Path) -> bool:
     if not path.is_dir():
         return False
 
-    # Check for dataset_description.json
     return (path / "dataset_description.json").exists()

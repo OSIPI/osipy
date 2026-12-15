@@ -197,8 +197,8 @@ def normalize_to_white_matter(
 
     Notes
     -----
-    For rCBV, typical normal white matter values are used as reference,
-    making the normalized rCBV = 1.0 in normal white matter and elevated
+    For rCBV, typical normal white matter values are used as reference.
+    The normalized rCBV is then 1.0 in normal white matter and elevated
     (>1.5-2.0) in high-grade tumors.
 
     References
@@ -213,13 +213,13 @@ def normalize_to_white_matter(
     >>> import numpy as np
     >>> from osipy.common.parameter_map import ParameterMap
     >>> from osipy.dsc.normalization import normalize_to_white_matter
-    >>> cbv_values = np.random.rand(64, 64, 20) * 5
+    >>> cbv_values = np.random.rand(8, 8, 4) * 5
     >>> cbv_map = ParameterMap(
     ...     name="CBV", symbol="CBV", units="ml/100g",
     ...     values=cbv_values, affine=np.eye(4)
     ... )
-    >>> wm_mask = np.zeros((64, 64, 20), dtype=bool)
-    >>> wm_mask[10:20, 10:20, 5:15] = True
+    >>> wm_mask = np.zeros((8, 8, 4), dtype=bool)
+    >>> wm_mask[2:6, 2:6, 1:3] = True
     >>> result = normalize_to_white_matter(cbv_map, wm_mask)
     """
     normalizer = NORMALIZATION_METHODS.create(method)
@@ -227,9 +227,7 @@ def normalize_to_white_matter(
     values = parameter_map.values
     xp = get_array_module(values, white_matter_mask)
 
-    # Validate shapes
     if white_matter_mask.shape != values.shape[:3]:
-        # Try to broadcast mask to 3D portion
         if white_matter_mask.ndim == 2 and values.ndim == 3:
             # Expand 2D mask to 3D
             white_matter_mask = xp.broadcast_to(
@@ -243,17 +241,14 @@ def normalize_to_white_matter(
             )
             raise DataValidationError(msg)
 
-    # Ensure mask is boolean
     white_matter_mask = white_matter_mask.astype(bool)
 
     if not xp.any(white_matter_mask):
         msg = "White matter mask is empty"
         raise DataValidationError(msg)
 
-    # Get values in reference region
     wm_values = values[white_matter_mask]
 
-    # Remove any invalid values
     wm_values = wm_values[xp.isfinite(wm_values)]
     wm_values = wm_values[wm_values > 0]
 
@@ -264,7 +259,6 @@ def normalize_to_white_matter(
     ref_value = normalizer.reference_value(wm_values)
     ref_std = float(xp.std(wm_values))
 
-    # Normalize the map
     with ignore_fp_errors(xp):
         normalized_values = values / ref_value
 
@@ -275,7 +269,6 @@ def normalize_to_white_matter(
         neginf=0.0,
     )
 
-    # Create normalized parameter map
     normalized_map = ParameterMap(
         name=f"r{parameter_map.name}",
         symbol=f"r{parameter_map.symbol}",
@@ -319,6 +312,10 @@ def compute_relative_cbv(
 
     Examples
     --------
+    Here ``cbv_map`` is a CBV ``ParameterMap`` and ``wm_mask`` is a boolean
+    array ``(x, y, z)``.
+
+    >>> from osipy.dsc import compute_relative_cbv
     >>> rcbv = compute_relative_cbv(cbv_map, wm_mask)
     """
     result = normalize_to_white_matter(cbv_map, white_matter_mask, method="robust_mean")

@@ -54,12 +54,16 @@ class MetadataMapper:
     """Maps a BIDS sidecar to AcquisitionParams.
 
     The value of a parameter comes from, in order of priority:
+
     1. The BIDS sidecar JSON
     2. A user prompt (if interactive)
     3. A default value
 
     Examples
     --------
+    Here ``sidecar_json`` is the dict of a BIDS sidecar of a pCASL series.
+
+    >>> from osipy.common.io.metadata import MetadataMapper
     >>> from osipy.common.types import Modality
     >>> mapper = MetadataMapper(Modality.ASL)
     >>> params = mapper.map_to_acquisition_params(bids_sidecar=sidecar_json)
@@ -116,11 +120,9 @@ class MetadataMapper:
                 merged, validation.missing_required
             )
 
-        # Log warnings
         for warning in validation.warnings:
             logger.warning(warning)
 
-        # Create modality-specific params
         return self._create_params(merged)
 
     def _map_bids_fields(self, bids: dict[str, Any]) -> dict[str, Any]:
@@ -158,7 +160,6 @@ class MetadataMapper:
 
     def _create_params(self, params: dict[str, Any]) -> AnyAcquisitionParams:
         """Create modality-specific AcquisitionParams from the merged parameters."""
-        # Base parameters
         base_kwargs = {
             "tr": params.get("tr"),
             "te": params.get("te"),
@@ -182,7 +183,6 @@ class MetadataMapper:
             )
 
         elif self.modality == Modality.ASL:
-            # Parse labeling type
             labeling_type = self._parse_labeling_type(params.get("labeling_type"))
 
             return ASLAcquisitionParams(

@@ -81,6 +81,10 @@ def run_analysis(
 
     Examples
     --------
+    Here ``dce_data`` is the concentration ``(x, y, z, t)`` and
+    ``time_vector`` is ``(t,)`` in seconds. ``dwi_data`` is the signal
+    ``(x, y, z, n_b)`` and ``b_values`` is ``(n_b,)`` in s/mm^2.
+
     >>> import numpy as np
     >>> from osipy.pipeline import run_analysis
     >>> from osipy.common.types import Modality
@@ -103,7 +107,6 @@ def run_analysis(
     ...     fitting='segmented',
     ... )
     """
-    # Normalize modality
     if isinstance(modality, str):
         modality_map = {
             "dce": Modality.DCE,
@@ -210,7 +213,6 @@ def _run_asl_analysis(
 
     pipeline = ASLPipeline(config)
 
-    # Handle different input formats
     if "control_data" in kwargs:
         result = pipeline.run(data, **kwargs)
     else:

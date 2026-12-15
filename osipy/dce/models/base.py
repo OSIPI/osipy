@@ -52,6 +52,7 @@ class BasePerfusionModel[P: ModelParameters](BaseSignalModel):
 
     Examples
     --------
+    >>> from osipy.dce import BasePerfusionModel, ModelParameters
     >>> class ToftsParams(ModelParameters):
     ...     Ktrans: float
     ...     ve: float
@@ -81,25 +82,13 @@ class BasePerfusionModel[P: ModelParameters](BaseSignalModel):
     @property
     @abstractmethod
     def name(self) -> str:
-        """Human-readable model name.
-
-        Returns
-        -------
-        str
-            Model name for display and logging.
-        """
+        """Human-readable model name, for display and logging."""
         ...
 
     @property
     @abstractmethod
     def parameters(self) -> list[str]:
-        """List of parameter names following OSIPI terminology.
-
-        Returns
-        -------
-        list[str]
-            Parameter names (e.g., ['Ktrans', 've', 'vp']).
-        """
+        """Parameter names following OSIPI terminology (e.g., ``['Ktrans', 've']``)."""
         ...
 
     # parameter_units and reference are inherited from BaseSignalModel
@@ -113,7 +102,7 @@ class BasePerfusionModel[P: ModelParameters](BaseSignalModel):
     ) -> "NDArray[np.floating[Any]]":
         """Predict tissue concentration given parameters.
 
-        Accepts both dict/dataclass and array parameters transparently.
+        Accepts both dict/dataclass and array parameters.
 
         Parameters
         ----------
@@ -146,7 +135,7 @@ class BasePerfusionModel[P: ModelParameters](BaseSignalModel):
         params: "NDArray[np.floating[Any]]",
         xp: Any,
     ) -> "NDArray[np.floating[Any]]":
-        """Core prediction — model implementers override this.
+        """Core prediction. Model implementers override this.
 
         Uses ``xp`` operations for both single-voxel and batch prediction via
         broadcasting. ``t`` (seconds) and ``aif`` have the shape

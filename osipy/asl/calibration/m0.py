@@ -327,8 +327,8 @@ def apply_m0_calibration(
     --------
     >>> import numpy as np
     >>> from osipy.asl import VoxelwiseM0Config, apply_m0_calibration
-    >>> asl_data = np.random.rand(64, 64, 20) * 100
-    >>> m0_image = np.random.rand(64, 64, 20) * 1000 + 500
+    >>> asl_data = np.random.rand(8, 8, 4) * 100
+    >>> m0_image = np.random.rand(8, 8, 4) * 1000 + 500
     >>> calibrated, m0 = apply_m0_calibration(asl_data, m0_image)
     >>> calibrated, m0 = apply_m0_calibration(
     ...     asl_data, m0_image, VoxelwiseM0Config(tr_m0=4000.0)

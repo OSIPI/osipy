@@ -15,6 +15,10 @@ from osipy.dsc.leakage.base import BaseLeakageCorrector
 LEAKAGE_METHODS: Registry[BaseLeakageCorrector] = Registry(
     "leakage correction method", BaseLeakageCorrector
 )
+"""Registry of the leakage correction methods (``BaseLeakageCorrector`` subclasses).
+
+``LEAKAGE_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "LEAKAGE_METHODS",

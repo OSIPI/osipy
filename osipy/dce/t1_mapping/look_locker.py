@@ -119,12 +119,10 @@ class LookLockerT1Mapping(BaseT1Method):
         """
         xp = get_array_module(dataset.data)
 
-        # Validate input
         if dataset.data.ndim != 4:
             msg = "Look-Locker T1 mapping requires 4D data"
             raise DataValidationError(msg)
 
-        # Get TI times
         if ti_times is None:
             if dataset.time_points is not None:
                 ti_times = xp.asarray(dataset.time_points) * 1000  # Convert s to ms
@@ -155,13 +153,11 @@ class LookLockerT1Mapping(BaseT1Method):
             data=dataset.data,
         )
 
-        # Extract fitted parameters
         t1_star_values = param_maps["T1_star"].values
         a_values = param_maps["A"].values
         b_values = param_maps["B"].values
         fit_quality_mask = param_maps["T1_star"].quality_mask
 
-        # Convert T1* to true T1 (vectorized)
         t1_values = _t1_star_to_t1(
             np.asarray(t1_star_values),
             np.asarray(a_values),
@@ -177,7 +173,6 @@ class LookLockerT1Mapping(BaseT1Method):
             & (t1_values < t1_max)
         )
 
-        # Zero out invalid voxels
         t1_values = np.where(quality_mask, t1_values, np.nan)
 
         n_voxels = nx * ny * nz

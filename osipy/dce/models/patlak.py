@@ -57,22 +57,20 @@ class PatlakModel(BasePerfusionModel[PatlakParams]):
     Implements the Patlak model for indicator concentration in tissue
     assuming unidirectional transfer from blood to tissue.
 
-    Attributes
-    ----------
-    Ktrans : float
-        Volume transfer constant (OSIPI: Q.PH1.008), 1/min.
-    vp : float
-        Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1].
+    The model parameters are the fields of ``PatlakParams``: ``Ktrans``
+    (OSIPI: Q.PH1.008) and ``vp`` (OSIPI: Q.PH1.001).
 
     Notes
     -----
     Model equation:
+
         Ct(t) = vp*Cp(t) + Ktrans * integral_0^t Cp(tau) dtau
 
     Assumptions:
-        - No backflux from tissue to plasma (kep = 0)
-        - Valid for early time points only
-        - Linear accumulation over time
+
+    - No backflux from tissue to plasma (kep = 0)
+    - Valid for early time points only
+    - Linear accumulation over time
 
     GPU/CPU agnostic - operates on same device as input arrays.
 
@@ -130,7 +128,6 @@ class PatlakModel(BasePerfusionModel[PatlakParams]):
 
         t_min = self._convert_time(t, xp)
 
-        # Vectorized cumulative integral of AIF
         aif_integral = _cumulative_aif_integral(aif, t_min, xp)
 
         # Patlak y-axis: Ct(t) / Cp(t)
@@ -146,7 +143,6 @@ class PatlakModel(BasePerfusionModel[PatlakParams]):
             x_linear = x[start_idx:]
             y_linear = y[start_idx:]
 
-            # Remove invalid points
             valid = xp.isfinite(x_linear) & xp.isfinite(y_linear)
             if int(to_numpy(xp.sum(valid))) > 2:
                 x_valid = x_linear[valid]

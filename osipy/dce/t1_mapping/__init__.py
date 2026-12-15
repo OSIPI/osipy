@@ -4,8 +4,9 @@ This module computes T1 relaxation time maps from various acquisition
 schemes, estimating native R1 (OSIPI: Q.EL1.001).
 
 Available methods:
-    - VFA (OSIPI: P.NR2.002): Variable Flip Angle
-    - Look-Locker (OSIPI: P.NR2.004): Multi-delay inversion recovery
+
+- VFA (OSIPI: P.NR2.002): Variable Flip Angle
+- Look-Locker (OSIPI: P.NR2.004): Multi-delay inversion recovery
 
 ``T1_METHODS`` is the registry of the methods. Use
 ``T1_METHODS.register`` to add a method, ``T1_METHODS.create`` to make
@@ -112,6 +113,10 @@ def compute_t1_map(
 
     Examples
     --------
+    Here ``dataset`` is a ``PerfusionDataset`` with the data
+    ``(x, y, z, n_flip)`` and with the flip angles and the TR in its
+    ``DCEAcquisitionParams``. ``vfa_data`` is an array ``(x, y, z, 5)``.
+
     >>> from osipy.dce import VFAConfig, compute_t1_map
     >>> result = compute_t1_map(dataset, method="vfa")
     >>> result = compute_t1_map(
@@ -120,7 +125,7 @@ def compute_t1_map(
     ...     tr=5.0,
     ...     method=VFAConfig(fit_method="nonlinear"),
     ... )
-    >>> print(f"Mean T1: {result.t1_map.statistics()['mean']:.0f} ms")
+    >>> mean_t1 = result.t1_map.statistics()["mean"]  # ms
     """
     t1_method = T1_METHODS.create(method)
     if ti_times is not None and not t1_method.accepts_inversion_times:

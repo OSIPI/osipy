@@ -15,6 +15,10 @@ from osipy.common.registry import Registry
 DIFFERENCE_METHODS: Registry[BaseDifferenceMethod] = Registry(
     "difference method", BaseDifferenceMethod
 )
+"""Registry of the label-control difference methods (``BaseDifferenceMethod`` subclasses).
+
+``DIFFERENCE_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "DIFFERENCE_METHODS",

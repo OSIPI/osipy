@@ -12,6 +12,10 @@ from osipy.common.registry import Registry
 from osipy.ivim.models.base import IVIMModel
 
 IVIM_MODELS: Registry[IVIMModel] = Registry("IVIM model", IVIMModel)
+"""Registry of the IVIM signal models (``IVIMModel`` subclasses).
+
+``IVIM_MODELS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "IVIM_MODELS",

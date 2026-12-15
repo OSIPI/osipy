@@ -5,6 +5,7 @@ pattern. When CuPy is available and GPU is enabled, operations automatically
 execute on GPU. Otherwise, they fall back to NumPy on CPU.
 
 Design rules:
+
 - All numerical algorithms are CPU/GPU agnostic
 - GPU acceleration is optional (CuPy not required)
 - GPU and CPU produce numerically equivalent results

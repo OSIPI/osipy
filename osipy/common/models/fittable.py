@@ -253,18 +253,20 @@ class BaseBoundModel:
 
         Call this once before the fitting loop so that every internal
         array lives on the same device as the observed data.  The
-        method is idempotent — repeated calls with the same *xp* are
+        method is idempotent: repeated calls with the same *xp* are
         safe and essentially free.
-
-        The base implementation converts any array items in
-        ``_fixed_values``.  Subclasses should call ``super()`` and
-        then convert their own arrays (time, AIF, b-values, PLDs,
-        etc.) via ``xp.asarray()``.
 
         Parameters
         ----------
         xp : module
             Array module (numpy or cupy).
+
+        Notes
+        -----
+        For a new binding class: the implementation in ``BaseBoundModel``
+        converts the arrays of the fixed parameter values. An override
+        calls ``super().ensure_device(xp)`` and then converts the arrays of
+        its class (time, AIF, b-values, PLDs, etc.) with ``xp.asarray()``.
         """
         self._fixed_values = [
             xp.asarray(v) if hasattr(v, "__array__") else v for v in self._fixed_values

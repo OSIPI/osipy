@@ -283,7 +283,7 @@ def prepare_fit_data(
         xp = get_array_module(signal)
         mask = xp.ones(signal.shape[:-1], dtype=bool)
 
-    # Ensure 3D spatial shape for fit_image
+    # Make the spatial shape 3D for fit_image
     if signal.ndim == 3:
         # (x, y, n_b) -> (x, y, 1, n_b)
         signal_4d = signal[:, :, np.newaxis, :]
@@ -309,7 +309,7 @@ def apply_ivim_quality_and_swap(param_maps: dict[str, ParameterMap]) -> None:
     """Apply IVIM domain constraints and D*/D swap in-place.
 
     Refines the fitter's quality mask with physiological bounds and
-    ensures D* > D by swapping values where needed.
+    makes sure that D* > D by swapping values where needed.
 
     Parameters
     ----------
@@ -334,7 +334,7 @@ def apply_ivim_quality_and_swap(param_maps: dict[str, ParameterMap]) -> None:
         ds_vals = param_maps["D*"].values
         quality &= (ds_vals > d_vals) & (ds_vals < _QUALITY_D_STAR_MAX)
 
-        # Ensure D* > D (swap if needed)
+        # Make sure D* > D (swap if needed)
         swap = d_vals > ds_vals
         d_swapped = xp.where(swap, ds_vals, d_vals)
         ds_swapped = xp.where(swap, d_vals, ds_vals)
@@ -343,7 +343,6 @@ def apply_ivim_quality_and_swap(param_maps: dict[str, ParameterMap]) -> None:
         d_map.values[...] = d_swapped
         param_maps["D*"].values[...] = ds_swapped
 
-    # Update quality mask on all parameter maps
     for pmap in param_maps.values():
         pmap.quality_mask[...] = quality
 

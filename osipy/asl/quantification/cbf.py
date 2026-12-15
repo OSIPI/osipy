@@ -78,6 +78,7 @@ def _cbf_continuous(
     """Compute CBF with the pCASL/CASL equation.
 
     pCASL/CASL CBF equation:
+
         CBF = (6000 × λ × ΔM × exp(PLD/T1b)) / (2 × α × T1b × M0 × (1 - exp(-τ/T1b)))
     """
     xp = get_array_module(delta_m, m0)
@@ -98,7 +99,6 @@ def _cbf_continuous(
 
     cbf = numerator / (denominator + 1e-10)
 
-    # Handle invalid values
     cbf = xp.where(~xp.isfinite(cbf), 0.0, cbf)
 
     result: NDArray[np.floating[Any]] = cbf
@@ -114,6 +114,7 @@ def _cbf_pulsed(
     """Compute CBF with the PASL (QUIPSS II) equation.
 
     PASL CBF equation (with QUIPSS II):
+
         CBF = (6000 × λ × ΔM × exp(TI/T1b)) / (2 × α × TI1 × M0)
     """
     xp = get_array_module(delta_m, m0)
@@ -286,36 +287,31 @@ class SinglePLDQuantification(BaseQuantificationMethod):
             If M0 is not positive for all voxels in the mask, or if the
             acquisition has a sequence of PLDs.
         """
-        # Get array module for GPU/CPU agnostic computation
         xp = get_array_module(delta_m)
 
         spatial_shape = delta_m.shape
         if mask is None:
             mask = xp.ones(spatial_shape, dtype=bool)
 
-        # Convert M0 to array if scalar
         if np.isscalar(m0):
             m0_array = xp.full(spatial_shape, m0)
         else:
             m0_array = xp.asarray(m0)
             if m0_array.shape != spatial_shape:
-                # Try to broadcast
                 m0_array = xp.broadcast_to(m0_array, spatial_shape).copy()
 
-        # Validate M0
         if xp.any(m0_array[mask] <= 0):
             msg = "M0 must be positive for all brain voxels"
             raise DataValidationError(msg)
 
         cbf = self.compute_cbf(delta_m, m0_array, acquisition)
 
-        # Apply mask
         cbf = xp.where(mask, cbf, 0)
 
         # Create quality mask (reasonable CBF range)
         quality_mask = mask & (cbf > 0) & (cbf < 200)
 
-        # Ensure 3D shape
+        # Make the shape 3D
         if cbf.ndim == 2:
             cbf = cbf[..., np.newaxis]
             quality_mask = quality_mask[..., np.newaxis]
@@ -360,10 +356,12 @@ def quantify_cbf(
     acquisition.
 
     For pCASL/CASL:
+
         CBF = (6000 * lambda * DeltaM * exp(PLD/T1b)) /
               (2 * alpha * T1b * M0 * (1 - exp(-tau/T1b)))
 
     For PASL:
+
         CBF = (6000 * lambda * DeltaM * exp(TI/T1b)) /
               (2 * alpha * TI1 * M0)
 
@@ -405,7 +403,7 @@ def quantify_cbf(
     --------
     >>> import numpy as np
     >>> from osipy.asl import ASLAcquisitionParams, SinglePLDConfig, quantify_cbf
-    >>> delta_m = np.random.rand(64, 64, 20) * 100
+    >>> delta_m = np.random.rand(8, 8, 4) * 100
     >>> m0 = 1000.0
     >>> acquisition = ASLAcquisitionParams(
     ...     labeling_type="pcasl", pld=1800.0, labeling_duration=1800.0

@@ -187,6 +187,9 @@ class DSCPipeline:
 
     Examples
     --------
+    Here ``dsc_signal`` is the signal ``(x, y, z, t)``, ``time`` is ``(t,)``
+    in seconds and ``aif_signal`` is the arterial signal ``(t,)``.
+
     >>> from osipy.common.types import DSCAcquisitionParams
     >>> from osipy.dsc import SSVDConfig
     >>> from osipy.pipeline import DSCPipeline, DSCPipelineConfig
@@ -246,7 +249,6 @@ class DSCPipeline:
         te = cast("float", acquisition.te)
         baseline_frames = acquisition.baseline_frames
 
-        # Extract data array
         if isinstance(dsc_signal, PerfusionDataset):
             signal = dsc_signal.data
         else:
@@ -261,10 +263,9 @@ class DSCPipeline:
                     aif_signal, te, baseline_frames=baseline_frames
                 )
             elif aif_voxels is not None:
-                # Extract AIF from specified voxels
                 aif = np.mean(delta_r2[aif_voxels], axis=0)
             else:
-                # Simple AIF detection: use high enhancement voxels
+                # AIF detection: use high enhancement voxels
                 peak_enhancement = np.max(delta_r2, axis=-1)
                 threshold = np.percentile(
                     peak_enhancement[mask] if mask is not None else peak_enhancement,

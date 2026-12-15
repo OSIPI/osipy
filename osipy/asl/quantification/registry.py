@@ -15,6 +15,10 @@ from osipy.common.registry import Registry
 QUANTIFICATION_METHODS: Registry[BaseQuantificationMethod] = Registry(
     "ASL quantification method", BaseQuantificationMethod
 )
+"""Registry of the ASL quantification methods (``BaseQuantificationMethod`` subclasses).
+
+``QUANTIFICATION_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "QUANTIFICATION_METHODS",

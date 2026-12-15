@@ -87,7 +87,7 @@ class IVIMModel(BaseSignalModel):
     ) -> "NDArray[np.floating[Any]]":
         """Predict signal at given b-values.
 
-        Accepts both dict/dataclass and array parameters transparently.
+        Accepts both dict/dataclass and array parameters.
 
         Parameters
         ----------
@@ -117,7 +117,7 @@ class IVIMModel(BaseSignalModel):
         params: "NDArray[np.floating[Any]]",
         xp: Any,
     ) -> "NDArray[np.floating[Any]]":
-        """Core prediction — model implementers override this.
+        """Core prediction. Model implementers override this.
 
         Uses ``xp`` operations for both single-voxel and batch
         prediction via broadcasting.

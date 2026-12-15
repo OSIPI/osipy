@@ -61,29 +61,27 @@ class ToftsModel(BasePerfusionModel[ToftsParams]):
     Implements the standard Tofts model for indicator concentration
     in tissue as a function of arterial input.
 
-    Attributes
-    ----------
-    Ktrans : float
-        Volume transfer constant (OSIPI: Q.PH1.008), 1/min.
-    ve : float
-        Extravascular extracellular volume fraction (OSIPI: Q.PH1.001),
-        unitless fraction [0, 1].
+    The model parameters are the fields of ``ToftsParams``: ``Ktrans``
+    (OSIPI: Q.PH1.008) and ``ve`` (OSIPI: Q.PH1.001).
 
     Notes
     -----
     Model equation:
+
         Ct(t) = Ktrans * integral_0^t Cp(tau) * exp(-kep*(t-tau)) dtau
 
     where:
-        - Ct(t) is tissue concentration (OSIPI: Q.IC1.001) at time t
-        - Cp(t) is plasma concentration (AIF)
-        - Ktrans is volume transfer constant (OSIPI: Q.PH1.008)
-        - kep = Ktrans/ve is the rate constant (OSIPI: Q.PH1.009)
+
+    - Ct(t) is tissue concentration (OSIPI: Q.IC1.001) at time t
+    - Cp(t) is plasma concentration (AIF)
+    - Ktrans is volume transfer constant (OSIPI: Q.PH1.008)
+    - kep = Ktrans/ve is the rate constant (OSIPI: Q.PH1.009)
 
     Assumptions:
-        - Negligible vascular contribution (vp ~ 0)
-        - Well-mixed compartments
-        - First-order kinetics
+
+    - Negligible vascular contribution (vp ~ 0)
+    - Well-mixed compartments
+    - First-order kinetics
 
     References
     ----------

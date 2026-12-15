@@ -440,7 +440,7 @@ class Registry[T: BaseComponent]:
     ) -> Any:
         """Return a pydantic field that selects a component of this registry.
 
-        Declare the field with the annotation ``MethodConfig``::
+        Declare the field with the annotation ``MethodConfig``:
 
             fitter: MethodConfig = FITTERS.choice(default="lm")
 

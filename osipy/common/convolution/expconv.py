@@ -1,11 +1,11 @@
 """Exponential convolution functions for pharmacokinetic modeling.
 
 This module implements efficient recursive formulas for convolving signals
-with exponential and multi-exponential functions. These are the core
+with exponential and multi-exponential functions. These are the
 building blocks for compartmental pharmacokinetic models.
 
 GPU/CPU agnostic using the xp array module pattern.
-NO scipy dependency - see XP Compatibility Requirements in plan.md.
+NO scipy dependency: see XP Compatibility Requirements in plan.md.
 
 References
 ----------
@@ -42,6 +42,7 @@ def expconv(
     """Convolve a signal with exponential decay function(s).
 
     Computes the convolution:
+
         (f * exp(-t/T))(t) = integral_0^t f(u) * exp(-(t-u)/T) du
 
     using an efficient recursive formula that avoids explicit numerical
@@ -50,7 +51,7 @@ def expconv(
 
     Handles both single-voxel (scalar *T*) and batch (array *T*) cases.
     When *T* is an array, every voxel is processed in a single pass
-    with the loop running over time points — efficient on CPU and GPU.
+    with the loop running over time points, which is efficient on CPU and GPU.
 
     Parameters
     ----------
@@ -108,7 +109,6 @@ def expconv(
     t_flat = t.ravel()
     n = len(t_flat)
 
-    # Determine scalar vs. array T
     T_val = xp.asarray(T)
     is_scalar = T_val.ndim == 0
 

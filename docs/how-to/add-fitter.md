@@ -1,26 +1,19 @@
 # How to add a fitter
 
 A fitter is a class that inherits `BaseFitter` and is registered in the `FITTERS` registry (`osipy/common/fitting/registry.py`).
-The registry makes the fitter from a name or from a config object.
+The built-in fitters are `lm` and `bayesian`.
+
+This page gives only the steps that are specific to a fitter.
+The file location, the options, the config, the option checks and the tests are in [Rules for every component](../contributing.md#rules-for-every-component).
 
 ## Steps
 
-1. Write a class that inherits `BaseFitter`.
-   Implement `fit_batch()`.
-   Set the class attributes `name` and `reference`.
-   Use the `xp` array module for all array operations.
-2. Declare a `MethodConfig` subclass for the tunable options.
-   Set the `method` field to a `Literal` of the registry name, with the same value as the default.
-   Give each option the same name and the same default as the constructor parameter.
-   If you override `fit_image()`, include the key `"r_squared"` in the returned dict.
+1. Write a class that inherits `BaseFitter`, and implement `fit_batch()`.
+   `fit_batch()` gets a bound model and the observed data with the shape `(n_observations, n_voxels)`.
+   It returns the parameters with the shape `(n_params, n_voxels)`, and the R-squared values and the convergence flags with the shape `(n_voxels,)`.
+2. Set the class attribute `fitting_method_name`. `fit_image()` writes it to the field `fitting_method` of each `ParameterMap`. The default is `"unknown"`.
+3. If you override `fit_image()`, include the key `"r_squared"` in the returned dict.
    `osipy.dce.fit_model()` raises `FittingError` if the key is absent.
-3. Register the class with `@FITTERS.register("name", config=YourConfig)`.
-   If the fitter has no options, omit `config`. The registry then generates an empty config.
-4. Make the fitter with `FITTERS.create("name")` or `FITTERS.create(YourConfig(...))`.
-
-The registry checks the config against the constructor when Python imports the module.
-If a config field is not a constructor parameter, or if a default is different, the decorator raises `TypeError`.
-A constructor parameter without a config field is permitted. Such a parameter is available from Python only.
 
 ## Example
 
@@ -28,7 +21,7 @@ The fitter in this example does no optimization.
 It returns the initial guess of the model, which is sufficient to show the registration.
 
 ```python
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from pydantic import Field
 
@@ -42,10 +35,7 @@ class InitialGuessFitterConfig(MethodConfig):
 
     method: Literal["example_initial_guess"] = "example_initial_guess"
     clip_to_bounds: bool = Field(
-        True, description="Clip the initial guess to the parameter bounds."
-    )
-    r2_threshold: float = Field(
-        0.5, ge=0.0, le=1.0, description="Minimum R-squared value for a valid fit."
+        default=True, description="Clip the initial guess to the parameter bounds."
     )
 
 
@@ -57,10 +47,10 @@ class InitialGuessFitter(BaseFitter):
     name = "Initial guess"
     reference = "No literature reference"
 
-    def __init__(self, clip_to_bounds: bool = True, r2_threshold: float = 0.5) -> None:
+    def __init__(self, clip_to_bounds: bool = True) -> None:
         self.clip_to_bounds = clip_to_bounds
-        self.r2_threshold = r2_threshold
 
+    @override
     def fit_batch(
         self, model: Any, observed_batch: Any, bounds_override: Any = None
     ) -> tuple[Any, Any, Any]:
@@ -77,24 +67,31 @@ class InitialGuessFitter(BaseFitter):
         r2 = 1.0 - xp.sum(residual**2, axis=0) / xp.where(ss_tot > 0, ss_tot, 1.0)
         converged = xp.ones(observed_batch.shape[1], dtype=bool)
         return params, r2, converged
-
-
-# Make the fitter by name. All options have their defaults.
-fitter = FITTERS.create("example_initial_guess")
-assert isinstance(fitter, InitialGuessFitter)
-assert fitter.clip_to_bounds is True
-assert fitter.r2_threshold == 0.5
-
-# Make the fitter from a config. The options go to the constructor.
-config = InitialGuessFitterConfig(clip_to_bounds=False, r2_threshold=0.8)
-fitter = FITTERS.create(config)
-assert fitter.clip_to_bounds is False
-assert fitter.r2_threshold == 0.8
-
-# The registry lists the name and holds the config model.
-assert "example_initial_guess" in FITTERS.names()
-assert FITTERS.config_class("example_initial_guess") is InitialGuessFitterConfig
 ```
+
+The check needs a concentration array `(x, y, z, t)` in mM, the time points `(t,)` in seconds and an AIF.
+The registry makes the fitter from a name or from a config, and the parameter maps of a DCE fit carry the name of the fitter.
+
+??? example "Check the component"
+
+    ```python
+    import numpy as np
+
+    from osipy.common.aif import ParkerAIF
+    from osipy.dce import fit_model
+
+    # A name gives the default options. A config gives its options.
+    assert FITTERS.create("example_initial_guess").clip_to_bounds is True
+    fitter = FITTERS.create(InitialGuessFitterConfig(clip_to_bounds=False))
+    assert fitter.clip_to_bounds is False
+
+    time = np.linspace(0.0, 300.0, 30)
+    aif = ParkerAIF()(time)
+    concentration = np.tile(0.1 * aif.concentration, (2, 2, 1, 1))
+    result = fit_model("tofts", concentration, aif, time, fitter=fitter)
+    ktrans_map = result.parameter_maps["Ktrans"]
+    assert ktrans_map.fitting_method == "example_initial_guess"
+    ```
 
 ## Use the fitter
 
@@ -105,12 +102,7 @@ A function that accepts a fitter name makes the fitter with its default settings
 A config field that selects a fitter accepts the new fitter.
 Examples are the `pipeline.fitting.fitter` block of a DCE config and the nested `fitter` block of a T1 mapping method:
 
-```python
-import yaml
-
-from osipy.cli.config import PipelineConfig
-
-text = """
+```yaml
 modality: dce
 pipeline:
   t1_mapping:
@@ -121,22 +113,7 @@ pipeline:
     fitter:
       method: example_initial_guess
       clip_to_bounds: false
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.t1_mapping.fitter == InitialGuessFitterConfig()
-assert selected.fitting.fitter == InitialGuessFitterConfig(clip_to_bounds=False)
-
-# The method configs accept the same selection in Python.
-from osipy.asl import MultiPLDConfig
-
-multi_pld = MultiPLDConfig(fitter="example_initial_guess")
-assert multi_pld.fitter == InitialGuessFitterConfig()
 ```
 
-The config validation reads the registry when it runs. Thus the fitter is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the fitter. Then call `osipy.cli.config.load_config()`.
-
-## Tests
-
-A new fitter needs a recovery test on synthetic data and a config test.
-The conformance test in `tests/unit/common/test_registry_conformance.py` checks each registered fitter automatically.
+The CLI accepts this block when the package imports the module of the fitter (rule 2 of [Rules for every component](../contributing.md#rules-for-every-component)).
+In one Python session, the block is valid as soon as the class is registered.

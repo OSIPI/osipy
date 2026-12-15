@@ -5,16 +5,16 @@ Two primitives:
 * :func:`discover_dicom` walks a directory, groups files by
   ``SeriesInstanceUID``, and annotates each series with a best-effort
   role hint (dynamic / dynamic_frame / vfa / t1_look_locker / unknown).
-  It never touches pixel data and logs a transparent summary of what
+  It never touches pixel data and logs a summary of what
   it found and why.
 * :func:`load_dicom_series` loads one :class:`SeriesInfo` (3D or 4D,
   depending on TPI structure) or stacks a list of per-timepoint series
   into a 4D volume with a derived time vector.
 
-Design: discovery is observation only. Role hints are hints — callers
+Design: discovery is observation only. Role hints are hints: callers
 may ignore them and select series by any attribute on ``SeriesInfo``.
 No modality-specific behaviour is baked into loading; ``modality`` is
-just carried through onto the returned :class:`PerfusionDataset`.
+carried through onto the returned :class:`PerfusionDataset`.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 RoleHint = Literal["dynamic", "dynamic_frame", "vfa", "t1_look_locker", "unknown"]
 
 # Minimum cluster size to treat a set of sibling series as one multi-series
-# dynamic acquisition. Below this we refuse to guess — two same-shape
-# structurals don't make a DCE series.
+# dynamic acquisition. Below this we refuse to guess: two same-shape
+# structurals do not make a DCE series.
 _MIN_DYNAMIC_FRAME_CLUSTER = 3
 
 # DICOM Modality values that represent non-image objects (no pixel data).
@@ -104,7 +104,7 @@ class SeriesInfo:
     series_number : int | None
         SeriesNumber (``0020,0011``).
     dicom_modality : str | None
-        DICOM Modality (``0008,0060``) — e.g. ``"MR"``, ``"KO"``.
+        DICOM Modality (``0008,0060``), e.g. ``"MR"``, ``"KO"``.
     manufacturer : str | None
         Manufacturer (``0008,0070``).
     flip_angle : float | None
@@ -134,8 +134,8 @@ class SeriesInfo:
         Unique ``TriggerTime`` values across the series (ms).
     trigger_time_hint : float | None
         Seconds parsed from the SeriesDescription ``TT=X.Xs`` suffix,
-        when present — only emitted by per-timepoint exports (one 3D
-        series per dynamic frame).
+        when present. Only per-timepoint exports (one 3D
+        series per dynamic frame) emit the suffix.
     role_hint : RoleHint
         Best-effort classification. See module docstring for meanings.
     group_key : str | None
@@ -306,6 +306,7 @@ def _extract_time_from_series_description(description: str) -> float | None:
     """Extract a time value from a SeriesDescription.
 
     Looks for these patterns, in this order:
+
     - TT=49.6s (trigger time)
     - T=60s or t=60sec
     - dyn_1min, dyn_2min
@@ -375,8 +376,8 @@ def _classify(series_list: list[SeriesInfo]) -> None:
 
 def _mark_intra_series_dynamics(imaged: list[SeriesInfo]) -> set[str]:
     """Mark single-series dynamics (Mode A) and return their UIDs."""
-    # Pass 1 — intra-series dynamic (Mode A). Anything with multiple TPIs is
-    # a dynamic candidate. We don't require "the most TPIs"; callers can pick.
+    # Pass 1: intra-series dynamic (Mode A). Anything with multiple TPIs is
+    # a dynamic candidate. We do not require "the most TPIs"; callers can pick.
     mode_a_dynamic_uids: set[str] = set()
     for s in imaged:
         if s.n_temporal_positions > 1:
@@ -386,7 +387,7 @@ def _mark_intra_series_dynamics(imaged: list[SeriesInfo]) -> set[str]:
             )
             mode_a_dynamic_uids.add(s.uid)
 
-    # Pass 1b — fallback Mode-A detection via AcquisitionNumber. Older TCIA
+    # Pass 1b: fallback Mode-A detection via AcquisitionNumber. Older TCIA
     # exports (e.g. Clinical_P1) use AcquisitionNumber to index temporal
     # frames and omit TemporalPositionIdentifier entirely. If TPI is absent
     # but we see at least _MIN_DYNAMIC_FRAME_CLUSTER unique AcquisitionNumber
@@ -411,12 +412,12 @@ def _mark_frame_clusters(
     imaged: list[SeriesInfo], mode_a_dynamic_uids: set[str]
 ) -> None:
     """Mark clusters of per-timepoint series (Mode B) as ``dynamic_frame``."""
-    # Pass 2 — inter-series dynamic clusters (Mode B). Group by
+    # Pass 2: inter-series dynamic clusters (Mode B). Group by
     # (study_uid, rows, cols, stripped_description). Slice count is
-    # deliberately *not* part of the key — vendors occasionally drop the
-    # last slice on one frame (e.g. 127 vs 128) and we don't want that
+    # deliberately *not* part of the key: vendors occasionally drop the
+    # last slice on one frame (e.g. 127 vs 128) and we do not want that
     # to shatter a dynamic into separate clusters. StudyInstanceUID is
-    # part of the key so multi-visit exports don't cross-pollinate.
+    # part of the key so multi-visit exports do not cross-pollinate.
     # A cluster of >= _MIN_DYNAMIC_FRAME_CLUSTER same-shape series with
     # differing AcquisitionTime (or distinct TT hints) is a multi-series
     # dynamic.
@@ -432,7 +433,7 @@ def _mark_frame_clusters(
         )
         clusters[key].append(s)
 
-    # Count how many clusters share a stripped description — if multiple
+    # Count how many clusters share a stripped description. If multiple
     # studies produced the same description, we suffix the study UID into
     # the group key so callers can distinguish them.
     desc_counts: dict[str, int] = defaultdict(int)
@@ -453,7 +454,7 @@ def _mark_frame_clusters(
             if m.acquisition_time_sec is not None
         }
         if len(tt_hints) < len(members) and len(acq_times) < len(members):
-            # Can't establish a unique temporal ordering for each frame.
+            # Cannot establish a unique temporal ordering for each frame.
             continue
 
         study_uid, _rows, _cols, desc = key
@@ -473,7 +474,7 @@ def _mark_frame_clusters(
 
 def _mark_vfa(imaged: list[SeriesInfo]) -> None:
     """Mark coherent clusters of variable-flip-angle series as ``vfa``."""
-    # Pass 3 — VFA. Requires a coherent cluster: ≥2 same-study, same-shape
+    # Pass 3: VFA. Requires a coherent cluster: ≥2 same-study, same-shape
     # series with distinct FlipAngles. Mis-shaped structurals that happen
     # to carry a distinct FA (post-contrast GRE, FLAIR, etc.) stay
     # "unknown", so callers can do ``[s for s in series if s.role_hint ==
@@ -502,7 +503,7 @@ def _mark_vfa(imaged: list[SeriesInfo]) -> None:
 
 def _mark_look_locker(imaged: list[SeriesInfo]) -> None:
     """Mark Look-Locker T1-mapping series as ``t1_look_locker``."""
-    # Pass 4 — Look-Locker T1 mapping. A single-series acquisition whose
+    # Pass 4: Look-Locker T1 mapping. A single-series acquisition whose
     # description mentions look-locker / T1 mapping and has multiple
     # TriggerTime values at a single FlipAngle.
     for s in imaged:
@@ -515,7 +516,7 @@ def _mark_look_locker(imaged: list[SeriesInfo]) -> None:
                 f"unique TriggerTime values"
             )
 
-    # Pass 5 — promote mislabeled Mode-A series whose description advertises
+    # Pass 5: promote mislabeled Mode-A series whose description advertises
     # Look-Locker / T1 mapping (e.g. QIN-Breast-01 "multi-flip_T1-map_smartTX"
     # has TPI>1 but is a T1 map, not a dynamic).
     for s in imaged:
@@ -586,7 +587,7 @@ def discover_dicom(
         Directory (or single file) to scan.
     modality : Modality | str | None
         Reserved for future modality-specific classification tweaks.
-        Currently ignored — the heuristics do not change by modality
+        Currently ignored: the heuristics do not change by modality
         because the signals they rely on (TPI, FlipAngle, ImageType,
         description patterns) are modality-agnostic.
     recursive : bool, default True
@@ -601,8 +602,8 @@ def discover_dicom(
 
     Notes
     -----
-    Role hints (``SeriesInfo.role_hint``) are advisory. Callers can — and
-    should — inspect ``SeriesInfo`` directly when the heuristic is wrong.
+    Role hints (``SeriesInfo.role_hint``) are advisory. Callers can, and
+    should, inspect ``SeriesInfo`` directly when the heuristic is wrong.
     A summary of the classification is logged at INFO level.
     """
     path = Path(path)
@@ -680,7 +681,7 @@ def _read_dicom_slices(
     files: list[Path],
     drop_phase: bool = True,
 ) -> tuple[list[tuple[int, float, Any, np.ndarray]], int]:
-    """Read pixel arrays and key header fields from a list of DICOM files.
+    """Read pixel arrays and header fields from a list of DICOM files.
 
     Returns ``(records, n_dropped)`` where each record is
     ``(temporal_index, slice_location, dcm, pixel_array)``.
@@ -721,7 +722,6 @@ def _load_single_series(
         msg = f"No readable magnitude DICOM frames in series {series.uid}"
         raise OsipyIOError(msg)
 
-    # Group by temporal index.
     by_tpi: dict[int, list[tuple[float, Any, np.ndarray]]] = defaultdict(list)
     for t_idx, loc, dcm, arr in records:
         by_tpi[t_idx].append((loc, dcm, arr))
@@ -744,7 +744,7 @@ def _load_single_series(
             data.shape,
         )
     else:
-        # 4D — Mode A dynamic.
+        # 4D: Mode A dynamic.
         # A time point with fewer slices is padded with zeros to the largest
         # slice count, thus no acquired slice is lost. The Mode-B loader
         # (_load_multi_series) trims to the smallest count instead. The two
@@ -795,7 +795,7 @@ def _build_time_vector(
     """Derive per-volume timing for a Mode-A dynamic series.
 
     Preference order:
-        TriggerTime (ms, per-frame dynamic timing — what Philips uses)
+        TriggerTime (ms, per-frame dynamic timing, which Philips uses)
         → AcquisitionTime (wall clock)
         → synthetic ``TR × n_slices`` fallback.
     """
@@ -930,7 +930,7 @@ def _load_multi_series(
         transpose_slices=True,
     )
 
-    # Equalize Z across frames — vendors occasionally drop an end slice
+    # Equalize Z across frames: vendors occasionally drop an end slice
     # (e.g. 127 vs 128 from Siemens TWIST). Trim to the common minimum.
     slice_counts = [v.shape[2] for v in volumes]
     if len(set(slice_counts)) > 1:
@@ -1052,8 +1052,8 @@ def load_dicom_series(
         (``role_hint == "vfa"``), they are stacked along the flip-angle
         axis (sorted by flip angle) with ``acquisition_params.flip_angles``
         populated from the source series. Otherwise the list is treated
-        as per-timepoint frames — each a separate 3D volume representing
-        one dynamic timepoint — which are sorted by the embedded timing
+        as per-timepoint frames (each a separate 3D volume representing
+        one dynamic timepoint), which are sorted by the embedded timing
         and stacked into a 4D dataset with a derived time vector.
     modality : Modality | str | None
         Attached to the returned ``PerfusionDataset``. Does not alter

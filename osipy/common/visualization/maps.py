@@ -90,7 +90,6 @@ def plot_parameter_map(
         orientation_map = {"axial": 2, "coronal": 1, "sagittal": 0}
         axis = orientation_map.get(orientation.lower(), 2)
 
-    # Extract data and metadata
     from osipy.common.parameter_map import ParameterMap
 
     if isinstance(parameter_map, ParameterMap):
@@ -124,11 +123,9 @@ def plot_parameter_map(
         msg = f"Cannot plot {data.ndim}D data"
         raise DataValidationError(msg)
 
-    # Apply mask
     if mask_slice is not None:
         slice_data = np.where(mask_slice, slice_data, np.nan)
 
-    # Create figure if needed
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
     else:
@@ -143,7 +140,6 @@ def plot_parameter_map(
             interpolation="nearest",
         )
 
-    # Plot parameter map
     im = ax.imshow(
         slice_data.T,
         origin="lower",
@@ -154,7 +150,6 @@ def plot_parameter_map(
         alpha=alpha if underlay_slice is not None else 1.0,
     )
 
-    # Overlay quality mask contour if requested
     if quality_mask_slice is not None and show_mask:
         ax.contour(
             quality_mask_slice.T,

@@ -144,6 +144,8 @@ class BaseAIF(BaseComponent):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from osipy.common.aif import BaseAIF
     >>> class MyAIF(BaseAIF):
     ...     @property
     ...     def name(self) -> str:
@@ -168,25 +170,13 @@ class BaseAIF(BaseComponent):
     @property
     @abstractmethod
     def name(self) -> str:
-        """Human-readable AIF model name.
-
-        Returns
-        -------
-        str
-            Name of the AIF model.
-        """
+        """Human-readable AIF model name."""
         ...
 
     @property
     @abstractmethod
     def reference(self) -> str:
-        """Literature citation for this AIF model.
-
-        Returns
-        -------
-        str
-            Citation string.
-        """
+        """Literature citation for this AIF model."""
         ...
 
     @abstractmethod

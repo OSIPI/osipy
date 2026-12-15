@@ -47,9 +47,11 @@ def signal_to_delta_r2(
     """Convert DSC signal intensity to delta-R2* (OSIPI: Q.EL1.009).
 
     The conversion uses the relationship:
+
         S(t) = S0 * exp(-TE * dR2*(t))
 
     Therefore:
+
         dR2*(t) = -ln(S(t)/S0) / TE
 
     where TE is the echo time (OSIPI: Q.MS1.005).
@@ -89,7 +91,7 @@ def signal_to_delta_r2(
     --------
     >>> import numpy as np
     >>> from osipy.dsc.concentration import signal_to_delta_r2
-    >>> signal = np.random.rand(64, 64, 20, 60) * 1000
+    >>> signal = np.random.rand(8, 8, 4, 60) * 1000
     >>> delta_r2 = signal_to_delta_r2(signal, te=30.0)
     """
     # Handle baseline_end as alias for baseline_frames
@@ -105,7 +107,6 @@ def signal_to_delta_r2(
         msg = f"TE must be positive, got {te}"
         raise DataValidationError(msg)
 
-    # Determine baseline indices
     if baseline_indices is not None:
         bl_idx = baseline_indices
     else:
@@ -113,7 +114,6 @@ def signal_to_delta_r2(
         baseline_frames = min(baseline_frames, n_timepoints // 4)
         bl_idx = xp.arange(baseline_frames)
 
-    # Calculate baseline signal (mean over baseline frames)
     s0 = xp.mean(signal[..., bl_idx], axis=-1, keepdims=True)
 
     # Avoid division by zero or log of non-positive values
@@ -124,7 +124,6 @@ def signal_to_delta_r2(
     with ignore_fp_errors(xp):
         delta_r2 = -xp.log(signal_clipped / s0) / te_sec
 
-    # Handle invalid values
     delta_r2 = xp.nan_to_num(delta_r2, nan=0.0, posinf=0.0, neginf=0.0)
 
     return delta_r2
@@ -138,6 +137,7 @@ def delta_r2_to_concentration(
     """Convert ΔR2* to contrast agent concentration.
 
     Assumes a linear relationship:
+
         C(t) = ΔR2*(t) / r2*
 
     where r2* is the transverse relaxivity of the contrast agent.
@@ -162,15 +162,16 @@ def delta_r2_to_concentration(
     -----
     The relaxivity scales approximately linearly with field strength
     for T2* effects:
+
         r2*(B) ≈ r2*(1.5T) × (B / 1.5)
 
     Examples
     --------
     >>> import numpy as np
-    >>> delta_r2 = np.random.rand(64, 64, 20, 60) * 10
+    >>> from osipy.dsc import delta_r2_to_concentration
+    >>> delta_r2 = np.random.rand(8, 8, 4, 60) * 10
     >>> concentration = delta_r2_to_concentration(delta_r2, r2_star=32.0)
     """
-    # Scale relaxivity for field strength
     # r2* scales approximately with B0
     r2_star_scaled = r2_star * (field_strength / 1.5)
 
@@ -178,7 +179,6 @@ def delta_r2_to_concentration(
         msg = f"r2* must be positive, got {r2_star_scaled}"
         raise DataValidationError(msg)
 
-    # Convert to concentration
     concentration = delta_r2 / r2_star_scaled
 
     return concentration
@@ -192,6 +192,7 @@ def gamma_variate_fit(
     """Fit gamma-variate function for recirculation removal.
 
     The gamma-variate function models the first-pass bolus:
+
         C(t) = K × (t - t0)^α × exp(-(t - t0)/β)  for t > t0
         C(t) = 0  for t ≤ t0
 
@@ -221,6 +222,7 @@ def gamma_variate_fit(
     Examples
     --------
     >>> import numpy as np
+    >>> from osipy.dsc import gamma_variate_fit
     >>> time = np.arange(60) * 1.5  # seconds
     >>> concentration = np.random.rand(60) * 5
     >>> first_pass, params = gamma_variate_fit(concentration, time)
@@ -251,14 +253,12 @@ def gamma_variate_fit(
         observed = concentration[:, xp.newaxis]
         fitted_params, _r2, _converged = fitter.fit_batch(bound_model, observed)
 
-        # Extract fitted parameters
         param_names = bound_model.parameters
         k_fit = float(to_numpy(fitted_params[param_names.index("k"), 0]))
         t0_fit = float(to_numpy(fitted_params[param_names.index("t0"), 0]))
         alpha_fit = float(to_numpy(fitted_params[param_names.index("alpha"), 0]))
         beta_fit = float(to_numpy(fitted_params[param_names.index("beta"), 0]))
 
-        # Generate first-pass curve
         first_pass = bound_model.predict_array_batch(fitted_params, xp)[:, 0]
 
         params_dict = {

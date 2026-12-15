@@ -33,12 +33,17 @@ class ParameterPrompter:
 
     Examples
     --------
+    With ``interactive=False``, the prompter returns the default value:
+
+    >>> from osipy.common.io.metadata import ParameterPrompter
     >>> from osipy.common.types import Modality
-    >>> prompter = ParameterPrompter(Modality.ASL, interactive=True)
-    >>> value = prompter.prompt_for_value("post_labeling_delay")
-    Missing post_labeling_delay (Post-labeling delay in milliseconds)
-    Default: 1800.0
-    Enter value [1800.0]:
+    >>> prompter = ParameterPrompter(Modality.ASL, interactive=False)
+    >>> prompter.prompt_for_value("post_labeling_delay")
+    1800.0
+
+    With ``interactive=True`` in a terminal, the same call shows the
+    description, the valid range and the default of the parameter. It then
+    waits for keyboard input.
     """
 
     def __init__(
@@ -84,11 +89,9 @@ class ParameterPrompter:
         Any
             User-provided value, default value, or None.
         """
-        # Get default from modality if not provided
         if default is None and self.use_defaults:
             default = get_default_value(self.modality, param_name)
 
-        # Non-interactive mode: return default
         if not self.interactive:
             if default is not None:
                 # The b-value default is a long list, thus log it at DEBUG.
@@ -103,13 +106,10 @@ class ParameterPrompter:
             )
             return default
 
-        # Get description
         description = PARAM_DESCRIPTIONS.get(param_name, param_name)
 
-        # Format prompt
         prompt_lines = [f"\nMissing {param_name} ({description})"]
 
-        # Add range info if available
         if param_name in PARAM_RANGES:
             min_val, max_val = PARAM_RANGES[param_name]
             prompt_lines.append(f"Valid range: [{min_val}, {max_val}]")
@@ -129,7 +129,6 @@ class ParameterPrompter:
             if not user_input:
                 return default
 
-            # Parse based on expected type
             return self._parse_value(user_input, expected_type, param_name)
 
         except (EOFError, KeyboardInterrupt):
@@ -141,7 +140,6 @@ class ParameterPrompter:
 
         Some parameters get special handling by ``param_name``.
         """
-        # Special handling for certain parameters
         if param_name == "labeling_type":
             return self._parse_labeling_type(value_str)
         elif param_name == "b_values":
@@ -149,7 +147,6 @@ class ParameterPrompter:
         elif param_name == "background_suppression":
             return self._parse_bool(value_str)
 
-        # Standard type conversion
         try:
             if expected_type is float:
                 return float(value_str)
@@ -232,7 +229,6 @@ class ParameterPrompter:
 
     def _get_expected_type(self, param_name: str) -> type:
         """Get expected type for a parameter."""
-        # Map parameters to types
         type_map = {
             "tr": float,
             "te": float,

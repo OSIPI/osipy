@@ -1,7 +1,7 @@
 """Pydantic field that selects a component of a registry.
 
 ``Registry.choice()`` returns the field. A config model declares it in one
-line::
+line:
 
     class SegmentedFittingConfig(MethodConfig):
         method: Literal["segmented"] = "segmented"
@@ -210,6 +210,7 @@ def registry_choice_of(field: object) -> RegistryChoice | None:
     Examples
     --------
     >>> from osipy.asl import MultiPLDConfig
+    >>> from osipy.common import registry_choice_of
     >>> record = registry_choice_of(MultiPLDConfig.model_fields["fitter"])
     >>> record.registry.kind
     'fitter'

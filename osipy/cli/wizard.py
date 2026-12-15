@@ -31,7 +31,7 @@ from osipy.common.registry_choice import registry_choice_of
 
 
 def _check_tty() -> None:
-    """Exit with a helpful message if stdin is not a terminal."""
+    """Exit with a message if stdin is not a terminal."""
     if not sys.stdin.isatty():
         print(
             "Error: --help-me-pls requires an interactive terminal.\n"
@@ -77,13 +77,11 @@ def _prompt_choice(
         if raw == "" and default is not None:
             return default
 
-        # Accept by number
         if raw.isdigit():
             idx = int(raw) - 1
             if 0 <= idx < len(options):
                 return options[idx]
 
-        # Accept by name (case-insensitive)
         lower = raw.lower()
         for opt in options:
             if opt.lower() == lower:
@@ -382,7 +380,7 @@ def run_wizard() -> None:
     )
 
     # Step 2: Modality-specific pipeline settings (collected first so
-    # data prompts can adapt — e.g. T1 map vs assumed T1, AIF file)
+    # data prompts can adapt, e.g. T1 map vs assumed T1, AIF file)
     print(f"\n--- {modality.upper()} Pipeline Settings ---")
     pipeline_config = _collect_fields(_MODALITY_PIPELINE_MODELS[modality]())
 
@@ -402,7 +400,6 @@ def run_wizard() -> None:
     print("\n--- Generated Configuration ---")
     print(yaml_str)
 
-    # Prompt for output path
     output_path = _prompt_path("Output file path", default="config.yaml")
     if output_path is None:
         output_path = "config.yaml"

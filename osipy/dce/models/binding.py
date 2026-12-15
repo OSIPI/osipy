@@ -108,7 +108,6 @@ class BoundDCEModel(BaseBoundModel):
         NDArray
             Initial guesses, shape ``(n_free, n_voxels)``.
         """
-        # Get full initial guesses from model
         full_guess = self._model.get_initial_guess_batch(
             observed_batch,
             self._aif,

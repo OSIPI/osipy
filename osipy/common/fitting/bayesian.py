@@ -4,7 +4,7 @@ This module provides Bayesian inference for model fitting with
 uncertainty estimation via maximum a posteriori (MAP) estimation.
 
 GPU/CPU agnostic using the xp array module pattern.
-NO scipy dependency - uses custom bounded optimization implementation.
+NO scipy dependency: uses custom bounded optimization implementation.
 """
 
 import logging
@@ -153,7 +153,7 @@ class BayesianFitter(BaseFitter):
         initial_params : NDArray, optional
             Initial parameter values, shape ``(n_params, n_voxels)``.
             If provided, used instead of ``model.get_initial_guess_batch()``.
-            Also serves as the prior mean.
+            It is also the prior mean.
 
         Returns
         -------
@@ -171,7 +171,7 @@ class BayesianFitter(BaseFitter):
             model.parameters, bounds, observed_batch.dtype, xp
         )
 
-        # Initial guess (also serves as prior mean)
+        # Initial guess (also the prior mean)
         if initial_params is not None:
             params = xp.asarray(initial_params)
         else:

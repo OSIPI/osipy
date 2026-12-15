@@ -17,9 +17,9 @@ if TYPE_CHECKING:
 class BaseComponent(ABC):
     """Shared interface for all registered osipy components.
 
-    Every registered class in osipy — signal models, fitters, leakage
+    Every registered class in osipy (signal models, fitters, leakage
     correctors, normalizers, calibration methods, AIF detectors,
-    and AIF models — inherits from this base to guarantee a minimal
+    and AIF models) inherits from this base to guarantee a minimal
     introspection interface.
 
     A subclass gives ``name`` and ``reference`` as class attributes, or as
@@ -35,13 +35,7 @@ class BaseComponent(ABC):
     @property
     @abstractmethod
     def reference(self) -> str:
-        """Primary literature citation for this component.
-
-        Returns
-        -------
-        str
-            Citation string.
-        """
+        """Primary literature citation for this component."""
         ...
 
 
@@ -49,7 +43,7 @@ class BaseSignalModel(BaseComponent):
     """Abstract base class for all parametric signal models.
 
     All modality-specific signal models (BasePerfusionModel, IVIMModel,
-    BuxtonMultiPLDModel) inherit from this class to ensure a consistent
+    BuxtonMultiPLDModel) inherit from this class to have a consistent
     interface for registry-driven dispatch and fitting.
 
     A subclass gives ``parameters`` and ``parameter_units`` as class
@@ -65,13 +59,7 @@ class BaseSignalModel(BaseComponent):
     @property
     @abstractmethod
     def parameter_units(self) -> dict[str, str]:
-        """Mapping of parameter names to their units.
-
-        Returns
-        -------
-        dict[str, str]
-            Parameter units (e.g., {'Ktrans': '1/min', 've': 'fraction'}).
-        """
+        """Unit of each parameter, by name (e.g., ``{'Ktrans': '1/min'}``)."""
         ...
 
     @abstractmethod

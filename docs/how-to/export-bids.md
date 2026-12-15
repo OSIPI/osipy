@@ -4,223 +4,119 @@ Export analysis results in Brain Imaging Data Structure (BIDS) derivatives forma
 
 !!! warning "Experimental Feature"
 
-    BIDS derivative export is partially implemented and may not produce fully compliant output for all use cases.
+    `export_bids()` writes the parameter maps and one sidecar file. It writes no R² map and no quality mask.
+    osipy does not check the output with the BIDS validator.
 
-## Basic Export
+The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.ArterialInputFunction` sampled at `time`.
+They also use `result = osipy.fit_model("extended_tofts", concentration, aif, time)` and `affine`, the 4 x 4 affine of the source image (for example `osipy.load_nifti(path).affine`).
 
-!!! example "Export parameter maps to BIDS derivatives"
+??? example "Make example data"
 
     ```python
+    import numpy as np
+
     import osipy
 
-    # After fitting
-    result = osipy.fit_model("extended_tofts", concentration, aif, time)
+    rng = np.random.default_rng(0)
+    time = np.arange(60) * 2.0  # seconds
+    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
+    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
+    concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
+    truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    # Export to BIDS
-    # export_bids signature: (parameter_maps, output_dir, subject_id, session_id, metadata)
-    osipy.export_bids(
-        parameter_maps=result.parameter_maps,
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        session_id="01",
-    )
+    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    result = osipy.fit_model("extended_tofts", concentration, aif, time)
+    affine = np.diag([2.0, 2.0, 3.0, 1.0])  # voxels of 2 x 2 x 3 mm
     ```
+
+## Export the Maps
+
+The maps of `fit_model()` and of the pipelines have an identity affine, not the affine of the source image.
+`export_bids()` writes the affine of each map. Thus set the affine first, or the files lose the voxel size, the position and the orientation.
+
+```python
+import dataclasses
+
+import osipy
+
+maps = {
+    name: dataclasses.replace(pmap, affine=affine)
+    for name, pmap in result.parameter_maps.items()
+}
+out_dir = osipy.export_bids(maps, "derivatives/osipy", subject_id="01", session_id="01")
+```
+
+`export_bids()` returns the directory of the files, here `derivatives/osipy/sub-01/ses-01/perf`. Without `session_id`, the path and the file names have no `ses-` part.
+
+- To export some of the maps, pass a dict with those maps: `{name: maps[name] for name in ("Ktrans", "ve")}`.
+- To add your own keys to `*_perf.json`, pass `metadata`, for example `metadata={"aif_type": "parker"}`. The keys go to the top level of the file.
 
 ## Output Structure
 
-!!! example "BIDS-compliant output directory structure"
+```text
+derivatives/osipy/
+├── dataset_description.json
+└── sub-01/
+    └── ses-01/
+        └── perf/
+            ├── sub-01_ses-01_Ktrans.nii.gz
+            ├── sub-01_ses-01_ve.nii.gz
+            ├── sub-01_ses-01_vp.nii.gz
+            └── sub-01_ses-01_perf.json
+```
 
-    ```text
-    derivatives/osipy/
-    ├── dataset_description.json
-    └── sub-01/
-        └── ses-01/
-            └── perf/
-                ├── sub-01_ses-01_desc-Ktrans_parameter.nii.gz
-                ├── sub-01_ses-01_desc-ve_parameter.nii.gz
-                ├── sub-01_ses-01_desc-vp_parameter.nii.gz
-                ├── sub-01_ses-01_desc-R2_parameter.nii.gz
-                ├── sub-01_ses-01_desc-qualitymask_mask.nii.gz
-                └── sub-01_ses-01_desc-dce_provenance.json
-    ```
+`export_bids()` writes one NIfTI file for each map of `parameter_maps`. The file name has the key of the map.
+The file `*_perf.json` holds the units, the model, the fitting method, the reference and the statistics of each map, and your `metadata`.
+To save the R² map and the quality mask, use `save_nifti()` as the [DCE pipeline example](run-complete-pipeline.md#read-and-save-the-results) shows.
 
-## Include Spatial Information
+`export_bids()` writes `dataset_description.json` if the file does not exist. You can add `SourceDatasets` to this file.
 
-!!! example "Preserve spatial alignment with source data"
+!!! warning "Use one call for each subject and session"
 
-    ```python
-    # Load source data for affine
-    source = osipy.load_nifti("source_data.nii.gz")
+    A second call for the same subject and session writes `*_perf.json` again, with only the maps of that call.
+    It does not remove the map files of the first call, and it replaces a map file that has the same key.
 
-    # Export with metadata
-    # Note: spatial alignment is preserved via each ParameterMap's affine attribute
-    osipy.export_bids(
-        parameter_maps=result.parameter_maps,
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        session_id="baseline",
-    )
-    ```
+## Export Other Modalities
 
-## Export Specific Parameters
+`export_bids()` takes the `ParameterMap` objects of each modality. Make the `parameter_maps` dict from the result:
 
-!!! example "Choose which parameters to export"
+| Modality | Result | `parameter_maps` |
+|----------|--------|------------------|
+| DSC | `perfusion_maps = osipy.compute_perfusion_maps(...)` | `{"CBV": perfusion_maps.cbv, "CBF": perfusion_maps.cbf, "MTT": perfusion_maps.mtt}` |
+| ASL | `cbf_result = osipy.quantify_cbf(...)` | `{"CBF": cbf_result.cbf_map}` |
+| IVIM | `ivim_result = osipy.fit_ivim(...)` | `{"D": ivim_result.d_map, "D_star": ivim_result.d_star_map, "f": ivim_result.f_map}` |
 
-    ```python
-    # Export only specific maps
-    osipy.export_bids(
-        parameter_maps={
-            "Ktrans": result.parameter_maps["Ktrans"],
-            "ve": result.parameter_maps["ve"],
-            # Exclude vp
-        },
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        session_id="01",
-    )
-    ```
+Each call writes one `*_perf.json` for the subject and session. Thus give each modality its own `output_dir`.
 
-## Add Metadata
+## Export Several Subjects
 
-!!! example "Include analysis provenance metadata"
+Call `export_bids()` one time for each subject. The example reads a concentration image (mM) for each subject.
+`aif` and `time` are the AIF and the time points of the acquisition, the same for each subject.
+
+??? example "Make example files"
 
     ```python
-    osipy.export_bids(
-        parameter_maps=result.parameter_maps,
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        session_id="01",
-        metadata={
-            "model": "extended_tofts",
-            "aif_type": "parker",
-            "fitting_method": "lm",
-            "r2_threshold": 0.5,
-            "software": "osipy",
-            "version": osipy.__version__,
-        },
-    )
+    from pathlib import Path
+
+    import nibabel as nib
+
+    for subj in ("02", "03"):
+        Path(f"sub-{subj}/perf").mkdir(parents=True, exist_ok=True)
+        nib.save(nib.Nifti1Image(concentration, affine), f"sub-{subj}/perf/concentration.nii.gz")
     ```
 
-## Export Different Modalities
-
-### DCE-MRI
-
-!!! example "Export DCE-MRI parameter maps"
-
-    ```python
-    osipy.export_bids(
-        parameter_maps={
-            "Ktrans": ktrans_map,
-            "ve": ve_map,
-            "vp": vp_map,
-        },
-        output_dir="derivatives/osipy",
-        subject_id="01",
-    )
-    ```
-
-### DSC-MRI
-
-!!! example "Export DSC-MRI perfusion maps"
-
-    ```python
-    osipy.export_bids(
-        parameter_maps={
-            "CBV": perfusion_maps.cbv,
-            "CBF": perfusion_maps.cbf,
-            "MTT": perfusion_maps.mtt,
-        },
-        output_dir="derivatives/osipy",
-        subject_id="01",
-    )
-    ```
-
-### ASL
-
-!!! example "Export ASL CBF map with labeling metadata"
-
-    ```python
-    osipy.export_bids(
-        parameter_maps={"CBF": cbf_result.cbf_map},
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        metadata={
-            "labeling_type": "pcasl",
-            "post_labeling_delay": 1.8,
-            "labeling_duration": 1.8,
-        },
-    )
-    ```
-
-### IVIM
-
-!!! example "Export IVIM diffusion and perfusion maps"
-
-    ```python
-    osipy.export_bids(
-        parameter_maps={
-            "D": result.d_map,
-            "D_star": result.d_star_map,
-            "f": result.f_map,
-        },
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        metadata={
-            "b_values": b_values.tolist(),
-            "fitting_method": "segmented",
-        },
-    )
-    ```
-
-## Batch Export
-
-!!! example "Export results for multiple subjects"
-
-    ```python
-    subjects = ['01', '02', '03']
-
-    for subj in subjects:
-        # Load and process
-        data = osipy.load_nifti(f"sub-{subj}/perf/dce.nii.gz")
-        result = osipy.fit_model("extended_tofts", data.data, aif, time)
-
-        # Export
-        osipy.export_bids(
-            parameter_maps=result.parameter_maps,
-            output_dir="derivatives/osipy",
-            subject_id=subj,
-        )
-    ```
-
-## Create Dataset Description
-
-!!! example "Generate the required dataset_description.json"
-
-    ```python
-    import json
-
-    description = {
-        "Name": "osipy DCE-MRI Analysis",
-        "BIDSVersion": "1.8.0",
-        "DatasetType": "derivative",
-        "GeneratedBy": [
-            {
-                "Name": "osipy",
-                "Version": osipy.__version__,
-                "CodeURL": "https://github.com/OSIPI/osipy"
-            }
-        ],
-        "SourceDatasets": [
-            {
-                "DOI": "doi:xxxxx",  # If applicable
-                "URL": "path/to/source"
-            }
-        ]
+```python
+for subj in ("02", "03"):
+    data = osipy.load_nifti(f"sub-{subj}/perf/concentration.nii.gz")
+    result = osipy.fit_model("extended_tofts", data.data, aif, time)
+    maps = {
+        name: dataclasses.replace(pmap, affine=data.affine)
+        for name, pmap in result.parameter_maps.items()
     }
-
-    with open("derivatives/osipy/dataset_description.json", "w") as f:
-        json.dump(description, f, indent=2)
-    ```
+    osipy.export_bids(maps, "derivatives/osipy", subject_id=subj, session_id="01")
+```
 
 ## See Also
 

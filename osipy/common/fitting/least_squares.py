@@ -1,10 +1,10 @@
 """Levenberg-Marquardt model fitting for osipy.
 
 This module provides non-linear least squares optimization using
-xp-compatible operations. Works on any ``FittableModel`` — the fitter
+xp-compatible operations. Works on any ``FittableModel``: the fitter
 never knows about modality-specific context (time, AIF, b-values).
 
-NO scipy dependency - uses custom vectorized Levenberg-Marquardt
+NO scipy dependency: uses custom vectorized Levenberg-Marquardt
 implementation that processes all voxels in parallel via batch
 operations. Works identically on CPU (NumPy) and GPU (CuPy).
 
@@ -63,8 +63,8 @@ class LevenbergMarquardtFitter(BaseFitter):
     """Vectorized Levenberg-Marquardt fitter.
 
     Processes all voxels simultaneously using batched array operations.
-    GPU/CPU is automatic via ``xp = get_array_module()`` — no manual
-    ``use_gpu`` flag needed.
+    GPU/CPU is automatic via ``xp = get_array_module()``, without a manual
+    ``use_gpu`` flag.
 
     Supports analytical Jacobians via ``FittableModel.compute_jacobian_batch()``.
     Falls back to numerical finite differences when the model returns ``None``.
@@ -83,6 +83,10 @@ class LevenbergMarquardtFitter(BaseFitter):
 
     Examples
     --------
+    Here ``bound_model`` is a ``BaseBoundModel`` (for example
+    ``BoundDCEModel(model, t, aif)``), ``data_4d`` is the data
+    ``(x, y, z, t)`` and ``brain_mask`` is a boolean array ``(x, y, z)``.
+
     >>> from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
     >>> fitter = LevenbergMarquardtFitter(max_iterations=100)
     >>> result = fitter.fit_image(bound_model, data_4d, mask=brain_mask)
@@ -194,7 +198,7 @@ def damped_least_squares(
     # Vectorized diagonal index for damping
     diag_idx = xp.arange(n_params)
 
-    # Working-set arrays — compacted each iteration as voxels converge.
+    # Working-set arrays, compacted each iteration as voxels converge.
     # active_idx maps working-set columns back to the full batch.
     active_idx = xp.arange(n_voxels)
     act_obs = observed_batch
@@ -215,7 +219,7 @@ def damped_least_squares(
 
         newly_converged = _relative_cost_change(act_prev_cost, cost, xp) < tolerance
 
-        # Integer indices of still-active voxels — 1 sync (index count)
+        # Integer indices of still-active voxels: 1 sync (index count)
         still_active = xp.nonzero(~newly_converged)[0]
 
         # All converged? (.shape[0] is host-side metadata, no sync)
@@ -263,7 +267,6 @@ def damped_least_squares(
 
         delta_params = solve_normal_equations(jtj, jtr, xp)
 
-        # Bounds clipping
         new_params = xp.clip(act_params + delta_params, lower_bounds, upper_bounds)
 
         # Cost check for acceptance
@@ -405,7 +408,7 @@ def solve_normal_equations(
         # Transpose from (n_params, n_params, n_voxels) to
         # (n_voxels, n_params, n_params) for batched linalg.solve.
         jtj_batch = jtj.transpose((2, 0, 1))
-        # (n_voxels, n_params, 1) — batched solve requires 3-D RHS
+        # (n_voxels, n_params, 1): batched solve requires 3-D RHS
         jtr_batch = jtr.T[:, :, None]
 
         # Add small regularization to diagonal for numerical

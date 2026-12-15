@@ -54,7 +54,7 @@ def create_parameter_maps(
     -------
     dict[str, ParameterMap]
         Parameter maps including ``"r_squared"``. The attached
-        ``quality_mask`` simply marks voxels that were fit — callers are
+        ``quality_mask`` marks voxels that were fit. Callers are
         expected to filter on r² or parameter values downstream.
     """
     param_names = model.parameters
@@ -86,7 +86,6 @@ def create_parameter_maps(
             literature_reference=model.reference,
         )
 
-    # Add R-squared map
     r2_volume = np.zeros(shape, dtype=np.float64)
     r2_volume[voxel_indices[:, 0], voxel_indices[:, 1], voxel_indices[:, 2]] = r2_values
 

@@ -72,33 +72,26 @@ class SPGRConcentrationModel(BaseConcentrationModel):
         # Solving for T1(t) from signal ratio S(t)/S0:
         # Fully vectorized over the time dimension using broadcasting.
 
-        # Pre-compute E1_pre = exp(-TR/T1_pre)
         e1_pre = xp.exp(-tr / t1_pre)  # (nx, ny, nz)
 
-        # A factor from baseline
         a_factor = (1 - e1_pre * cos_a) / (1 - e1_pre + 1e-10)  # (nx, ny, nz)
 
-        # Signal ratio for all time points at once
         # signal: (nx, ny, nz, nt), s0: (nx, ny, nz)
         ratio = signal / (s0[..., xp.newaxis] + 1e-10)  # (nx, ny, nz, nt)
 
-        # Solve for E1(t) for all time points simultaneously
         # E1_t = (ratio - A) / (ratio * cos_a - A)
         numerator = ratio - a_factor[..., xp.newaxis]
         denominator = ratio * cos_a - a_factor[..., xp.newaxis]
         e1_t = numerator / (denominator + 1e-10)
 
-        # Ensure E1 is in valid range
         e1_t = xp.clip(e1_t, 1e-10, 1 - 1e-10)
 
-        # Convert E1(t) to T1(t)
         t1_t = -tr / xp.log(e1_t)  # (nx, ny, nz, nt)
 
         # Convert T1 to R1
         r1_pre = 1000 / (t1_pre + 1e-10)  # (nx, ny, nz)
         r1_t = 1000 / (t1_t + 1e-10)  # (nx, ny, nz, nt)
 
-        # Delta R1 and concentration
         delta_r1 = r1_t - r1_pre[..., xp.newaxis]
         concentration: NDArray[np.floating[Any]] = delta_r1 / relaxivity
 
@@ -128,14 +121,42 @@ class LinearConcentrationModel(BaseConcentrationModel):
         relaxivity: float,
         xp: Any,
     ) -> NDArray[np.floating[Any]]:
+        """Convert the signal to indicator concentration, linear approximation.
+
+        The concentration is ``(S - S0) / S0 * R1_pre / r1``, where
+        ``R1_pre = 1000 / t1_pre`` is the pre-contrast R1 in 1/s.
+
+        Parameters
+        ----------
+        signal : NDArray[np.floating]
+            Signal intensity, shape (nx, ny, nz, nt).
+        s0 : NDArray[np.floating]
+            Baseline (pre-contrast) signal (OSIPI: Q.MS1.010), shape
+            (nx, ny, nz).
+        t1_pre : NDArray[np.floating]
+            Pre-contrast T1 in milliseconds, shape (nx, ny, nz). Voxels
+            without a valid T1 hold NaN.
+        tr : float
+            Not used by this model.
+        cos_a : float
+            Not used by this model.
+        relaxivity : float
+            Contrast agent relaxivity (OSIPI: Q.EL1.015) in 1/(mM s).
+        xp : module
+            Array module of ``signal`` (numpy or cupy).
+
+        Returns
+        -------
+        NDArray[np.floating]
+            Indicator concentration (OSIPI: Q.IC1.001) in mM, same shape as
+            ``signal``.
+        """
         # Simplified linear approximation for small concentration changes
         # Valid when concentration is low
         # Fully vectorized over the time dimension using broadcasting.
 
-        # Signal ratio for all time points
         delta_s = (signal - s0[..., xp.newaxis]) / (s0[..., xp.newaxis] + 1e-10)
 
-        # Scale factor
         r1_pre = 1000 / (t1_pre + 1e-10)
         scale = r1_pre / relaxivity  # (nx, ny, nz)
 
@@ -196,8 +217,13 @@ def signal_to_concentration(
 
     Examples
     --------
+    Here ``dce_data`` is the signal ``(x, y, z, t)``, ``t1_map`` is a
+    ``ParameterMap`` ``(x, y, z)`` in ms and ``params`` is a
+    ``DCEAcquisitionParams``.
+
     With measured T1 map:
 
+    >>> from osipy.dce import DCEAcquisitionParams
     >>> from osipy.dce.concentration import signal_to_concentration
     >>> concentration = signal_to_concentration(
     ...     signal=dce_data,
@@ -219,7 +245,6 @@ def signal_to_concentration(
     ...     acquisition_params=params,
     ... )
     """
-    # Handle None t1_map - use assumed T1 if provided
     if t1_map is None:
         if acquisition_params.t1_assumed is None:
             msg = (
@@ -229,7 +254,6 @@ def signal_to_concentration(
             )
             raise DataValidationError(msg)
 
-        # Create uniform T1 map from assumed value
         logger.info(
             f"Using assumed uniform T1 = {acquisition_params.t1_assumed:.0f} ms "
             "(no measured T1 map provided)",
@@ -239,10 +263,8 @@ def signal_to_concentration(
             shape=signal.shape[:3],
             affine=np.eye(4),  # Only the values of this map are used.
         )
-    # Get array module for GPU/CPU agnostic computation
     xp = get_array_module(signal)
 
-    # Validate inputs
     if signal.ndim != 4:
         msg = f"Signal must be 4D, got {signal.ndim}D"
         raise DataValidationError(msg)
@@ -261,7 +283,7 @@ def signal_to_concentration(
     tr = acquisition_params.tr  # in ms
     relaxivity = acquisition_params.relaxivity  # in mM^-1 s^-1
 
-    # Get flip angle - use first if list, otherwise assume single value
+    # Use the first flip angle
     if acquisition_params.flip_angles:
         flip_angle_deg = acquisition_params.flip_angles[0]
     else:
@@ -270,7 +292,6 @@ def signal_to_concentration(
 
     flip_angle = float(xp.deg2rad(flip_angle_deg))
 
-    # Get dimensions
     nx, ny, nz, _nt = signal.shape
     baseline_frames = acquisition_params.baseline_frames
 
@@ -279,16 +300,13 @@ def signal_to_concentration(
         f"TR={tr}ms, FA={flip_angle_deg}°, r1={relaxivity}mM⁻¹s⁻¹",
     )
 
-    # Compute baseline signal (pre-contrast)
     s0 = xp.mean(signal[..., :baseline_frames], axis=-1)
 
-    # Get pre-contrast T1 (ensure same array type as signal)
+    # Pre-contrast T1, same array type as signal
     t1_pre = xp.asarray(t1_map.values)
 
-    # Handle invalid T1 values
     t1_pre = xp.where((t1_pre <= 0) | ~xp.isfinite(t1_pre), xp.nan, t1_pre)
 
-    # Pre-compute constants for SPGR equation
     cos_a = float(xp.cos(flip_angle))
 
     model = CONCENTRATION_MODELS.create(method)
@@ -302,7 +320,6 @@ def signal_to_concentration(
         xp,
     )
 
-    # Clean up invalid values
     concentration = xp.where(~xp.isfinite(concentration), 0.0, concentration)
     concentration = xp.where(concentration < 0, 0.0, concentration)
 

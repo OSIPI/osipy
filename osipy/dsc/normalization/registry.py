@@ -15,6 +15,10 @@ from osipy.dsc.normalization.base import BaseNormalizer
 NORMALIZATION_METHODS: Registry[BaseNormalizer] = Registry(
     "normalization method", BaseNormalizer
 )
+"""Registry of the normalization methods (``BaseNormalizer`` subclasses).
+
+``NORMALIZATION_METHODS.names()`` gives the registered names.
+"""
 
 __all__ = [
     "NORMALIZATION_METHODS",

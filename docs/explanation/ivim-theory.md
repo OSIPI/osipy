@@ -6,8 +6,8 @@ Intravoxel Incoherent Motion (IVIM) imaging separates tissue diffusion from micr
 
 In a single imaging voxel, water molecules move in two different ways:
 
-1. **True diffusion**: Random Brownian motion in tissue
-2. **Pseudo-diffusion**: Motion in blood within capillaries
+1. True diffusion: random Brownian motion in tissue
+2. Pseudo-diffusion: motion in blood within capillaries
 
 These create distinct signal decay patterns at different b-values.
 
@@ -15,19 +15,11 @@ These create distinct signal decay patterns at different b-values.
 
 ### Tissue Compartment
 
-Water molecules undergo **true diffusion**:
-
-- Random thermal motion
-- Constrained by cell membranes
-- Relatively slow (D ≈ 1 × 10⁻³ mm²/s)
+Water molecules undergo true diffusion: random thermal motion, constrained by cell membranes. It is relatively slow (D ≈ 1 × 10⁻³ mm²/s).
 
 ### Vascular Compartment
 
-Blood water undergoes **pseudo-diffusion**:
-
-- Flow through randomly oriented capillaries
-- Appears like fast diffusion
-- Much faster (D* ≈ 10-20 × 10⁻³ mm²/s)
+Blood water undergoes pseudo-diffusion: flow through randomly oriented capillaries, which appears like fast diffusion. It is much faster (D* ≈ 10-20 × 10⁻³ mm²/s).
 
 ![IVIM two-compartment model: slow tissue diffusion (D) and fast pseudo-diffusion (D*) in blood.](../assets/figures/ivim_compartments.png)
 
@@ -61,42 +53,25 @@ At different b-values:
 
 ### Diffusion Coefficient (D)
 
-D reflects **true tissue diffusion**:
+D reflects true tissue diffusion. It measures water mobility in tissue. Cellularity, viscosity and membrane permeability influence it. Blood flow does not affect it.
 
-- Measures water mobility in tissue
-- Influenced by cellularity, viscosity, membrane permeability
-- Not affected by blood flow
-
-**Clinical meaning**:
-
-- Low D: High cellularity (tumors), restricted diffusion (stroke)
-- High D: Low cellularity, necrosis, edema
+Clinically, a low D means high cellularity (tumors) or restricted diffusion (stroke). A high D means low cellularity, necrosis or edema.
 
 ### Pseudo-Diffusion Coefficient (D*)
 
-D* reflects **microvascular blood flow**:
+D* reflects microvascular blood flow. It is related to blood velocity and capillary geometry, is much faster than tissue diffusion, and has a large variability (10-100 × 10⁻³ mm²/s).
 
-- Related to blood velocity and capillary geometry
-- Much faster than tissue diffusion
-- Large variability (10-100 × 10⁻³ mm²/s)
-
-**Why it's "pseudo-diffusion"**:
-
-- Blood flow in randomly oriented capillaries
-- Appears as diffusion-like signal decay
-- But mechanism is flow, not thermal motion
+It is called "pseudo-diffusion" because blood flow in randomly oriented capillaries appears as a diffusion-like signal decay, but the mechanism is flow, not thermal motion.
 
 ### Perfusion Fraction (f)
 
-f represents the **vascular signal fraction**:
+f represents the vascular signal fraction:
 
 $$
 f = \frac{V_{blood}}{V_{blood} + V_{tissue}} \cdot \frac{T_{2,blood}}{T_{2,tissue}}
 $$
 
-- Approximately equals blood volume fraction
-- Weighted by T2 differences
-- Typical values: 5-30% depending on tissue
+It approximately equals the blood volume fraction, weighted by T2 differences. Typical values are 5-30%, depending on tissue.
 
 ## Mathematical Details
 
@@ -108,36 +83,29 @@ $$
 \frac{S(b)}{S_0} \approx (1-f) \cdot e^{-b \cdot D}
 $$
 
-This is why:
-
-- **ADC** (apparent diffusion coefficient) at high b ≈ D
-- But ADC at low b is contaminated by perfusion
+Thus the ADC (apparent diffusion coefficient) at high b ≈ D, but perfusion contaminates the ADC at low b.
 
 ### Segmented Fitting
 
-A practical fitting approach:
+The textbook segmented method has two steps:
 
-1. **Step 1**: Fit D from high b-values only
+1. Fit D from the high b-values only (b > 200 s/mm²):
 
-   Using b > 200 s/mm²:
-   $$
-   \ln(S/S_0) = -b \cdot D + \ln(1-f)
-   $$
+    $$
+    \ln(S/S_0) = -b \cdot D + \ln(1-f)
+    $$
 
-2. **Step 2**: Fix D, fit f and D* from low b-values
+2. Hold D constant, and fit f and D* to all b-values:
 
-   Using all b-values with D fixed:
-   $$
-   S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
-   $$
+    $$
+    S/S_0 = f \cdot e^{-b \cdot D^*} + (1-f) \cdot e^{-b \cdot D}
+    $$
+
+The `"segmented"` method of osipy is different. It uses the two segments only to compute the initial estimates. A log-linear fit of the b-values at or above `b_threshold` gives D and f, and the b-values below `b_threshold` give D*. Then the method fits all parameters to all b-values. It does not hold D constant. The `"full"` method does the same fit from different initial estimates.
 
 ### Full Fitting
 
-Simultaneously fit all three parameters:
-
-- More accurate when SNR is high
-- Requires good initial estimates
-- May have convergence issues
+The full fit estimates all three parameters simultaneously. It is more accurate when SNR is high, requires good initial estimates, and may have convergence issues.
 
 ## B-Value Selection
 
@@ -152,8 +120,7 @@ For reliable IVIM:
 | 100-200 | Transition region | 100, 150, 200 |
 | 300-800 | Pure diffusion | 400, 600, 800 |
 
-**Minimum**: 4 b-values (but limited reliability)
-**Recommended**: 8-10 b-values
+The minimum is 4 b-values (but limited reliability). 8-10 b-values are recommended.
 
 ### Why Multiple Low B-Values?
 
@@ -163,27 +130,26 @@ The perfusion effect decays rapidly:
 - At b = 100: ~37% remains
 - At b = 200: ~14% remains
 
-More low b-values → better D* estimation
+More low b-values give a better D* estimation.
 
 ## Physical Constraints
 
 ### D* > D Constraint
 
-Physically, D* must be greater than D:
+Physically, D* must be greater than D, because blood flow is faster than tissue diffusion. If D* < D, model assumptions are violated.
 
-- Blood flow is faster than tissue diffusion
-- If D* < D, model assumptions are violated
-- osipy enforces this constraint
+osipy does not constrain the fit to D* > D, and the bounds of D and D* overlap. After the fit, osipy swaps D and D* in each voxel where D > D*. It also removes each voxel where the fit gave D* ≤ D from the quality mask.
 
 ### Parameter Bounds
 
-Physiologically motivated bounds:
+These are the default bounds of the `biexponential` model:
 
-```python
-D:   [0.1, 5.0] × 10⁻³ mm²/s
-D*:  [2.0, 100.0] × 10⁻³ mm²/s
-f:   [0.0, 0.7]
-```
+| Parameter | Lower | Upper | Unit |
+|-----------|-------|-------|------|
+| D | 0.1 | 5.0 | 10⁻³ mm²/s |
+| D* | 2.0 | 100.0 | 10⁻³ mm²/s |
+| f | 0.0 | 0.7 | fraction |
+| S0 | 0 | no limit | signal unit |
 
 ## Simplified Models
 
@@ -212,45 +178,25 @@ Where the perfusion term is essentially a step function.
 
 ### Oncology
 
-IVIM parameters can indicate:
-
-- **Tumor cellularity** (low D = high cellularity)
-- **Tumor vascularity** (high f = more vessels)
-- **Treatment response** (changes in D, f)
+IVIM parameters can indicate tumor cellularity (low D = high cellularity), tumor vascularity (high f = more vessels) and treatment response (changes in D, f).
 
 ### Liver
 
-Particularly useful because:
-
-- Dual blood supply (portal + arterial)
-- High perfusion fraction
-- Non-invasive assessment of fibrosis
+IVIM is particularly useful in the liver because of the dual blood supply (portal + arterial), the high perfusion fraction, and the non-invasive assessment of fibrosis.
 
 ### Brain
 
-Challenging due to:
-
-- Low f (small blood volume)
-- White matter has very low perfusion
-- But useful for stroke, tumors
+IVIM is challenging in the brain because f is low (small blood volume) and white matter has very low perfusion. But it is useful for stroke and tumors.
 
 ## Limitations
 
 ### SNR Requirements
 
-IVIM fitting is noise-sensitive:
-
-- f and D* have high uncertainty
-- D is less sensitive to noise (estimated from high b-values only)
-- Requires multiple averages
+IVIM fitting is noise-sensitive. f and D* have high uncertainty. D is less sensitive to noise (estimated from high b-values only). Multiple averages are required.
 
 ### Motion Sensitivity
 
-DWI is motion-sensitive:
-
-- Breathing affects abdominal IVIM
-- Cardiac pulsation affects brain
-- Motion correction recommended
+DWI is motion-sensitive. Breathing affects abdominal IVIM, and cardiac pulsation affects the brain. Motion correction is recommended.
 
 ### Model Assumptions
 
@@ -275,7 +221,7 @@ Both measure perfusion without contrast:
 | Aspect | IVIM | ASL |
 |--------|------|-----|
 | Measures | f, D* | CBF directly |
-| Units | fraction, mm²/s | ml/100g/min |
+| Units | fraction, mm²/s | mL/100g/min |
 | Technique | Diffusion-weighted | Spin labeling |
 | Best for | Liver, tumors | Brain |
 

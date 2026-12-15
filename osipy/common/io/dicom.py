@@ -31,7 +31,7 @@ def apply_pixel_scaling(dcm: Any, pixel_array: Any) -> np.ndarray:
 
     Applied rules, in priority order:
 
-    1. **Philips private quantitative rescale** — when the scanner is Philips
+    1. Philips private quantitative rescale: when the scanner is Philips
        and the private tags ``(2005,100E)`` ScaleSlope and ``(2005,100D)``
        ScaleIntercept are present, return
        ``FP = (stored - ScaleIntercept) / ScaleSlope``.
@@ -39,10 +39,10 @@ def apply_pixel_scaling(dcm: Any, pixel_array: Any) -> np.ndarray:
        quantitative floating-point value intended for analysis (the standard
        RescaleSlope/Intercept are intended for display on Philips and are
        superseded here).
-    2. **Standard DICOM rescale** — otherwise (or if the Philips private
+    2. Standard DICOM rescale: otherwise (or if the Philips private
        tags are missing / invalid), apply
        ``value = stored * RescaleSlope + RescaleIntercept``.
-    3. **No-op** — if neither set of tags is applicable, return the array
+    3. No-op: if neither set of tags is applicable, return the array
        cast to float64.
 
     Never raises: malformed tags fall back to the next rule with a warning.
@@ -146,12 +146,14 @@ def build_affine_from_dicom(
     Notes
     -----
     DICOM geometry conventions:
+
     - ImageOrientationPatient[0:3]: row direction cosines (direction of increasing column)
     - ImageOrientationPatient[3:6]: column direction cosines (direction of increasing row)
     - PixelSpacing[0]: row spacing (distance between rows, in column direction)
     - PixelSpacing[1]: column spacing (distance between columns, in row direction)
 
     When transpose_slices=True (default):
+
     - Data is stored as array[col, row, slice] after transposing each DICOM slice
     - This matches the convention used by most DICOM-to-NIfTI converters
     - Affine column 0 maps to row direction (along increasing column index)

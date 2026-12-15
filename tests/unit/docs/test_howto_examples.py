@@ -1,7 +1,11 @@
-"""Run the Python examples of the how-to pages.
+"""Run the Python examples of the how-to pages and validate their YAML blocks.
 
 Each page in ``HOWTO_PAGES`` must contain one or more fenced ``python``
-blocks. The blocks of a page run in order in one fresh namespace.
+blocks. The blocks of a page run in order in one fresh namespace. Then each
+fenced ``yaml`` block of the page that is a full config (it has a
+``modality:`` line) is validated with the config model of the CLI, in the
+same process. Thus a YAML block can select a component that a Python block
+of the page registers.
 """
 
 from __future__ import annotations
@@ -10,7 +14,9 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
+from osipy.cli.config import PipelineConfig
 from osipy.common.registry import all_registries
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -25,21 +31,34 @@ HOWTO_PAGES = [
 ]
 
 _FENCE = re.compile(
-    r"^(?P<indent>[ \t]*)```python[^\n]*\n(?P<body>.*?)^(?P=indent)```[ \t]*$",
+    r"^(?P<indent>[ \t]*)```(?P<lang>\w+)[^\n]*\n(?P<body>.*?)^(?P=indent)```[ \t]*$",
     re.DOTALL | re.MULTILINE,
 )
+_MODALITY = re.compile(r"^modality:", re.MULTILINE)
 
 
-def extract_python_blocks(text: str) -> list[str]:
-    """Return the content of each fenced ``python`` block, without its indent."""
+def extract_blocks(text: str, lang: str) -> list[str]:
+    """Return the content of each fenced block of a language, without its indent."""
     blocks = []
     for match in _FENCE.finditer(text):
+        if match.group("lang") != lang:
+            continue
         indent = match.group("indent")
         lines = match.group("body").splitlines()
         blocks.append(
             "\n".join(line.removeprefix(indent) for line in lines) + "\n",
         )
     return blocks
+
+
+def extract_python_blocks(text: str) -> list[str]:
+    """Return the content of each fenced ``python`` block, without its indent."""
+    return extract_blocks(text, "python")
+
+
+def extract_config_blocks(text: str) -> list[str]:
+    """Return each fenced ``yaml`` block that is a full config of the CLI."""
+    return [block for block in extract_blocks(text, "yaml") if _MODALITY.search(block)]
 
 
 @pytest.fixture
@@ -62,6 +81,24 @@ def test_extract_python_blocks():
     assert extract_python_blocks(text) == ["a = 1\n", "c = a + 1\n"]
 
 
+def test_extract_config_blocks():
+    text = (
+        "```yaml\nb: 2\n```\n\n```python\nmodality = 1\n```\n\n"
+        "```yaml\nmodality: dce\npipeline:\n  model: tofts\n```\n\n"
+        '??? example "Indented"\n\n    ```yaml\n    modality: asl\n    ```\n'
+    )
+    assert extract_config_blocks(text) == [
+        "modality: dce\npipeline:\n  model: tofts\n",
+        "modality: asl\n",
+    ]
+
+
+def test_each_howto_page_has_a_config_block():
+    for page in HOWTO_PAGES:
+        text = (REPO_ROOT / page).read_text(encoding="utf-8")
+        assert extract_config_blocks(text), f"{page} has no YAML config block"
+
+
 @pytest.mark.parametrize("page", HOWTO_PAGES)
 @pytest.mark.usefixtures("restore_registries")
 def test_howto_examples_run(page):
@@ -78,3 +115,21 @@ def test_howto_examples_run(page):
             pytest.fail(
                 f"{page}, python block {index} raised {type(exc).__name__}: {exc}"
             )
+
+    # The YAML blocks select the components that the Python blocks registered.
+    for index, block in enumerate(extract_config_blocks(text)):
+        try:
+            PipelineConfig(**yaml.safe_load(block)).get_modality_config()
+        except Exception as exc:
+            pytest.fail(
+                f"{page}, yaml config block {index} raised {type(exc).__name__}: {exc}"
+            )
+
+
+def test_yaml_blocks_need_the_components_of_the_page():
+    """A YAML block that selects an example component is not valid without it."""
+    page = HOWTO_PAGES[0]
+    block = extract_config_blocks((REPO_ROOT / page).read_text(encoding="utf-8"))[0]
+    assert "example_" in block
+    with pytest.raises(ValueError, match="example_"):
+        PipelineConfig(**yaml.safe_load(block)).get_modality_config()

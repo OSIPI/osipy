@@ -1,7 +1,7 @@
 """Signal models for T1 mapping.
 
 Provides ``SPGRSignalModel`` (VFA) and ``LookLockerSignalModel`` as
-``BaseSignalModel`` subclasses, enabling registry-driven dispatch and
+``BaseSignalModel`` subclasses, for registry-driven dispatch and
 integration with the shared fitting infrastructure.
 
 References

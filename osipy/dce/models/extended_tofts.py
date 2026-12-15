@@ -66,32 +66,29 @@ class ExtendedToftsModel(BasePerfusionModel[ExtendedToftsParams]):
     in tissue as a function of arterial input, including a vascular
     plasma compartment.
 
-    Attributes
-    ----------
-    Ktrans : float
-        Volume transfer constant (OSIPI: Q.PH1.008), 1/min.
-    ve : float
-        Extravascular extracellular volume fraction (OSIPI: Q.PH1.001),
-        unitless fraction [0, 1].
-    vp : float
-        Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1].
+    The model parameters are the fields of ``ExtendedToftsParams``: ``Ktrans``
+    (OSIPI: Q.PH1.008), ``ve`` (OSIPI: Q.PH1.001) and ``vp``
+    (OSIPI: Q.PH1.001).
 
     Notes
     -----
     Model equation:
+
         Ct(t) = vp*Cp(t) + Ktrans * integral_0^t Cp(tau) * exp(-kep*(t-tau)) dtau
 
     where:
-        - Ct(t) is tissue concentration (OSIPI: Q.IC1.001) at time t
-        - Cp(t) is plasma concentration (AIF)
-        - vp is plasma volume fraction (OSIPI: Q.PH1.001)
-        - Ktrans is volume transfer constant (OSIPI: Q.PH1.008)
-        - kep = Ktrans/ve is the rate constant (OSIPI: Q.PH1.009)
+
+    - Ct(t) is tissue concentration (OSIPI: Q.IC1.001) at time t
+    - Cp(t) is plasma concentration (AIF)
+    - vp is plasma volume fraction (OSIPI: Q.PH1.001)
+    - Ktrans is volume transfer constant (OSIPI: Q.PH1.008)
+    - kep = Ktrans/ve is the rate constant (OSIPI: Q.PH1.009)
 
     Assumptions:
-        - Fast exchange between plasma and EES
-        - Well-mixed compartments
-        - First-order kinetics
+
+    - Fast exchange between plasma and EES
+    - Well-mixed compartments
+    - First-order kinetics
 
     References
     ----------
@@ -190,7 +187,6 @@ class ExtendedToftsModel(BasePerfusionModel[ExtendedToftsParams]):
         # Time step in minutes
         dt = float(t_min.ravel()[1] - t_min.ravel()[0]) if t_min.size > 1 else 1.0
 
-        # Impulse response
         irf = ktrans * xp.exp(-kep * t_min)
 
         ct_ees = convolve_aif(aif, irf, dt=dt)

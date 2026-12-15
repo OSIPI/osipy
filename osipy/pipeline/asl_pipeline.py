@@ -155,12 +155,17 @@ class ASLPipeline:
     """End-to-end ASL analysis pipeline.
 
     This pipeline performs:
+
     1. ASL difference computation (control - label)
     2. M0 calibration
     3. CBF quantification
 
     Examples
     --------
+    Here ``label_images`` and ``control_images`` are arrays
+    ``(x, y, z, n_pairs)``, and ``m0_image`` is an array ``(x, y, z)`` or a
+    number.
+
     >>> from osipy.asl import ASLAcquisitionParams, SinglePLDConfig
     >>> from osipy.pipeline import ASLPipeline, ASLPipelineConfig
     >>> config = ASLPipelineConfig(

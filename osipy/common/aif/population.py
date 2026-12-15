@@ -1,10 +1,10 @@
 """Population-based arterial input functions.
 
 This module implements standard population AIFs for DCE-MRI analysis,
-providing consistent reference functions when individual AIF measurement
-is not possible.
+for use when individual AIF measurement is not possible.
 
 OSIPI CAPLEX model codes:
+
 - Parker AIF: M.IC2.001
 - Georgiou AIF: M.IC2.002
 
@@ -50,6 +50,7 @@ class ParkerAIFParams:
     """Parameters for the Parker population AIF.
 
     The Parker AIF is described by:
+
         Cb(t) = A1/(σ1√(2π)) * exp(-(t-T1)²/(2σ1²))
               + A2/(σ2√(2π)) * exp(-(t-T2)²/(2σ2²))
               + α * exp(-β*t) / (1 + exp(-s(t-τ)))
@@ -83,20 +84,20 @@ class ParkerAIFParams:
 class ParkerAIF(BaseAIF):
     """Parker population AIF (OSIPI M.IC2.001).
 
-    The Parker AIF is a widely-used population-averaged arterial input
+    The Parker AIF is a population-averaged arterial input
     function derived from measurements in a cohort of cancer patients.
     It consists of two Gaussian components (bolus arrival and recirculation)
     and a modified exponential tail.
 
-    **Derivation context (Parker 2006, PMID 17036301):** the canonical
+    Derivation context (Parker 2006, PMID 17036301): the canonical
     parameters were fit from 23 abdominal cancer patients at 1.5T
     receiving gadodiamide, across 113 visits. Use with caution outside
-    that regime — 3T, brain / head-and-neck studies, or different
+    that regime. 3T, brain / head-and-neck studies, or different
     contrast agents (e.g. gadobutrol, protein-binding agents) may
     require a different population AIF (consider ``GeorgiouAIF``,
     OSIPI M.IC2.002) or a subject-specific measured AIF.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
 
     Parameters
     ----------
@@ -118,7 +119,7 @@ class ParkerAIF(BaseAIF):
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -137,14 +138,12 @@ class ParkerAIF(BaseAIF):
 
         p = self.params
 
-        # First Gaussian (bolus peak)
         gaussian1 = (
             p.a1
             / (p.sigma1 * xp.sqrt(2 * np.pi))
             * xp.exp(-((t_min - p.t1) ** 2) / (2 * p.sigma1**2))
         )
 
-        # Second Gaussian (recirculation)
         gaussian2 = (
             p.a2
             / (p.sigma2 * xp.sqrt(2 * np.pi))
@@ -204,7 +203,7 @@ class GeorgiouAIF(BaseAIF):
     individual AIF representation, useful for population-based
     corrections.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
 
     Parameters
     ----------
@@ -225,7 +224,7 @@ class GeorgiouAIF(BaseAIF):
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -239,19 +238,16 @@ class GeorgiouAIF(BaseAIF):
         """
         xp = get_array_module(t)
 
-        # Convert to minutes
         t_min = t / 60.0
 
         p = self.params
 
-        # First Gaussian
         gaussian1 = (
             p.a1
             / (p.sigma1 * xp.sqrt(2 * np.pi))
             * xp.exp(-((t_min - p.m1) ** 2) / (2 * p.sigma1**2))
         )
 
-        # Second Gaussian
         gaussian2 = (
             p.a2
             / (p.sigma2 * xp.sqrt(2 * np.pi))
@@ -275,7 +271,7 @@ class GeorgiouAIF(BaseAIF):
 class FritzHansenAIFParams:
     """Parameters for the Fritz-Hansen population AIF.
 
-    The Fritz-Hansen AIF uses a bi-exponential model commonly used
+    The Fritz-Hansen AIF uses a bi-exponential model
     for cardiac perfusion studies.
 
     Default values are from Fritz-Hansen et al. (1996).
@@ -298,7 +294,7 @@ class FritzHansenAIF(BaseAIF):
     for cardiac MRI studies. It provides a simpler representation
     suitable for myocardial perfusion analysis.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
 
     Parameters
     ----------
@@ -321,7 +317,7 @@ class FritzHansenAIF(BaseAIF):
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -335,15 +331,12 @@ class FritzHansenAIF(BaseAIF):
         """
         xp = get_array_module(t)
 
-        # Convert to minutes
         t_min = t / 60.0
 
         p = self.params
 
-        # Bi-exponential decay
         cb = p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min)
 
-        # Ensure non-negative values
         cb = xp.maximum(cb, 0.0)
 
         return ArterialInputFunction(
@@ -381,10 +374,9 @@ class WeinmannAIF(BaseAIF):
 
     The Weinmann AIF is a bi-exponential model describing the
     pharmacokinetics of Gd-DTPA after intravenous injection.
-    It is one of the earliest population AIFs and is still widely
-    used as a reference.
+    It is one of the earliest population AIFs.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
 
     Parameters
     ----------
@@ -405,7 +397,7 @@ class WeinmannAIF(BaseAIF):
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -419,15 +411,12 @@ class WeinmannAIF(BaseAIF):
         """
         xp = get_array_module(t)
 
-        # Convert to minutes
         t_min = t / 60.0
 
         p = self.params
 
-        # Bi-exponential decay scaled by dose
         cb = p.dose * (p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min))
 
-        # Ensure non-negative values
         cb = xp.maximum(cb, 0.0)
 
         return ArterialInputFunction(
@@ -443,6 +432,7 @@ class McGrathAIFParams:
     """Parameters for the McGrath preclinical population AIF.
 
     The McGrath AIF is modeled as a gamma-variate plus exponential washout:
+
         Cp(t) = A * (t/tau)^alpha * exp(-(t - tau)/tau) * H(t)
               + B * exp(-beta * t) * H(t)
 
@@ -467,7 +457,7 @@ class McGrathAIF(BaseAIF):
     A population AIF for small animal (rodent) DCE-MRI studies,
     modeled as a gamma-variate plus exponential washout.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
 
     Parameters
     ----------
@@ -487,7 +477,7 @@ class McGrathAIF(BaseAIF):
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -516,7 +506,6 @@ class McGrathAIF(BaseAIF):
             0.0,
         )
 
-        # Exponential washout
         exponential = xp.where(
             t_min > 0,
             p.a_exp * xp.exp(-p.beta * safe_t),

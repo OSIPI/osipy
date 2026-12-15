@@ -48,7 +48,6 @@ def _extract_perfusion_params(
     ``residue_batch`` has shape ``(n_timepoints, n_voxels)`` and ``dt`` is in
     seconds. Each result has shape ``(n_voxels,)``.
     """
-    # Non-negative
     residue_batch = xp.maximum(residue_batch, 0.0)
 
     cbf = xp.max(residue_batch, axis=0)

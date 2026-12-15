@@ -3,44 +3,47 @@
 ASL has three component types: the quantification method, the M0 calibration method and the difference method.
 Each component type has a registry in `osipy.asl`. This page has one section for each of them.
 
-A method is an algorithm that you can replace on the same dataset.
-A value that the acquisition fixes (labeling type, PLD, labeling duration, bolus duration) is not a method and is not an option of a method.
-Such a value is a field of `ASLAcquisitionParams` (`osipy/common/types.py`), the class that the data loaders also fill. See [Registry-driven configuration](../explanation/configuration.md#acquisition-and-method).
+This page gives only the steps that are specific to each component type.
+The file location, the options, the config, the option checks and the tests are in [Rules for every component](../contributing.md#rules-for-every-component).
+The quantification method is the example with an option and a config. The other examples have no options.
+
+The values that the acquisition fixes (labeling type, PLD, labeling duration, bolus duration) are fields of `ASLAcquisitionParams` (`osipy/common/types.py`), the class that the data loaders also fill. They are not options of a method. See [Acquisition and method](../explanation/configuration.md#acquisition-and-method).
 
 ## Add a quantification method
 
 A quantification method is a class that inherits `BaseQuantificationMethod` and is registered in the `QUANTIFICATION_METHODS` registry (`osipy/asl/quantification/registry.py`).
 The built-in methods are `single_pld` and `multi_pld`.
 
-1. Write a class that inherits `BaseQuantificationMethod`.
-   Implement `quantify()`.
-   Set the class attributes `name` and `reference`.
-   `quantify()` gets the difference image, M0, the acquisition parameters and the mask. It returns an `ASLQuantificationResult`.
-2. Give each assumed constant (for example `t1_blood`) as a keyword parameter of the constructor.
-   Read the acquisition values from the `acquisition` argument. Do not add them as options.
-3. Declare a `MethodConfig` subclass with the same option names and the same defaults.
-4. Register the class with `@QUANTIFICATION_METHODS.register("name", config=YourConfig)`.
+1. Write a class that inherits `BaseQuantificationMethod`, and implement `quantify()`.
+   `delta_m` is the difference image `(x, y, z)`. `m0` is a number or an array `(x, y, z)`. `mask` is a boolean array `(x, y, z)` or `None`.
+   The return value is an `ASLQuantificationResult` with the CBF map in mL/100g/min.
+2. Give each assumed constant (for example `t1_blood`) as an option.
+   Read the acquisition values from the `acquisition` argument (`acquisition.pld` and the labeling duration are in ms). Do not add them as options.
 
 The method in this example uses the pCASL equation and adds a correction for the efficiency of the background suppression.
+The example has one option, to keep it short. The other constants are module constants here. In a method for the package, give each of them as an option.
 
 ```python
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from osipy.asl import (
     QUANTIFICATION_METHODS,
     ASLAcquisitionParams,
     ASLQuantificationResult,
     BaseQuantificationMethod,
-    quantify_cbf,
 )
 from osipy.common.backend.array_module import get_array_module
+from osipy.common.checks import check_fraction, check_in_validator
 from osipy.common.config import MethodConfig
 from osipy.common.exceptions import DataValidationError
 from osipy.common.parameter_map import ParameterMap
-from osipy.pipeline import ASLPipeline, ASLPipelineConfig
+
+T1_BLOOD = 1.65  # s
+PARTITION_COEFFICIENT = 0.9  # mL/g
+LABELING_EFFICIENCY = 0.85
 
 
 class SuppressedPCASLConfig(MethodConfig):
@@ -48,36 +51,31 @@ class SuppressedPCASLConfig(MethodConfig):
 
     method: Literal["example_suppressed_pcasl"] = "example_suppressed_pcasl"
     suppression_efficiency: float = Field(
-        default=0.9, gt=0.0, le=1.0, description="background suppression efficiency"
-    )
-    t1_blood: float = Field(default=1650.0, gt=0.0, description="ms, T1 of blood")
-    partition_coefficient: float = Field(
-        default=0.9, gt=0.0, description="blood-brain partition coefficient (mL/g)"
-    )
-    labeling_efficiency: float = Field(
-        default=0.85, gt=0.0, le=1.0, description="labeling efficiency"
+        default=0.9, description="background suppression efficiency (between 0 and 1)"
     )
 
+    @field_validator("suppression_efficiency")
+    @classmethod
+    def validate_suppression_efficiency(cls, v: float) -> float:
+        """Validate that ``suppression_efficiency`` is between 0 and 1."""
+        return check_in_validator(check_fraction, "suppression_efficiency", v)
 
-@QUANTIFICATION_METHODS.register("example_suppressed_pcasl", config=SuppressedPCASLConfig)
+
+@QUANTIFICATION_METHODS.register(
+    "example_suppressed_pcasl", config=SuppressedPCASLConfig
+)
 class SuppressedPCASLQuantification(BaseQuantificationMethod):
     """Single-PLD pCASL quantification with a background suppression factor."""
 
     name = "example_suppressed_pcasl"
     reference = "No literature reference"
 
-    def __init__(
-        self,
-        suppression_efficiency: float = 0.9,
-        t1_blood: float = 1650.0,
-        partition_coefficient: float = 0.9,
-        labeling_efficiency: float = 0.85,
-    ) -> None:
-        self.suppression_efficiency = suppression_efficiency
-        self.t1_blood = t1_blood
-        self.partition_coefficient = partition_coefficient
-        self.labeling_efficiency = labeling_efficiency
+    def __init__(self, suppression_efficiency: float = 0.9) -> None:
+        self.suppression_efficiency = check_fraction(
+            "suppression_efficiency", suppression_efficiency
+        )
 
+    @override
     def quantify(
         self,
         delta_m: Any,
@@ -92,14 +90,13 @@ class SuppressedPCASLQuantification(BaseQuantificationMethod):
         if mask is None:
             mask = xp.ones(delta_m.shape, dtype=bool)
 
-        # The acquisition gives the timing. The method gives the constants.
+        # The acquisition gives the timing in ms.
         pld = acquisition.pld / 1000.0
         tau = acquisition.effective_labeling_duration / 1000.0
-        t1b = self.t1_blood / 1000.0
-        alpha = self.labeling_efficiency * self.suppression_efficiency
+        alpha = LABELING_EFFICIENCY * self.suppression_efficiency
 
-        cbf = (6000.0 * self.partition_coefficient * delta_m * xp.exp(pld / t1b)) / (
-            2.0 * alpha * t1b * m0 * (1.0 - xp.exp(-tau / t1b))
+        cbf = (6000.0 * PARTITION_COEFFICIENT * delta_m * xp.exp(pld / T1_BLOOD)) / (
+            2.0 * alpha * T1_BLOOD * m0 * (1.0 - xp.exp(-tau / T1_BLOOD))
         )
         cbf = xp.where(mask & xp.isfinite(cbf), cbf, 0.0)
         quality_mask = mask & (cbf > 0) & (cbf < 200)
@@ -112,47 +109,31 @@ class SuppressedPCASLQuantification(BaseQuantificationMethod):
             quality_mask=quality_mask,
         )
         return ASLQuantificationResult(cbf_map=cbf_map, quality_mask=quality_mask)
-
-
-# Make the method by name. All options have their defaults.
-method = QUANTIFICATION_METHODS.create("example_suppressed_pcasl")
-assert isinstance(method, SuppressedPCASLQuantification)
-assert method.suppression_efficiency == 0.9
-
-# Make the method from a config. The options go to the constructor.
-config = SuppressedPCASLConfig(suppression_efficiency=0.8, t1_blood=1600.0)
-method = QUANTIFICATION_METHODS.create(config)
-assert method.suppression_efficiency == 0.8
-assert method.t1_blood == 1600.0
-
-# Use the method through the public function.
-rng = np.random.default_rng(0)
-delta_m = rng.uniform(5.0, 10.0, (8, 8, 2))
-acquisition = ASLAcquisitionParams(labeling_type="pcasl", pld=1800.0)
-by_name = quantify_cbf(delta_m, 1000.0, acquisition, "example_suppressed_pcasl")
-by_config = quantify_cbf(delta_m, 1000.0, acquisition, config)
-assert by_name.cbf_map.units == "mL/100g/min"
-assert not np.allclose(by_name.cbf_map.values, by_config.cbf_map.values)
-
-# Use the method in the pipeline.
-control = np.repeat((1000.0 + delta_m)[..., np.newaxis], 4, axis=-1)
-label = np.full_like(control, 1000.0)
-pipeline = ASLPipeline(
-    ASLPipelineConfig(acquisition_params=acquisition, quantification=config)
-)
-result = pipeline.run(label, control, 1000.0)
-assert result.config.quantification == config
-assert np.allclose(result.cbf_result.cbf_map.values, by_config.cbf_map.values)
 ```
 
-In a YAML config, the method is the `pipeline.quantification` block. The acquisition values are in the `pipeline.acquisition` block:
+The check needs a difference image `(x, y, z)`, M0 as a number or an array `(x, y, z)`, and the acquisition parameters.
+For a difference signal of 8 and an M0 of 1000, the method gives a CBF of 76.7 mL/100g/min. With `suppression_efficiency=0.8`, the CBF is larger by the factor 0.9 / 0.8.
 
-```python
-import yaml
+??? example "Check the component"
 
-from osipy.cli.config import PipelineConfig
+    ```python
+    from osipy.asl import quantify_cbf
 
-text = """
+    delta_m = np.full((4, 4, 2), 8.0)
+    acquisition = ASLAcquisitionParams(
+        labeling_type="pcasl", pld=1800.0, labeling_duration=1800.0
+    )
+    by_name = quantify_cbf(delta_m, 1000.0, acquisition, "example_suppressed_pcasl")
+    by_config = quantify_cbf(
+        delta_m, 1000.0, acquisition, SuppressedPCASLConfig(suppression_efficiency=0.8)
+    )
+    assert np.allclose(by_name.cbf_map.values, 76.71, atol=0.01)
+    assert np.allclose(by_config.cbf_map.values, by_name.cbf_map.values * 0.9 / 0.8)
+    ```
+
+In a YAML config, the method is the `pipeline.quantification` block. The acquisition values are in the `pipeline.acquisition` block.
+
+```yaml
 modality: asl
 pipeline:
   acquisition:
@@ -162,14 +143,10 @@ pipeline:
   quantification:
     method: example_suppressed_pcasl
     suppression_efficiency: 0.8
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.quantification.method == "example_suppressed_pcasl"
-assert selected.quantification.suppression_efficiency == 0.8
 ```
 
-The config validation reads the registry when it runs. Thus the method is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the method. Then call `osipy.cli.config.load_config()`.
+The CLI accepts a YAML block of this page when the package imports the module of the component (rule 2 of [Rules for every component](../contributing.md#rules-for-every-component)).
+In one Python session, the block is valid as soon as the class is registered.
 
 ### Add a labeling type
 
@@ -197,68 +174,46 @@ A method with more than one free parameter (for example a multi-PLD model, or a 
 Use `MultiPLDQuantification` in `osipy/asl/quantification/multi_pld.py` as the example:
 
 - Write the signal model as a `BaseSignalModel` subclass, and a `BaseBoundModel` subclass that fixes the PLDs and the constants (see `BuxtonMultiPLDModel` and `BoundASLModel`).
-- Give the method a nested `fitter` config field, and make the fitter with `FITTERS.create()`. Do not write an optimizer.
-- Declare the field as `fitter: MethodConfig = FITTERS.choice(default=...)`. In the constructor, call `FITTERS.to_config(fitter, default=...)` with the same default. Use `MultiPLDQuantification` in `osipy/asl/quantification/multi_pld.py` as the example.
-- If the method needs one difference image for each PLD, set the class attribute `multi_pld = True`. The pipeline then keeps the PLD axis.
+- Give the method a nested `fitter` config field. [Add a fitting method](add-ivim-component.md#add-a-fitting-method) shows the field and the constructor. Do not write an optimizer.
+- If the method needs one difference image for each PLD, set the class attribute `multi_pld = True`. The pipeline then keeps the PLD axis, and `delta_m` has the shape `(x, y, z, n_plds)`.
 - Return the additional maps in the `ASLQuantificationResult` (`att_map`, `r_squared`).
+
+!!! warning "The multi-PLD results are not reliable in this version"
+
+    The fit of the built-in `multi_pld` method has known defects. Use the class as the example for the structure of a method. Do not use its CBF and ATT results as a reference for a new method.
 
 ## Add an M0 calibration method
 
 An M0 calibration method is a class that inherits `BaseM0Calibration` and is registered in the `M0_CALIBRATIONS` registry (`osipy/asl/calibration/registry.py`).
+The built-in methods are `single`, `voxelwise` and `reference_region`.
 
-1. Write a class that inherits `BaseM0Calibration`.
-   Implement `calibrate()`.
-   Set the class attributes `name` and `reference`.
-   `calibrate()` gets the difference image, the M0 image and the mask. It returns the calibrated data and the corrected M0 image.
-2. Give each option as a keyword parameter of the constructor.
-   Pass the shared options (`t1_tissue`, `tr_m0`, `te_m0`, `t2_star_tissue`) to `super().__init__()`.
+1. Write a class that inherits `BaseM0Calibration`, and implement `calibrate()`.
+   `asl_data` is the difference image, and `m0_image` is the M0 image with the same shape. `mask` is a boolean array with that shape or `None`.
+   The return value is the calibrated data (the difference image divided by M0) and the corrected M0 image.
+2. If the method has a constructor, pass the shared options (`t1_tissue`, `tr_m0`, `te_m0`, `t2_star_tissue`) to `super().__init__()`.
    `self.correct_m0()` applies the T1 recovery correction and the T2* correction with these options.
-3. Declare a `MethodConfig` subclass with the same option names and the same defaults.
-4. Register the class with `@M0_CALIBRATIONS.register("name", config=YourConfig)`.
+
+!!! warning "The pipeline does not call `calibrate()`"
+
+    In this version, `ASLPipeline` uses only `correct_m0()` of the selected method, and the quantification method divides by the corrected M0 image. Thus the selected M0 calibration method does not change the CBF of the pipeline. To apply `calibrate()`, call `apply_m0_calibration()`.
+
+The method in this example divides the difference image by the median of the corrected M0 image.
 
 ```python
-from typing import Any, Literal
+from typing import Any, override
 
-import numpy as np
-from pydantic import Field
-
-from osipy.asl import (
-    M0_CALIBRATIONS,
-    BaseM0Calibration,
-    apply_m0_calibration,
-)
+from osipy.asl import M0_CALIBRATIONS, BaseM0Calibration
 from osipy.common.backend.array_module import get_array_module
-from osipy.common.config import MethodConfig
-from osipy.pipeline import ASLPipeline, ASLPipelineConfig
 
 
-class PercentileM0Config(MethodConfig):
-    """Configuration of the percentile M0 calibration."""
+@M0_CALIBRATIONS.register("example_median_m0")
+class MedianM0Calibration(BaseM0Calibration):
+    """Divide the difference image by the median of the corrected M0."""
 
-    method: Literal["example_percentile"] = "example_percentile"
-    percentile: float = Field(
-        50.0, ge=0.0, le=100.0, description="percentile of M0 in the mask"
-    )
-    t1_tissue: float = Field(1330.0, gt=0.0, description="ms, T1 of tissue")
-    tr_m0: float = Field(6000.0, gt=0.0, description="ms, TR of the M0 scan")
-
-
-@M0_CALIBRATIONS.register("example_percentile", config=PercentileM0Config)
-class PercentileM0Calibration(BaseM0Calibration):
-    """Divide the difference image by a percentile of the corrected M0."""
-
-    name = "example_percentile"
+    name = "example_median_m0"
     reference = "No literature reference"
 
-    def __init__(
-        self,
-        percentile: float = 50.0,
-        t1_tissue: float = 1330.0,
-        tr_m0: float = 6000.0,
-    ) -> None:
-        super().__init__(t1_tissue=t1_tissue, tr_m0=tr_m0)
-        self.percentile = percentile
-
+    @override
     def calibrate(
         self, asl_data: Any, m0_image: Any, mask: Any = None
     ) -> tuple[Any, Any]:
@@ -266,110 +221,63 @@ class PercentileM0Calibration(BaseM0Calibration):
         if mask is None:
             mask = xp.ones(asl_data.shape, dtype=bool)
         m0_corrected = self.correct_m0(m0_image)
-        m0_reference = xp.percentile(m0_corrected[mask], self.percentile)
-        return asl_data / m0_reference, m0_corrected
-
-
-# Make the method by name. All options have their defaults.
-calibration = M0_CALIBRATIONS.create("example_percentile")
-assert isinstance(calibration, PercentileM0Calibration)
-assert calibration.percentile == 50.0
-
-# Make the method from a config. The options go to the constructor.
-config = PercentileM0Config(percentile=90.0, tr_m0=4000.0)
-calibration = M0_CALIBRATIONS.create(config)
-assert calibration.percentile == 90.0
-assert calibration.tr_m0 == 4000.0
-
-# Use the method through the public function.
-rng = np.random.default_rng(0)
-m0_image = rng.uniform(800.0, 1200.0, (8, 8, 2))
-delta_m = rng.uniform(5.0, 15.0, (8, 8, 2))
-by_name, m0_corrected = apply_m0_calibration(delta_m, m0_image, "example_percentile")
-by_config, _ = apply_m0_calibration(delta_m, m0_image, config)
-assert by_name.shape == delta_m.shape
-assert not np.allclose(by_name, by_config)
-
-# Use the method in the pipeline.
-control = np.repeat((m0_image + delta_m)[..., np.newaxis], 4, axis=-1)
-label = np.repeat(m0_image[..., np.newaxis], 4, axis=-1)
-result = ASLPipeline(ASLPipelineConfig(m0=config)).run(label, control, m0_image)
-assert result.config.m0 == config
-assert result.m0_map is not None
+        return asl_data / xp.median(m0_corrected[mask]), m0_corrected
 ```
 
-In a YAML config, the method is the `pipeline.m0` block:
+The check needs a difference image and an M0 image with the same shape `(x, y, z)`.
+Each voxel of the calibrated data is the difference signal divided by one value, the median of the corrected M0 image.
 
-```python
-import yaml
+??? example "Check the component"
 
-from osipy.cli.config import PipelineConfig
+    ```python
+    import numpy as np
 
-text = """
+    from osipy.asl import apply_m0_calibration
+
+    rng = np.random.default_rng(0)
+    m0_image = rng.uniform(800.0, 1200.0, (4, 4, 2))
+    delta_m = rng.uniform(5.0, 15.0, (4, 4, 2))
+    calibrated, m0_corrected = apply_m0_calibration(
+        delta_m, m0_image, "example_median_m0"
+    )
+    assert np.allclose(calibrated, delta_m / np.median(m0_corrected))
+    ```
+
+In a YAML config, the method is the `pipeline.m0` block. In the pipeline, this block selects only the T1 and T2* correction of the M0 image (see the warning above).
+
+```yaml
 modality: asl
 pipeline:
   m0:
-    method: example_percentile
-    percentile: 90.0
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.m0.method == "example_percentile"
-assert selected.m0.percentile == 90.0
+    method: example_median_m0
 ```
-
-The config validation reads the registry when it runs. Thus the method is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the method. Then call `osipy.cli.config.load_config()`.
 
 ## Add a difference method
 
 A difference method is a class that inherits `BaseDifferenceMethod` and is registered in the `DIFFERENCE_METHODS` registry (`osipy/asl/differencing/registry.py`).
+The built-in methods are `pairwise`, `surround` and `mean`.
 
-1. Write a class that inherits `BaseDifferenceMethod`.
-   Implement `compute_difference()`.
-   Set the class attributes `name` and `reference`.
-   `compute_difference()` gets the full series and the positions of the control volumes and of the label volumes on its last axis.
-   It returns one difference image (control minus label).
-2. Give each option as a keyword parameter of the constructor.
-   Declare a `MethodConfig` subclass with the same option names and the same defaults.
-   If the method has no options, omit `config`. The registry then generates an empty config.
-3. Register the class with `@DIFFERENCE_METHODS.register("name", config=YourConfig)`.
+Write a class that inherits `BaseDifferenceMethod`, and implement `compute_difference()`.
+`asl_data` is the full series `(..., n_volumes)`. `control_indices` and `label_indices` give the positions of the control volumes and of the label volumes on the last axis, in ascending order.
+The return value is one difference image `(...)` (control minus label).
+
+The method in this example is the median of the pair differences.
 
 ```python
-from typing import Any, Literal
+from typing import Any, override
 
-import numpy as np
-from pydantic import Field
-
-from osipy.asl import (
-    DIFFERENCE_METHODS,
-    BaseDifferenceMethod,
-    compute_control_label_difference,
-)
+from osipy.asl import DIFFERENCE_METHODS, BaseDifferenceMethod
 from osipy.common.backend.array_module import get_array_module
-from osipy.common.config import MethodConfig
-from osipy.common.exceptions import DataValidationError
-from osipy.pipeline import ASLPipeline, ASLPipelineConfig
 
 
-class MedianDifferenceConfig(MethodConfig):
-    """Configuration of the median pair difference."""
-
-    method: Literal["example_median"] = "example_median"
-    n_discard: int = Field(
-        0, ge=0, description="number of pairs to discard at the start"
-    )
-
-
-@DIFFERENCE_METHODS.register("example_median", config=MedianDifferenceConfig)
+@DIFFERENCE_METHODS.register("example_median")
 class MedianDifference(BaseDifferenceMethod):
     """Median of the pair differences."""
 
     name = "example_median"
     reference = "No literature reference"
 
-    def __init__(self, n_discard: int = 0) -> None:
-        self.n_discard = n_discard
-
+    @override
     def compute_difference(
         self,
         asl_data: Any,
@@ -378,59 +286,34 @@ class MedianDifference(BaseDifferenceMethod):
     ) -> Any:
         xp = get_array_module(asl_data)
         n_pairs = min(len(control_indices), len(label_indices))
-        if n_pairs <= self.n_discard:
-            msg = "No control-label pairs remain after the discard"
-            raise DataValidationError(msg)
-        controls = asl_data[..., control_indices[self.n_discard : n_pairs]]
-        labels = asl_data[..., label_indices[self.n_discard : n_pairs]]
+        controls = asl_data[..., control_indices[:n_pairs]]
+        labels = asl_data[..., label_indices[:n_pairs]]
         return xp.median(controls - labels, axis=-1)
-
-
-# Make the method by name and from a config.
-assert DIFFERENCE_METHODS.create("example_median").n_discard == 0
-config = MedianDifferenceConfig(n_discard=1)
-assert DIFFERENCE_METHODS.create(config).n_discard == 1
-
-# Use the method through the public function.
-rng = np.random.default_rng(0)
-series = rng.uniform(900.0, 1100.0, (8, 8, 2, 8))
-context = ["control", "label"] * 4
-by_name = compute_control_label_difference(series, context, "example_median")
-by_config = compute_control_label_difference(series, context, config)
-assert by_name.shape == (8, 8, 2)
-assert not np.allclose(by_name, by_config)
-
-# Use the method in the pipeline.
-pipeline = ASLPipeline(ASLPipelineConfig(difference=config))
-result = pipeline.run(series[..., 1::2], series[..., 0::2], 1000.0)
-assert result.config.difference == config
 ```
+
+The check needs a series `(x, y, z, n_volumes)` and the volume type (`control` or `label`) of each volume.
+
+??? example "Check the component"
+
+    ```python
+    import numpy as np
+
+    from osipy.asl import compute_control_label_difference
+
+    series = np.random.default_rng(0).uniform(900.0, 1100.0, (4, 4, 2, 8))
+    context = ["control", "label"] * 4
+    delta_m = compute_control_label_difference(series, context, "example_median")
+    expected = np.median(series[..., 0::2] - series[..., 1::2], axis=-1)
+    assert np.allclose(delta_m, expected)
+    ```
 
 In a YAML config, the method is the `pipeline.difference` block:
 
-```python
-import yaml
-
-from osipy.cli.config import PipelineConfig
-
-text = """
+```yaml
 modality: asl
 pipeline:
   difference:
     method: example_median
-    n_discard: 1
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.difference.method == "example_median"
-assert selected.difference.n_discard == 1
 ```
 
-The config validation reads the registry when it runs. Thus the method is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the method. Then call `osipy.cli.config.load_config()`.
-
 The pipeline uses the difference method only when the label data and the control data have more than one pair.
-
-## Tests
-
-A new component needs a registry test, a test with known ground truth, and a config test.
-The conformance test in `tests/unit/common/test_registry_conformance.py` checks each component of the three ASL registries automatically.

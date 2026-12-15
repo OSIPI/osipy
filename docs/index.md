@@ -15,17 +15,33 @@ Unified OSIPI-compliant MRI perfusion analysis.
 
 </div>
 
-!!! danger "GSoC Contributors — Read This First"
+!!! danger "GSoC Contributors: Read This First"
     **Do not open issues or pull requests before reaching out.**
     Join the [OSIPI Slack workspace](https://osipi.slack.com/) and introduce yourself in the project channel.
     Discuss your proposed contribution with a maintainer **before** writing any code or filing issues.
     Issues and PRs containing AI-generated content (ChatGPT, Copilot, etc.) will be closed without review.
-    We value quality contributions — come talk to us first so we can help you succeed.
 
-!!! warning "Dev Release (v0.1.0)"
+!!! warning "Development release"
     osipy is under active development and has **not** been validated for clinical, research, or any other use.
-    Do not use in professional imaging pipelines — testing and validation are still in progress.
+    Do not use in professional imaging pipelines. Testing and validation are still in progress.
     APIs may change between releases.
+
+## Quick Start
+
+```bash
+pip install osipy
+
+# Write a config template (or let the wizard ask for each option: osipy --help-me-pls)
+osipy --dump-defaults dce > config.yaml
+
+# For a NIfTI file of signal, first set acquisition.t1_assumed (or data.t1_map),
+# tr and flip_angles (one value: the flip angle of the dynamic series) in config.yaml
+osipy config.yaml /path/to/dce_data.nii.gz
+```
+
+Without a T1 value, the CLI fits the signal as concentration and gives no message. The CLI takes the time between frames from the JSON sidecar or the header of the NIfTI file, not from the config: see [Run from the Command Line](tutorials/getting-started.md#run-from-the-command-line).
+
+To use the Python API, see [Getting Started](tutorials/getting-started.md).
 
 <div class="grid cards" markdown>
 
@@ -45,13 +61,13 @@ Unified OSIPI-compliant MRI perfusion analysis.
 
     ---
 
-    Add a model or method with one file and one decorator. No wiring code needed.
+    Add a model or method with one file and one decorator.
 
 -   :material-speedometer:{ .lg .middle } **Fast**
 
     ---
 
-    Vectorized Levenberg-Marquardt fitting and batch processing — fast on both CPU and GPU.
+    Vectorized Levenberg-Marquardt fitting and batch processing on the CPU and the GPU.
 
 </div>
 
@@ -83,7 +99,7 @@ SVD-based deconvolution (sSVD, cSVD, oSVD, Tikhonov). Leakage correction, normal
 
 ### ASL
 
-CBF quantification for pCASL and PASL. Single and multi-PLD support, M0 calibration, arterial transit time estimation.
+CBF quantification for pCASL and PASL. M0 calibration.
 
 [Tutorial :octicons-arrow-right-24:](tutorials/asl-analysis.md)
 
@@ -100,75 +116,3 @@ Bi-exponential diffusion fitting: segmented, full, and Bayesian fitting methods 
 </div>
 
 </div>
-
-## Quick Start
-
-=== "CLI"
-
-    ```bash
-    # Interactive wizard — walks you through every option
-    osipy --help-me-pls
-
-    # Or start from a default template
-    osipy --dump-defaults dce > config.yaml
-
-    # Then run
-    osipy config.yaml /path/to/dce_data.nii.gz
-    ```
-
-=== "Python API"
-
-    ```python
-    import numpy as np
-    import osipy
-
-    # Load DCE-MRI data
-    dataset = osipy.load_nifti("dce_data.nii.gz")
-
-    # Time array (seconds)
-    time_array = np.arange(dataset.shape[-1]) * 3.5
-
-    # Population AIF
-    aif = osipy.ParkerAIF()(time_array)
-
-    # Fit Extended Tofts model
-    result = osipy.fit_model(
-        "extended_tofts",
-        concentration=dataset.data,
-        aif=aif,
-        time=time_array,
-    )
-
-    # Parameter maps
-    ktrans = result.parameter_maps["Ktrans"].values
-    ve = result.parameter_maps["ve"].values
-    vp = result.parameter_maps["vp"].values
-    ```
-
-## Installation
-
-=== "pip"
-
-    ```bash
-    pip install osipy
-    ```
-
-=== "uv"
-
-    ```bash
-    uv add osipy
-    ```
-
-=== "GPU support"
-
-    ```bash
-    pip install osipy[gpu]
-    ```
-
-=== "Development"
-
-    ```bash
-    git clone https://github.com/OSIPI/osipy.git
-    cd osipy
-    pip install -e ".[dev]"
-    ```

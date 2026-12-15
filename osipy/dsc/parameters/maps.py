@@ -90,7 +90,7 @@ def compute_perfusion_maps(
     density: float = 1.04,
     hematocrit_ratio: float = 0.73,
 ) -> DSCPerfusionMaps:
-    """Compute comprehensive perfusion parameter maps.
+    """Compute perfusion parameter maps.
 
     Computes CBV, CBF (OSIPI: Q.PH1.003), MTT (OSIPI: Q.PH1.006),
     TTP (OSIPI: Q.CD1.010), Tmax, and arterial delay Ta (OSIPI: Q.PH1.007)
@@ -142,7 +142,7 @@ def compute_perfusion_maps(
     --------
     >>> import numpy as np
     >>> from osipy.dsc.parameters import compute_perfusion_maps
-    >>> delta_r2 = np.random.rand(64, 64, 20, 60) * 10
+    >>> delta_r2 = np.random.rand(8, 8, 4, 60) * 10
     >>> aif = np.random.rand(60) * 20
     >>> time = np.linspace(0, 90, 60)
     >>> maps = compute_perfusion_maps(delta_r2, aif, time)
@@ -247,20 +247,17 @@ def compute_cbv(
     """
     xp = get_array_module(delta_r2, aif, time)
 
-    # Integrate AIF
     aif_integral = xp.trapezoid(aif, time)
 
     if aif_integral <= 0:
         msg = "AIF integral is non-positive; cannot compute CBV"
         raise DataValidationError(msg)
 
-    # Integrate tissue curves along time axis
     tissue_integral = xp.trapezoid(delta_r2, time, axis=-1)
 
     # CBV = kH × tissue_integral / aif_integral
     cbv = hematocrit_ratio * tissue_integral / aif_integral
 
-    # Ensure non-negative
     cbv = xp.maximum(cbv, 0)
 
     return cbv
@@ -273,6 +270,7 @@ def compute_mtt(
     """Compute mean transit time from CBV and CBF.
 
     Uses the central volume principle (OSIPI: Q.PH1.006):
+
         MTT = CBV / CBF
 
     Parameters
@@ -296,7 +294,6 @@ def compute_mtt(
     with ignore_fp_errors(xp):
         mtt = cbv / cbf
 
-    # Handle invalid values
     mtt = xp.nan_to_num(mtt, nan=0.0, posinf=0.0, neginf=0.0)
 
     return mtt
@@ -357,18 +354,14 @@ def _estimate_cbf_simple(
     xp = get_array_module(delta_r2, aif, mask)
     spatial_shape = delta_r2.shape[:-1]
 
-    # Peak AIF
     aif_peak = xp.max(aif)
     if aif_peak <= 0:
         return xp.zeros(spatial_shape)
 
-    # Peak tissue ΔR2*
     tissue_peak = xp.max(delta_r2, axis=-1)
 
-    # Simple CBF estimate
     cbf = tissue_peak / aif_peak
 
-    # Apply mask
     cbf = xp.where(mask, cbf, 0)
 
     return cbf
@@ -386,13 +379,10 @@ def _compute_time_to_peak(
     """
     xp = get_array_module(delta_r2, time, mask)
 
-    # Find index of maximum along time axis
     peak_indices = xp.argmax(delta_r2, axis=-1)
 
-    # Convert to time
     ttp = time[peak_indices]
 
-    # Apply mask
     ttp = xp.where(mask, ttp, 0)
 
     return ttp

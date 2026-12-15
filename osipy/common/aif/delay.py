@@ -46,7 +46,7 @@ def shift_aif(
     if xp is None:
         xp = get_array_module(aif, time)
 
-    # Scalar delay — use xp.interp directly
+    # Scalar delay: use xp.interp directly
     if isinstance(delay, (int, float)):
         shifted_time = time - delay
         return xp.interp(shifted_time, time, aif, left=0.0, right=aif[-1])
@@ -56,7 +56,7 @@ def shift_aif(
         shifted_time = time - float(delay)
         return xp.interp(shifted_time, time, aif, left=0.0, right=aif[-1])
 
-    # Array of delays (n_voxels,) — vectorized interpolation
+    # Array of delays (n_voxels,): vectorized interpolation
     # shifted_times[i, v] = time[i] - delay[v]
     shifted_times = time[:, xp.newaxis] - delay[xp.newaxis, :]  # (n_time, n_voxels)
 

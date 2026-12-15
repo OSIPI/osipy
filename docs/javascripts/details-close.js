@@ -1,10 +1,15 @@
-/* Close all <details> elements on page load and instant navigation.
-   Prevents stale open state from leaking across pages when Material's
-   instant navigation is enabled, and ensures mkdocstrings source-code
-   blocks and collapsible admonitions start closed. */
+/* Close the open <details> elements of a page on page load and on instant
+   navigation. This prevents stale open state from leaking across pages when
+   Material's instant navigation is enabled.
+
+   The Notes and References sections of the API reference stay open:
+   mkdocstrings renders them as <details open> in a ".doc" element, and
+   they hold the model equations and the citations. */
 function closeAllDetails() {
   document.querySelectorAll(".md-content details[open]").forEach(function (el) {
-    el.removeAttribute("open");
+    if (!el.closest(".doc")) {
+      el.removeAttribute("open");
+    }
   });
 }
 

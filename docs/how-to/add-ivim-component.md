@@ -3,9 +3,11 @@
 IVIM has two component types: the signal model and the fitting method.
 Each component type has a registry in `osipy.ivim`. This page has one section for each of them.
 
-A method is an algorithm that you can replace on the same dataset.
-The b-values are values that the acquisition fixes. They are not an option of a model or of a fitting method.
-The b-values come from the data, and they are an argument of `fit_ivim()` and of `IVIMPipeline.run()`. See [Registry-driven configuration](../explanation/configuration.md#acquisition-and-method).
+This page gives only the steps that are specific to each component type.
+The file location, the options, the config, the option checks and the tests are in [Rules for every component](../contributing.md#rules-for-every-component).
+The fitting method is the example with options and a config. The signal model has no options.
+
+The b-values are values that the acquisition fixes. They come from the data, and they are an argument of `fit_ivim()` and of `IVIMPipeline.run()`. They are not an option of a model or of a fitting method. See [Acquisition and method](../explanation/configuration.md#acquisition-and-method).
 
 Use the parameter names of the built-in models (`S0`, `D`, `D*`, `f`) where they apply.
 
@@ -15,45 +17,23 @@ A signal model is a class that inherits `IVIMModel` and is registered in the `IV
 The built-in models are `biexponential` and `simplified`.
 
 1. Write a class that inherits `IVIMModel`.
-   Implement `_predict()` and `get_bounds()`.
-   Set the class attributes `name`, `reference`, `parameters` and `parameter_units`.
-   Annotate `parameters` and `parameter_units` with `ClassVar`.
-   `_predict()` gets the b-values and the parameter array. It returns the signal.
-2. Use the array module `xp` for each array operation in `_predict()`. The model then runs on the CPU and on the GPU.
-3. Give each option as a keyword parameter of the constructor.
-4. Declare a `MethodConfig` subclass with the same option names and the same defaults.
-   If the model has no options, omit `config`. The registry then generates an empty config.
-5. Register the class with `@IVIM_MODELS.register("name", config=YourConfig)`.
+   Set the class attributes `parameters` and `parameter_units`, and annotate them with `ClassVar`.
+2. Implement `_predict()` and `get_bounds()`.
+   The fitter calls `_predict()` with `b_values` in s/mm^2 of shape `(n_b, 1)` and `params` of shape `(n_params, n_voxels)`. It returns the signal with the shape `(n_b, n_voxels)`.
 
-The model in this example is the bi-exponential model with an upper bound for the perfusion fraction that the user can set.
+The model in this example is the bi-exponential model with an upper bound of 0.3 for the perfusion fraction.
 
 ```python
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, override
 
 import numpy as np
-from pydantic import Field
 
-from osipy.common.config import MethodConfig
-from osipy.ivim import (
-    IVIM_MODELS,
-    IVIMModel,
-    fit_ivim,
-)
-from osipy.pipeline import IVIMPipeline, IVIMPipelineConfig
+from osipy.ivim import IVIM_MODELS, IVIMModel
 
 
-class BoundedFractionConfig(MethodConfig):
-    """Configuration of the bi-exponential model with a bound for f."""
-
-    method: Literal["example_bounded_fraction"] = "example_bounded_fraction"
-    f_max: float = Field(
-        default=0.3, gt=0.0, le=1.0, description="upper bound of the perfusion fraction"
-    )
-
-
-@IVIM_MODELS.register("example_bounded_fraction", config=BoundedFractionConfig)
+@IVIM_MODELS.register("example_bounded_fraction")
 class BoundedFractionModel(IVIMModel):
-    """Bi-exponential IVIM model with a configurable upper bound for f."""
+    """Bi-exponential IVIM model with an upper bound of 0.3 for f."""
 
     name = "IVIM bi-exponential (bounded f)"
     reference = "No literature reference"
@@ -65,72 +45,52 @@ class BoundedFractionModel(IVIMModel):
         "f": "",
     }
 
-    def __init__(self, f_max: float = 0.3) -> None:
-        self.f_max = f_max
-
-    def _predict(self, b_values: Any, params: Any, xp: Any) -> Any:
-        s0, d, d_star, f = params[0], params[1], params[2], params[3]
-        return s0 * ((1 - f) * xp.exp(-b_values * d) + f * xp.exp(-b_values * d_star))
-
+    @override
     def get_bounds(self) -> dict[str, tuple[float, float]]:
         return {
             "S0": (0.0, np.inf),
             "D": (0.1e-3, 5.0e-3),
             "D*": (2.0e-3, 100.0e-3),
-            "f": (0.0, self.f_max),
+            "f": (0.0, 0.3),
         }
 
+    def _predict(self, b_values: Any, params: Any, xp: Any) -> Any:
+        """Predict the signal from ``[S0, D, D*, f]``.
 
-# Make the model by name. All options have their defaults.
-model = IVIM_MODELS.create("example_bounded_fraction")
-assert isinstance(model, BoundedFractionModel)
-assert model.f_max == 0.3
-
-# Make the model from a config. The options go to the constructor.
-model_config = BoundedFractionConfig(f_max=0.1)
-model = IVIM_MODELS.create(model_config)
-assert model.get_bounds()["f"] == (0.0, 0.1)
-
-# Make a signal with a perfusion fraction of 0.2.
-b_values = np.array([0.0, 10.0, 20.0, 50.0, 100.0, 200.0, 400.0, 800.0])
-truth = {"S0": 1.0, "D": 1.0e-3, "D*": 15.0e-3, "f": 0.2}
-signal = np.tile(model.predict(b_values, truth), (4, 4, 1, 1))
-
-# Use the model through the public function.
-by_name = fit_ivim(signal, b_values, model="example_bounded_fraction")
-by_config = fit_ivim(signal, b_values, model=model_config)
-assert np.allclose(by_name.f_map.values, 0.2, atol=0.01)
-# With the bound of 0.1, the fit stops at the bound.
-assert np.allclose(by_config.f_map.values, 0.1, atol=1.0e-6)
-
-# Use the model in the pipeline.
-pipeline = IVIMPipeline(IVIMPipelineConfig(model=model_config))
-result = pipeline.run(signal, b_values)
-assert result.config.model == model_config
-assert np.allclose(result.fit_result.f_map.values, by_config.f_map.values)
+        ``b_values`` has the shape ``(n_b,)`` or ``(n_b, 1)``. ``params`` has
+        the shape ``(4,)`` or ``(4, n_voxels)``.
+        """
+        s0, d, d_star, f = params[0], params[1], params[2], params[3]
+        return s0 * ((1 - f) * xp.exp(-b_values * d) + f * xp.exp(-b_values * d_star))
 ```
+
+The check needs a signal `(x, y, z, n_b)` and the b-values `(n_b,)` in s/mm^2.
+The signal has a perfusion fraction of 0.2, and the fit gives it within 0.01.
+
+??? example "Check the component"
+
+    ```python
+    from osipy.ivim import fit_ivim
+
+    b_values = np.array([0.0, 10.0, 20.0, 50.0, 100.0, 200.0, 400.0, 800.0])
+    truth = {"S0": 1.0, "D": 1.0e-3, "D*": 15.0e-3, "f": 0.2}
+    signal = np.tile(BoundedFractionModel().predict(b_values, truth), (4, 4, 1, 1))
+
+    result = fit_ivim(signal, b_values, model="example_bounded_fraction")
+    assert np.allclose(result.f_map.values, 0.2, atol=0.01)
+    ```
 
 In a YAML config, the model is the `pipeline.model` block:
 
-```python
-import yaml
-
-from osipy.cli.config import PipelineConfig
-
-text = """
+```yaml
 modality: ivim
 pipeline:
   model:
     method: example_bounded_fraction
-    f_max: 0.1
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.model.method == "example_bounded_fraction"
-assert selected.model.f_max == 0.1
 ```
 
-The config validation reads the registry when it runs. Thus the model is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the model. Then call `osipy.cli.config.load_config()`.
+The CLI accepts a YAML block of this page when the package imports the module of the component (rule 2 of [Rules for every component](../contributing.md#rules-for-every-component)).
+In one Python session, the block is valid as soon as the class is registered.
 
 ### Limits of a new model
 
@@ -151,15 +111,12 @@ A fitting method is a class that inherits `BaseIVIMFittingMethod` and is registe
 The built-in methods are `segmented`, `full` and `bayesian`.
 A fitting method is not a fitter. A fitter (`lm`, `bayesian`) is a component of the `FITTERS` registry, and a fitting method has a fitter as a nested selection.
 
-1. Write a class that inherits `BaseIVIMFittingMethod`.
-   Implement `fit()`.
-   Set the class attributes `name` and `reference`.
-   `fit()` gets the signal, the b-values, the signal model, the mask and a progress callback. It returns one `ParameterMap` for each parameter, with the parameter name as the key.
-2. Give each option as a keyword parameter of the constructor.
-3. Give the method a nested `fitter` config field, and make the fitter with `FITTERS.create()`. Do not write an optimizer.
+1. Write a class that inherits `BaseIVIMFittingMethod`, and implement `fit()`.
+   `signal` has the shape `(x, y, z, n_b)`, `(x, y, n_b)` or `(n_voxels, n_b)`. `b_values` has the shape `(n_b,)`, in s/mm^2. `mask` has the spatial shape of `signal`, or is `None`.
+   The return value is one 3D `ParameterMap` for each parameter, with the parameter name as the key.
+2. Give the method a nested `fitter` config field, and make the fitter with `FITTERS.create()`. Do not write an optimizer.
    Declare the field as `fitter: MethodConfig = FITTERS.choice(default=...)`. In the constructor, call `FITTERS.to_config(fitter, default=...)` with the same default.
-4. Declare a `MethodConfig` subclass with the same option names and the same defaults.
-5. Register the class with `@IVIM_FITTING_METHODS.register("name", config=YourConfig)`.
+   A partial `fitter` block then keeps the default options of the method.
 
 Three functions in `osipy.ivim.fitting` do the steps that the built-in methods share:
 
@@ -170,18 +127,17 @@ Three functions in `osipy.ivim.fitting` do the steps that the built-in methods s
 The method in this example holds `D*` at a constant value and fits the other parameters.
 
 ```python
-from typing import Any, Literal
+from typing import Any, Literal, override
 
-import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
+from osipy.common.checks import check_in_validator, check_positive
 from osipy.common.config import MethodConfig
 from osipy.common.exceptions import DataValidationError
 from osipy.common.fitting import FITTERS, LMFitterConfig
-from osipy.ivim import IVIM_FITTING_METHODS, BaseIVIMFittingMethod, fit_ivim
+from osipy.ivim import IVIM_FITTING_METHODS, BaseIVIMFittingMethod
 from osipy.ivim.fitting import apply_ivim_quality_and_swap, prepare_fit_data
 from osipy.ivim.models.binding import BoundIVIMModel
-from osipy.pipeline import IVIMPipeline, IVIMPipelineConfig
 
 # The default fitter of the method: the LM fitter with 200 iterations.
 DEFAULT_FITTER = LMFitterConfig(max_iterations=200)
@@ -191,12 +147,16 @@ class FixedDStarConfig(MethodConfig):
     """Configuration of the fit with a constant D*."""
 
     method: Literal["example_fixed_dstar"] = "example_fixed_dstar"
-    d_star: float = Field(
-        default=10.0e-3, gt=0.0, description="mm^2/s, constant value of D*"
-    )
+    d_star: float = Field(default=10.0e-3, description="mm^2/s, constant value of D*")
     fitter: MethodConfig = FITTERS.choice(
         default=DEFAULT_FITTER, description="fitter for the signal model + parameters"
     )
+
+    @field_validator("d_star")
+    @classmethod
+    def validate_d_star(cls, v: float) -> float:
+        """Validate that ``d_star`` is above 0."""
+        return check_in_validator(check_positive, "d_star", v)
 
 
 @IVIM_FITTING_METHODS.register("example_fixed_dstar", config=FixedDStarConfig)
@@ -211,14 +171,16 @@ class FixedDStarFitting(BaseIVIMFittingMethod):
         d_star: float = 10.0e-3,
         fitter: str | MethodConfig = DEFAULT_FITTER,
     ) -> None:
-        self.d_star = d_star
+        self.d_star = check_positive("d_star", d_star)
         self.fitter = FITTERS.to_config(fitter, default=DEFAULT_FITTER)
 
     def check_model(self, model: Any) -> None:
+        """Raise ``DataValidationError`` if the model has no ``D*``."""
         if "D*" not in model.parameters:
             msg = f"example_fixed_dstar needs a model with D*, got {model.name}"
             raise DataValidationError(msg)
 
+    @override
     def fit(
         self,
         signal: Any,
@@ -238,47 +200,37 @@ class FixedDStarFitting(BaseIVIMFittingMethod):
         )
         apply_ivim_quality_and_swap(param_maps)
         return param_maps
-
-
-# Make the method by name. All options have their defaults.
-method = IVIM_FITTING_METHODS.create("example_fixed_dstar")
-assert isinstance(method, FixedDStarFitting)
-assert method.d_star == 10.0e-3
-assert method.fitter == LMFitterConfig(max_iterations=200)
-
-# Make the method from a config. The options go to the constructor.
-fitting_config = FixedDStarConfig(d_star=15.0e-3, fitter={"tolerance": 1.0e-8})
-method = IVIM_FITTING_METHODS.create(fitting_config)
-assert method.d_star == 15.0e-3
-assert method.fitter == LMFitterConfig(max_iterations=200, tolerance=1.0e-8)
-
-# Make a bi-exponential signal with D* = 15e-3 mm^2/s.
-b_values = np.array([0.0, 10.0, 20.0, 50.0, 100.0, 200.0, 400.0, 800.0])
-signal = 0.85 * np.exp(-b_values * 1.0e-3) + 0.15 * np.exp(-b_values * 15.0e-3)
-signal = np.tile(signal, (4, 4, 1, 1))
-
-# Use the method through the public function.
-by_name = fit_ivim(signal, b_values, fitting="example_fixed_dstar")
-by_config = fit_ivim(signal, b_values, fitting=fitting_config)
-assert np.allclose(by_config.f_map.values, 0.15, atol=1.0e-3)
-assert np.allclose(by_config.d_map.values, 1.0e-3, atol=1.0e-5)
-assert not np.allclose(by_name.f_map.values, by_config.f_map.values, atol=1.0e-3)
-
-# Use the method in the pipeline.
-pipeline = IVIMPipeline(IVIMPipelineConfig(fitting=fitting_config))
-result = pipeline.run(signal, b_values)
-assert result.config.fitting == fitting_config
-assert np.allclose(result.fit_result.f_map.values, by_config.f_map.values)
 ```
 
-In a YAML config, the method is the `pipeline.fitting` block:
+The check needs a signal `(x, y, z, n_b)` and the b-values `(n_b,)` in s/mm^2.
+The signal has `D*` = 15e-3 mm^2/s, `f` = 0.15 and `D` = 1e-3 mm^2/s. With `d_star=15.0e-3`, the fit gives `f` and `D`. With the default `d_star`, the fit gives a different `f`.
 
-```python
-import yaml
+??? example "Check the component"
 
-from osipy.cli.config import PipelineConfig
+    ```python
+    import numpy as np
 
-text = """
+    from osipy.ivim import fit_ivim
+
+    # A partial fitter block keeps the default options of the method.
+    fitting_config = FixedDStarConfig(d_star=15.0e-3, fitter={"tolerance": 1.0e-8})
+    method = IVIM_FITTING_METHODS.create(fitting_config)
+    assert method.fitter == LMFitterConfig(max_iterations=200, tolerance=1.0e-8)
+
+    b_values = np.array([0.0, 10.0, 20.0, 50.0, 100.0, 200.0, 400.0, 800.0])
+    signal = 0.85 * np.exp(-b_values * 1.0e-3) + 0.15 * np.exp(-b_values * 15.0e-3)
+    signal = np.tile(signal, (4, 4, 1, 1))
+
+    by_name = fit_ivim(signal, b_values, fitting="example_fixed_dstar")
+    by_config = fit_ivim(signal, b_values, fitting=fitting_config)
+    assert np.allclose(by_config.f_map.values, 0.15, atol=1.0e-3)
+    assert np.allclose(by_config.d_map.values, 1.0e-3, atol=1.0e-5)
+    assert not np.allclose(by_name.f_map.values, 0.15, atol=1.0e-3)
+    ```
+
+In a YAML config, the method is the `pipeline.fitting` block. The `fitter` block is partial, thus `max_iterations` keeps the value 200 of the method.
+
+```yaml
 modality: ivim
 pipeline:
   fitting:
@@ -287,26 +239,12 @@ pipeline:
     fitter:
       method: lm
       tolerance: 1.0e-8
-"""
-selected = PipelineConfig(**yaml.safe_load(text)).get_modality_config()
-assert selected.fitting.method == "example_fixed_dstar"
-assert selected.fitting.d_star == 0.015
-assert selected.fitting.fitter.max_iterations == 200
-assert selected.fitting.fitter.tolerance == 1.0e-8
 ```
-
-The config validation reads the registry when it runs. Thus the method is a valid selection as soon as it is registered.
-To validate a config file, import the module that registers the method. Then call `osipy.cli.config.load_config()`.
 
 ### Rules for the output and the options
 
 - `fit()` must return the maps `D` and `f`. `fit_ivim()` puts a map of zeros in the result for `D*` or `S0` if the method does not return it.
 - `fit_ivim()` and the pipeline config call `check_model()` before the fit. The default `check_model()` reads the attributes `bounds` and `initial_guess` of the method, and raises `DataValidationError` for a key that is not a parameter name of the model. If your method has these options, store them in these attributes. Override `check_model()` to add a rule, as in the example.
 - An option that holds a mapping (for example `bounds`) has the default `None` in the config and in the constructor.
-- A component that is made without a config gets no validation from the config model. Validate the options in the constructor and raise `DataValidationError`. `checked_bounds()` and `checked_initial_guess()` in `osipy/ivim/fitting/base.py`, and `check_b_threshold()` in `osipy/ivim/models/base.py`, do this for the built-in methods.
+- `checked_bounds()` and `checked_initial_guess()` in `osipy/ivim/fitting/base.py`, and `check_b_threshold()` in `osipy/ivim/models/base.py`, are the option checks of the built-in methods. Use them for the same options.
 - The fitter option `r2_threshold` does not change the quality mask. This is a known limitation of the fitters.
-
-## Tests
-
-A new component needs a registry test, a test with known ground truth, and a config test.
-The conformance test in `tests/unit/common/test_registry_conformance.py` checks each component of the two IVIM registries automatically.

@@ -193,7 +193,6 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         """
         data = dataset.data
 
-        # Handle 3D vs 4D data
         if data.ndim == 3:
             # (x, y, t) -> add z dimension
             data = data[:, :, np.newaxis, :]
@@ -208,7 +207,6 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
 
         n_timepoints = data.shape[-1]
 
-        # Get time vector
         if dataset.time_points is not None:
             time = dataset.time_points
         else:
@@ -216,7 +214,6 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
             tr = dataset.acquisition_params.tr if dataset.acquisition_params else 1.0
             time = np.arange(n_timepoints) * tr
 
-        # Create or validate ROI mask
         if roi_mask is not None:
             if roi_mask.ndim == 2:
                 roi_mask = roi_mask[:, :, np.newaxis]
@@ -224,7 +221,6 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         else:
             search_mask = np.ones(spatial_shape, dtype=bool)
 
-        # Flatten spatial dimensions for analysis
         flat_data = data.reshape(-1, n_timepoints)
 
         scores = self._score_voxels(flat_data, time, search_mask.ravel())
@@ -249,22 +245,18 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         # Compute signal characteristics for each voxel
         baseline_indices = slice(0, min(_SCORE_BASELINE_FRAMES, n_timepoints // 4))
 
-        # Baseline signal
         baseline = np.mean(flat_data[:, baseline_indices], axis=1)
         baseline = np.maximum(baseline, 1e-10)  # Avoid division by zero
 
-        # Peak enhancement
         peak_signal = np.max(flat_data, axis=1)
         enhancement_ratio = peak_signal / baseline
 
         # Time to peak (arrival time proxy)
         time_to_peak = np.argmax(flat_data, axis=1).astype(float)
 
-        # Full-width at half-maximum
         fwhm = _compute_fwhm(flat_data, time)
 
         # Score voxels based on arterial characteristics
-        # High enhancement score
         enhancement_score = np.clip(enhancement_ratio / self.min_peak_enhancement, 0, 2)
 
         # Early arrival score (lower is better)
@@ -273,13 +265,10 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         # Narrow width score (lower FWHM is better)
         width_score = np.clip(1.0 - (fwhm / self.max_fwhm), 0, 1)
 
-        # Combined score
         scores = enhancement_score * arrival_score * width_score
 
-        # Apply mask
         scores[~flat_mask] = 0
 
-        # Filter by minimum criteria
         valid_mask = (
             (enhancement_ratio >= self.min_peak_enhancement)
             & (fwhm <= self.max_fwhm)
@@ -308,7 +297,6 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         candidates with the highest scores. Raises ``AIFError`` if fewer
         than ``cluster_size`` candidates have a positive score.
         """
-        # Select top candidates
         candidate_indices = np.argsort(scores)[::-1][: self.n_candidates]
         candidate_indices = candidate_indices[scores[candidate_indices] > 0]
 
@@ -320,10 +308,8 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         candidate_mask = np.zeros(spatial_shape, dtype=bool)
         candidate_mask[np.unravel_index(candidate_indices, spatial_shape)] = True
 
-        # Label connected components using xp-compatible implementation
         labeled_array, n_clusters = _label_connected_components(candidate_mask)
 
-        # Find best cluster
         best_cluster = None
         best_cluster_score = 0
 
@@ -365,16 +351,13 @@ class MultiCriteriaAIFDetector(BaseAIFDetector):
         aif_signals = flat_data[final_indices, :]
         mean_aif = np.mean(aif_signals, axis=0)
 
-        # Apply light smoothing if requested
         if self.smoothing_sigma > 0:
             mean_aif = _smooth_aif_curve(mean_aif, self.smoothing_sigma)
 
-        # Compute quality score
         quality_score = _compute_aif_quality(
             mean_aif, time, self.min_peak_enhancement, self.max_fwhm
         )
 
-        # Build voxel index list
         coords = np.unravel_index(final_indices, final_mask.shape)
         voxel_list = [(int(x), int(y), int(z)) for x, y, z in zip(*coords, strict=True)]
 
@@ -431,6 +414,9 @@ def detect_aif(
 
     Examples
     --------
+    Here ``dataset`` is a ``PerfusionDataset`` with the signal
+    ``(x, y, z, t)`` and the time points in seconds.
+
     >>> from osipy.common.aif import MultiCriteriaAIFDetectorConfig, detect_aif
     >>> result = detect_aif(dataset)
     >>> result = detect_aif(
@@ -450,11 +436,9 @@ def _compute_fwhm(
     n_voxels, n_timepoints = data.shape
     fwhm = np.full(n_voxels, np.inf)
 
-    # Baseline
     baseline = np.mean(data[:, :_SHORT_BASELINE_FRAMES], axis=1, keepdims=True)
     data_centered = data - baseline
 
-    # Peak value and index
     peak_values = np.max(data_centered, axis=1)
     peak_indices = np.argmax(data_centered, axis=1)
 
@@ -500,7 +484,6 @@ def _compute_aif_quality(
     baseline signal. ``max_fwhm`` is the maximum full width at half maximum
     in seconds.
     """
-    # Baseline
     baseline = np.mean(aif[:_SHORT_BASELINE_FRAMES])
     baseline = max(baseline, 1e-10)
 
@@ -517,7 +500,6 @@ def _compute_aif_quality(
     else:
         fwhm = np.inf
 
-    # Score components
     enhancement_quality = min(enhancement / min_peak_enhancement, 1.0)
     width_quality = max(1.0 - fwhm / max_fwhm, 0.0) if fwhm < np.inf else 0.0
 
@@ -526,7 +508,6 @@ def _compute_aif_quality(
     snr = (peak - baseline) / max(noise_std, 1e-10)
     snr_quality = min(snr / 10, 1.0)
 
-    # Combined quality
     quality = (enhancement_quality + width_quality + snr_quality) / 3
 
     return float(np.clip(quality, 0, 1))
@@ -562,7 +543,7 @@ def _label_connected_components(
     else:
         neighbors = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
-    # Simple flood fill algorithm
+    # Flood fill algorithm
     for idx in np.ndindex(mask_np.shape):
         if mask_np[idx] and labeled[idx] == 0:
             current_label += 1
@@ -618,7 +599,6 @@ def _smooth_aif_curve(
     """
     xp = get_array_module(signal)
 
-    # Create Gaussian kernel
     # Kernel size should be at least 6*sigma to capture most of the Gaussian
     kernel_size = max(3, int(6 * sigma) | 1)  # Ensure odd
     half_size = kernel_size // 2
@@ -627,10 +607,8 @@ def _smooth_aif_curve(
     kernel = xp.exp(-0.5 * (x / sigma) ** 2)
     kernel = kernel / xp.sum(kernel)
 
-    # Pad signal for convolution
     padded = xp.pad(signal, half_size, mode="reflect")
 
-    # Convolve
     n = len(signal)
     result: NDArray[np.floating[Any]] = xp.zeros(n, dtype=signal.dtype)
     for i in range(n):

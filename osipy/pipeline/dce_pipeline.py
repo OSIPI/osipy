@@ -189,6 +189,7 @@ class DCEPipeline:
     """End-to-end DCE-MRI analysis pipeline.
 
     This pipeline performs:
+
     1. T1 mapping (if VFA/LL data provided)
     2. Signal-to-concentration conversion
     3. AIF extraction or population AIF generation
@@ -197,14 +198,23 @@ class DCEPipeline:
 
     Examples
     --------
+    Here ``dce_data`` is the signal ``(x, y, z, t)``, ``time`` is ``(t,)`` in
+    seconds and ``vfa_data`` is ``(x, y, z, n_flip)``. ``flip_angles`` holds
+    the flip angles of ``vfa_data`` in degrees. The TR is in ms. The config
+    holds the TR and the flip angle of the dynamic series.
+
     >>> from osipy.common.fitting import LMFitterConfig
+    >>> from osipy.dce import DCEAcquisitionParams
     >>> from osipy.pipeline import DCEPipeline, DCEPipelineConfig
     >>> config = DCEPipelineConfig(
     ...     model="extended_tofts",
+    ...     acquisition_params=DCEAcquisitionParams(tr=5.0, flip_angles=[15.0]),
     ...     fitter=LMFitterConfig(max_iterations=200),
     ... )
     >>> pipeline = DCEPipeline(config)
-    >>> result = pipeline.run(dce_data, time, t1_data=vfa_data)
+    >>> result = pipeline.run(
+    ...     dce_data, time, t1_data=vfa_data, flip_angles=flip_angles, tr=5.0
+    ... )
     """
 
     def __init__(self, config: DCEPipelineConfig | None = None) -> None:
@@ -258,7 +268,6 @@ class DCEPipeline:
         DCEPipelineResult
             Pipeline results.
         """
-        # Extract data array
         signal = dce_data.data if isinstance(dce_data, PerfusionDataset) else dce_data
 
         with progress_step(progress_callback, "T1 Mapping"):

@@ -1,19 +1,6 @@
 /* osipy Custom Styles */
 
-/* Color scheme variables */
-:root {
-  --md-primary-fg-color: #673ab7;
-  --md-primary-fg-color--light: #9575cd;
-  --md-primary-fg-color--dark: #512da8;
-  --md-accent-fg-color: #ffc107;
-}
-
-[data-md-color-scheme="slate"] {
-  --md-primary-fg-color: #9575cd;
-  --md-primary-fg-color--light: #b39ddb;
-  --md-primary-fg-color--dark: #7e57c2;
-  --md-accent-fg-color: #ffca28;
-}
+/* The colors come from the palette in mkdocs.yml (primary and accent). */
 
 /* Hero section styling */
 .md-typeset .hero {

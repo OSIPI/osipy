@@ -28,7 +28,6 @@ DICOM_TO_PARAM: dict[str, str] = {
 # other parameters, MetadataMapper._create_params uses its own fallback values,
 # which can differ from the values here.
 
-# Default DCE parameters
 DEFAULT_DCE_PARAMS: dict[str, Any] = {
     "tr": 5.0,  # ms - typical for fast 3D GRE
     "te": 2.0,  # ms
@@ -38,7 +37,6 @@ DEFAULT_DCE_PARAMS: dict[str, Any] = {
     "relaxivity": 4.5,  # mM^-1 s^-1 at 3T for Gd agents
 }
 
-# Default DSC parameters
 DEFAULT_DSC_PARAMS: dict[str, Any] = {
     "tr": 1500.0,  # ms - typical for EPI
     "te": 30.0,  # ms - T2* weighted
@@ -57,14 +55,12 @@ DEFAULT_ASL_PARAMS: dict[str, Any] = {
     "bs_efficiency": 0.95,  # Typical efficiency
 }
 
-# Default IVIM parameters
 DEFAULT_IVIM_PARAMS: dict[str, Any] = {
     "tr": 3000.0,  # ms
     "te": 70.0,  # ms - diffusion weighted
     "b_values": [0, 10, 20, 40, 80, 110, 140, 170, 200, 300, 400, 500, 600, 700, 800],
 }
 
-# Mapping of modality to default parameters
 _MODALITY_DEFAULTS: dict[Modality, dict[str, Any]] = {
     Modality.DCE: DEFAULT_DCE_PARAMS,
     Modality.DSC: DEFAULT_DSC_PARAMS,
@@ -88,6 +84,7 @@ def get_default_params(modality: Modality) -> dict[str, Any]:
 
     Examples
     --------
+    >>> from osipy.common.io.metadata import get_default_params
     >>> from osipy.common.types import Modality
     >>> defaults = get_default_params(Modality.ASL)
     >>> print(defaults["post_labeling_delay"])
@@ -113,6 +110,7 @@ def get_default_value(modality: Modality, param_name: str) -> Any:
 
     Examples
     --------
+    >>> from osipy.common.io.metadata.defaults import get_default_value
     >>> from osipy.common.types import Modality
     >>> pld = get_default_value(Modality.ASL, "post_labeling_delay")
     >>> print(pld)
@@ -140,7 +138,6 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-# Valid ranges for parameter validation
 PARAM_RANGES: dict[str, tuple[float, float]] = {
     "tr": (1.0, 20000.0),  # 1ms to 20s
     "te": (0.1, 500.0),  # 0.1ms to 500ms

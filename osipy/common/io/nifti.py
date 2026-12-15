@@ -59,7 +59,7 @@ def load_nifti(
         NIfTI's stem with a ``.json`` extension is loaded automatically
         when present.
     interactive : bool, default False
-        Forwarded to ``MetadataMapper`` — when True, prompts for any
+        Forwarded to ``MetadataMapper``: when True, prompts for any
         modality-required fields missing from the sidecar.
 
     Returns
@@ -81,6 +81,9 @@ def load_nifti(
 
     Examples
     --------
+    This example needs the file ``dce_data.nii.gz`` in the working
+    directory. The shape is that of the file.
+
     >>> from osipy.common.io.nifti import load_nifti
     >>> from osipy.common.types import Modality
     >>> dataset = load_nifti("dce_data.nii.gz", modality=Modality.DCE)
@@ -138,7 +141,6 @@ def load_nifti(
         sidecar = read_sidecar(sidecar_path)
         logger.info("Loaded NIfTI sidecar: %s", sidecar_path)
 
-    # Build time vector.
     time_points = None
     if data.ndim == 4:
         time_points = _time_points(data.shape[3], sidecar, img.header.get_zooms())
@@ -146,7 +148,7 @@ def load_nifti(
     if modality is None:
         modality = Modality.DCE
 
-    # Build acquisition params — explicit user override wins over sidecar.
+    # Build acquisition params: explicit user override wins over sidecar.
     if acquisition_params is None:
         if sidecar:
             from osipy.common.io.metadata.mapper import MetadataMapper
@@ -175,13 +177,14 @@ def save_nifti(
 ) -> Path:
     """Save data as a NIfTI file with proper orientation preservation.
 
-    This function ensures the affine matrix is correctly applied to
+    This function writes the affine matrix with the data, to
     preserve spatial orientation when saving parameter maps or datasets.
 
     Parameters
     ----------
     data : NDArray | ParameterMap | PerfusionDataset
         Data to save. Can be:
+
         - A numpy array (requires affine parameter)
         - A ParameterMap (uses embedded affine)
         - A PerfusionDataset (uses embedded affine)
@@ -210,24 +213,28 @@ def save_nifti(
     --------
     >>> from osipy.common.io import save_nifti
     >>> import numpy as np
-    >>> data = np.random.rand(64, 64, 20)
+    >>> data = np.random.rand(8, 8, 4)
     >>> affine = np.eye(4)
-    >>> save_nifti(data, "output.nii.gz", affine=affine)
+    >>> path = save_nifti(data, "output.nii.gz", affine=affine)
+    >>> path.name
+    'output.nii.gz'
+
+    A ``ParameterMap`` has its own affine:
 
     >>> from osipy.common.parameter_map import ParameterMap
-    >>> ktrans = ParameterMap(name="Ktrans", ...)
-    >>> save_nifti(ktrans, "Ktrans.nii.gz")  # Uses embedded affine
+    >>> ktrans = ParameterMap(
+    ...     name="Ktrans", symbol="Ktrans", units="1/min", values=data, affine=affine
+    ... )
+    >>> path = save_nifti(ktrans, "Ktrans.nii.gz")
 
     """
     from osipy.common.parameter_map import ParameterMap
 
     path = Path(path)
 
-    # Ensure .nii or .nii.gz extension
     if not str(path).endswith((".nii", ".nii.gz")):
         path = Path(str(path) + ".nii.gz")
 
-    # Extract data and affine based on input type
     if isinstance(data, ParameterMap):
         array_data = data.values
         output_affine = data.affine
@@ -244,7 +251,6 @@ def save_nifti(
         msg = f"Unsupported data type: {type(data)}"
         raise TypeError(msg)
 
-    # Validate affine
     output_affine = np.asarray(output_affine, dtype=np.float64)
     if output_affine.shape != (4, 4):
         msg = f"Affine must be 4x4, got shape {output_affine.shape}"
@@ -258,17 +264,14 @@ def save_nifti(
             "Output orientation may be incorrect."
         )
 
-    # Convert data type
     out_dtype = np.float32 if dtype is None else dtype
     array_data = np.asarray(array_data, dtype=out_dtype)
 
-    # Create NIfTI image
     nifti_img = nib.Nifti1Image(array_data, output_affine)
 
     # Set header fields for better compatibility
     nifti_img.header.set_xyzt_units("mm", "sec")
 
-    # Save
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         nib.save(nifti_img, path)

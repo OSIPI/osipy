@@ -1,11 +1,9 @@
 """Array module utilities for CPU/GPU agnostic operations.
 
-This module provides the core functions for writing CPU/GPU agnostic code
-using the array module pattern. The key function `get_array_module()` returns
-either NumPy or CuPy depending on the input array type and configuration.
-
-Supports CPU/GPU agnostic array operations using CuPy, allowing the same
-code to execute on CPU (via NumPy) or GPU (via CuPy) without modification.
+This module provides the functions for writing CPU/GPU agnostic code
+using the array module pattern. `get_array_module()` returns either NumPy
+or CuPy depending on the input array type and configuration. The same code
+then runs on CPU (via NumPy) or GPU (via CuPy) without modification.
 
 Example
 -------
@@ -94,6 +92,7 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     Notes
     -----
     This function checks:
+
     1. If the backend is forced to CPU mode → returns NumPy
     2. If CuPy is not installed → returns NumPy
     3. If any input has `__cuda_array_interface__` → returns CuPy
@@ -103,6 +102,7 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     Example
     -------
     >>> import numpy as np
+    >>> from osipy.common.backend import get_array_module
     >>> data = np.array([1, 2, 3])
     >>> xp = get_array_module(data)
     >>> xp.__name__
@@ -110,16 +110,13 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     """
     config = get_backend()
 
-    # If forced to CPU, always return NumPy
     if config.force_cpu:
         return np
 
-    # Check if CuPy is available
     cp = _get_cupy()
     if cp is None:
         return np
 
-    # Check if any array is on GPU
     for arr in arrays:
         if arr is None:
             continue
@@ -133,7 +130,6 @@ def get_array_module(*arrays: ArrayLike) -> Any:
     except TypeError:
         pass
 
-    # Default to NumPy
     return np
 
 
@@ -159,6 +155,7 @@ def to_numpy(array: ArrayLike) -> NDArray[Any]:
     Example
     -------
     >>> import numpy as np
+    >>> from osipy.common.backend import to_numpy
     >>> data = np.array([1, 2, 3])
     >>> result = to_numpy(data)
     >>> result is data  # No copy for NumPy arrays
@@ -173,7 +170,6 @@ def to_numpy(array: ArrayLike) -> NDArray[Any]:
         if cp is not None and isinstance(array, cp.ndarray):
             return cp.asnumpy(array)
 
-    # For other array-likes, convert via NumPy
     return np.asarray(array)
 
 
@@ -194,6 +190,7 @@ def to_gpu(array: ArrayLike) -> Any:
     Notes
     -----
     This function respects the global backend configuration:
+
     - If force_cpu is True, returns NumPy array
     - If CuPy is not available, returns NumPy array
     - If input is already on GPU, returns as-is (no copy)
@@ -208,24 +205,19 @@ def to_gpu(array: ArrayLike) -> Any:
     """
     config = get_backend()
 
-    # If forced to CPU, return as NumPy
     if config.force_cpu:
         return to_numpy(array)
 
-    # Check if CuPy is available
     cp = _get_cupy()
     if cp is None:
         return to_numpy(array)
 
-    # If already on GPU, return as-is
     if hasattr(array, "__cuda_array_interface__"):
         return array
 
-    # Transfer to GPU
     try:
         return cp.asarray(array)
     except Exception:
-        # Fallback to NumPy if GPU transfer fails
         return to_numpy(array)
 
 

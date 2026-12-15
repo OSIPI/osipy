@@ -166,7 +166,6 @@ class BSWCorrector(BaseLeakageCorrector):
         """
         xp = get_array_module(delta_r2, aif)
 
-        # Get spatial shape
         spatial_shape = delta_r2.shape[:-1]
         n_timepoints = delta_r2.shape[-1]
 
@@ -174,26 +173,21 @@ class BSWCorrector(BaseLeakageCorrector):
             msg = f"AIF length ({len(aif)}) != time points ({n_timepoints})"
             raise DataValidationError(msg)
 
-        # Create mask if not provided
         if mask is None:
             mask = xp.ones(spatial_shape, dtype=bool)
 
         # Identify reference tissue (non-enhancing normal brain)
         reference_curve = _compute_reference_curve(delta_r2, mask, reference_mask)
 
-        # Build design matrix for linear regression
         # Model: ΔR2*(t) = K1·Ca(t) + K2·∫Ca(τ)dτ + ref_contribution
         dt = time[1] - time[0] if len(time) > 1 else 1.0
 
-        # Cumulative integral of AIF
         aif_integral = xp.cumsum(aif) * dt
 
-        # Prepare design matrix
         # Column 0: AIF (T1 leakage term)
         # Column 1: AIF integral (T2* leakage term)
         X = xp.column_stack([aif, aif_integral])
 
-        # Flatten spatial dimensions
         flat_delta_r2 = delta_r2.reshape(-1, n_timepoints)
         flat_mask = mask.ravel()
 
@@ -201,7 +195,7 @@ class BSWCorrector(BaseLeakageCorrector):
 
         # Vectorized least-squares fitting across all masked voxels
         X_fit = X[fit_slice, :]  # (n_fit, 2)
-        # Y: (n_masked_voxels, n_fit_timepoints) — observed minus reference
+        # Y: (n_masked_voxels, n_fit_timepoints), observed minus reference
         Y = (
             flat_delta_r2[flat_mask][:, fit_slice]
             - reference_curve[fit_slice][xp.newaxis, :]
@@ -212,7 +206,7 @@ class BSWCorrector(BaseLeakageCorrector):
         try:
             XtX_inv = xp.linalg.inv(X_fit.T @ X_fit)  # (2, 2)
         except xp.linalg.LinAlgError:
-            # Singular matrix — fall back to uncorrected data for masked voxels
+            # Singular matrix: fall back to uncorrected data for masked voxels
             corrected_delta_r2 = xp.copy(delta_r2)
             corrected_delta_r2[~mask] = 0
             return LeakageCorrectionResult(
@@ -228,20 +222,17 @@ class BSWCorrector(BaseLeakageCorrector):
         k1_masked = coeffs_all[0, :]
         k2_masked = coeffs_all[1, :]
 
-        # Zero out based on correction settings
         if not self.use_t1_correction:
             k1_masked = xp.zeros_like(k1_masked)
         if not self.use_t2_correction:
             k2_masked = xp.zeros_like(k2_masked)
 
-        # Compute corrected curves for all masked voxels at once
         leakage = (
             k1_masked[:, xp.newaxis] * aif[xp.newaxis, :]
             + k2_masked[:, xp.newaxis] * aif_integral[xp.newaxis, :]
         )
         corrected_masked = flat_delta_r2[flat_mask] - leakage
 
-        # Scatter results back into output arrays
         corrected_flat = xp.zeros_like(flat_delta_r2)
         corrected_flat[flat_mask] = corrected_masked
 
@@ -391,7 +382,7 @@ def correct_leakage(
     --------
     >>> import numpy as np
     >>> from osipy.dsc.leakage import correct_leakage
-    >>> delta_r2 = np.random.rand(64, 64, 20, 60) * 10
+    >>> delta_r2 = np.random.rand(8, 8, 4, 60) * 10
     >>> aif = np.random.rand(60) * 5
     >>> time = np.linspace(0, 90, 60)
     >>> result = correct_leakage(delta_r2, aif, time)
@@ -452,14 +443,12 @@ def _compute_reference_curve(
         peak = xp.max(delta_r2, axis=-1)
         enhancement = peak - baseline
 
-        # Find low enhancement voxels (likely normal tissue)
         enhancement_threshold = xp.percentile(enhancement[mask], 25)
         ref_mask = (enhancement < enhancement_threshold) & mask
 
         if xp.sum(ref_mask) < 100:
             ref_mask = mask
 
-    # Average reference curve
     flat_delta_r2 = delta_r2.reshape(-1, n_timepoints)
     flat_ref_mask = ref_mask.ravel()
 

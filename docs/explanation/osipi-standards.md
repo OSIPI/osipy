@@ -1,6 +1,6 @@
 # OSIPI Standards Compliance
 
-osipy aligns with the Open Science Initiative for Perfusion Imaging (OSIPI) standards for parameter naming, units, and validation.
+osipy follows the Open Science Initiative for Perfusion Imaging (OSIPI) standards for parameter naming, units, and validation.
 
 ## What is OSIPI?
 
@@ -13,43 +13,32 @@ osipy aligns with the Open Science Initiative for Perfusion Imaging (OSIPI) stan
 
 ## OSIPI Task Forces
 
-OSIPI is organized into task forces focusing on different aspects:
+OSIPI does its work in task forces. The [OSIPI task force page](https://osipi.github.io/taskforces/) gives the full list. These task forces are related to osipy:
 
-| Task Force | Focus | osipy Relevance |
-|------------|-------|-----------------|
-| TF 1.1 | ASL lexicon | Parameter naming |
-| TF 1.2 | DSC/DCE lexicon | Parameter naming |
-| TF 2.1 | DCE software inventory | Validated against |
-| TF 2.3 | ASL software inventory | Validated against |
-| TF 2.4 | IVIM/DWI software | Validated against |
-| TF 4.1 | DCE DRO | Validation data |
-| TF 6.1 | ASL DRO | Validation data |
+| Task Force | Focus (from the OSIPI page) |
+|------------|-----------------------------|
+| TF2.3 | DSC/DCE code contributions: a tested collection of open-source Python functions |
+| TF2.6 | OSIPI Python package |
+| TF4.1 | ASL Lexicon |
+| TF4.2 | DSC/DCE Lexicon (CAPLEX) |
+| TF6.2 | DSC/DCE challenges |
+
+osipy takes its names and units from the two lexicons. Its tests use reference data from the DCE-DSC-MRI CodeCollection (see [OSIPI CodeCollection Compliance](#osipi-codecollection-compliance)).
 
 ## CAPLEX Naming Convention
 
 ### What is CAPLEX?
 
-CAPLEX (Contrast Agent based Perfusion Lexicon) standardizes parameter names:
-
-!!! example "CAPLEX parameter naming in osipy"
-
-    ```python
-    # osipy uses CAPLEX names
-    result = osipy.fit_model("extended_tofts", ...)
-
-    # Standard names:
-    ktrans = result.parameter_maps["Ktrans"]  # Not "Ktr", "k_trans", "ktrans"
-    ve = result.parameter_maps["ve"]          # Not "EES", "v_e", "Ve"
-    vp = result.parameter_maps["vp"]          # Not "plasma_fraction", "v_p"
-    ```
+CAPLEX (Contrast Agent based Perfusion Lexicon) standardizes parameter names.
+osipy uses the CAPLEX names as the keys of `parameter_maps`, for example `result.parameter_maps["Ktrans"]`.
 
 ### Standard Parameters
 
 | CAPLEX Name | Description | Units |
 |-------------|-------------|-------|
 | Ktrans | Volume transfer constant | min⁻¹ |
-| ve | EES volume fraction | fraction [0, 1] (CAPLEX: mL/100mL; numerically 100×) |
-| vp | Plasma volume fraction | fraction [0, 1] (CAPLEX: mL/100mL; numerically 100×) |
+| ve | EES volume fraction | fraction, 0 to 1 |
+| vp | Plasma volume fraction | fraction, 0 to 1 |
 | kep | Rate constant (EES to plasma) | min⁻¹ |
 | Fp | Plasma flow | mL/min/100mL |
 | PS | Permeability-surface area | mL/min/100mL |
@@ -57,95 +46,78 @@ CAPLEX (Contrast Agent based Perfusion Lexicon) standardizes parameter names:
 | CBF | Cerebral blood flow | mL/100g/min |
 | MTT | Mean transit time | s |
 
+CAPLEX gives ve and vp in mL/100mL. osipy gives them as fractions. Multiply an osipy value by 100 to get mL/100mL.
+
 ### osipy Parameter Classes
 
-!!! example "Create a ParameterMap with OSIPI-compliant metadata"
-
-    ```python
-    from osipy.common.parameter_map import ParameterMap
-
-    # ParameterMap includes OSIPI-compliant metadata
-    ktrans_map = ParameterMap(
-        name="Ktrans",          # CAPLEX name
-        symbol="Ktrans",        # ASCII symbol
-        units="1/min",          # Standard units
-        values=ktrans_array,
-        affine=np.eye(4),       # NIfTI affine
-        quality_mask=quality_mask,
-    )
-    ```
+Each map is a `ParameterMap` with `name`, `symbol`, `units`, `values`, `affine` and `quality_mask`. See the [`parameter_map` reference](../reference/common/parameter_map.md).
 
 ## Digital Reference Objects (DROs)
 
 ### What are DROs?
 
-DROs are synthetic datasets with known ground truth parameters:
-
-- Generated from mathematical models
-- Include realistic noise and artifacts
-- Enable quantitative validation
+DROs are synthetic datasets with known ground truth parameters.
+They are generated from mathematical models, and include realistic noise and artifacts.
+A comparison with the ground truth gives a quantitative validation.
 
 ### OSIPI DCE DRO
 
-osipy is validated against the [OSIPI DCE-MRI DRO](https://osf.io/u7a6f/):
+osipy is validated against the [OSIPI DCE-MRI DRO](https://osf.io/u7a6f/).
+To compare your maps with a DRO, see [How to Validate Against a DRO](../how-to/validate-against-dro.md).
 
-!!! example "Validate osipy against OSIPI DCE DRO"
+### Validation Reports
 
-    ```python
-    # Validation workflow
-    from osipy.common.validation import load_dro, validate_against_dro
+`validate_against_dro` compares each computed map with the reference map, voxel by voxel. A voxel is within tolerance if its absolute error or its relative error is within the tolerance of the parameter. The `ValidationReport` holds these results:
 
-    # Load DRO ground truth parameters
-    dro_data = load_dro("path/to/dro/")
-    # dro_data.parameters contains ground truth: {"Ktrans": ..., "ve": ..., "vp": ...}
-
-    # Fit with osipy (concentration, aif, time come from your imaging data)
-    result = osipy.fit_model("extended_tofts", concentration, aif, time)
-
-    # Compare computed maps to DRO ground truth
-    validation = validate_against_dro(
-        computed=result.parameter_maps,
-        reference=dro_data,
-    )
-
-    print(validation.summary())
-    ```
-
-### Validation Metrics
-
-osipy reports standard validation metrics:
-
-| Metric | Description |
+| Result | Description |
 |--------|-------------|
-| Bias | Mean(estimated - true) |
-| RMSE | Root mean squared error |
-| CCC | Concordance correlation coefficient |
-| %CV | Coefficient of variation |
+| `absolute_errors`, `relative_errors` | Error of each voxel, for each parameter |
+| `within_tolerance` | Boolean array for each parameter |
+| `pass_rate` | Fraction of voxels within tolerance, for each parameter |
+| `overall_pass` | True if the pass rate of each parameter is 0.95 or more |
+| `get_statistics(name)` | Mean, standard deviation and maximum of the absolute and relative errors |
+| `to_dict()`, `to_json(path)` | The report as a dictionary or as JSON, for records and for CI |
+
+For a fit of synthetic Extended Tofts data, `print(report.summary())` gives:
+
+```text
+Validation Report: synthetic
+Overall: PASS
+
+Parameter Results:
+  Ktrans: 100.0% within tolerance [PASS]
+  ve: 100.0% within tolerance [PASS]
+  vp: 100.0% within tolerance [PASS]
+```
+
+For the same fit, `report.get_statistics("Ktrans")` gives:
+
+```json
+{
+  "mean_absolute_error": 0.0005023505617207484,
+  "std_absolute_error": 0.00042136615418830265,
+  "max_absolute_error": 0.0014593631310358957,
+  "mean_relative_error": 0.002842034423751364,
+  "std_relative_error": 0.0019413166489291999,
+  "max_relative_error": 0.007495113273791109
+}
+```
 
 ## Unit Conventions
 
 ### Time Units
 
-OSIPI specifies time units for each context:
+These time units are conventions of osipy:
 
 | Context | Unit | Example |
 |---------|------|---------|
 | Time arrays (all modalities) | seconds | `time = np.linspace(0, 300, 60)` |
 | DCE models (internal) | minutes | Ktrans in min⁻¹ |
+| Arterial delay (`fit_delay=True`) | seconds | `result.parameter_maps["delay"]` |
 | ASL (PLD, τ, T1) | milliseconds | `pld=1800.0`, `labeling_duration=1800.0` |
 | DSC (TE, TR in params) | milliseconds | `te=30.0`, `tr=1500.0` |
 
-osipy handles conversions automatically:
-
-!!! example "Automatic time unit conversion"
-
-    ```python
-    # User provides seconds
-    result = osipy.fit_model("extended_tofts", conc, aif, time_in_seconds)
-
-    # Ktrans is returned in min⁻¹ (OSIPI standard)
-    print(f"Ktrans: {result.parameter_maps['Ktrans'].values.mean():.4f} min⁻¹")
-    ```
+osipy converts between these units. You give the time in seconds, and `fit_model` returns Ktrans in min⁻¹ (the CAPLEX unit).
 
 ### Concentration Units
 
@@ -157,84 +129,58 @@ osipy handles conversions automatically:
 
 ## Quality Control Standards
 
-### R² Threshold
+### Quality Mask and R²
 
-osipy uses R² = 0.5 as the default quality threshold:
+In DCE, `quality_mask` marks the voxels that osipy fitted. It is not an R² filter. In DSC, ASL and IVIM, the mask also removes voxels with values out of range (for example a CBF that is not positive, or D* not larger than D). No modality applies an R² limit. The R² of each voxel is in `r_squared_map` of a DCE fit result (`r_squared` in the ASL and IVIM results). To keep only the reliable voxels, apply the two conditions, for example `result.quality_mask & (result.r_squared_map >= 0.5)`. A usual R² limit is 0.5.
 
-!!! example "R-squared quality threshold"
-
-    ```python
-    # Voxels with R² < 0.5 are flagged in quality mask
-    quality_mask = r_squared >= 0.5
-    ```
-
-This follows OSIPI recommendations for excluding unreliable fits.
-
-### Quality Mask Convention
-
-!!! example "Filter parameters using quality mask"
-
-    ```python
-    # quality_mask values:
-    # > 0: Valid fit, reliable parameter
-    # = 0: Failed fit, parameter should not be used
-
-    # Always filter with quality mask
-    valid_ktrans = ktrans[quality_mask > 0]
-    ```
+Voxels that osipy did not fit hold NaN or 0. Always apply the mask before you compute statistics of a parameter map.
 
 ## BIDS Compliance
 
 ### BIDS Derivatives
 
-osipy outputs follow [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html):
+`export_bids` writes the parameter maps in a [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html) layout: one NIfTI file for each map and one JSON sidecar for all maps.
+It does not write a quality mask file or an R² file.
+For the call and the folder layout, see [How to Export BIDS Results](../how-to/export-bids.md).
 
-!!! example "BIDS derivatives directory structure"
+### Sidecar JSON
 
-    ```text
-    derivatives/osipy/
-    ├── dataset_description.json
-    └── sub-01/
-        └── ses-01/
-            └── perf/
-                ├── sub-01_ses-01_desc-Ktrans_parameter.nii.gz
-                ├── sub-01_ses-01_desc-ve_parameter.nii.gz
-                ├── sub-01_ses-01_desc-qualitymask_mask.nii.gz
-                └── sub-01_ses-01_desc-dce_provenance.json
-    ```
+The sidecar holds the software version, the time of the export, and the units, model, fitting method, reference and statistics of each map. This sidecar is from a Standard Tofts fit, and shows one of its maps:
 
-### Provenance JSON
-
-!!! example "Provenance JSON metadata format"
-
-    ```json
-    {
-      "software": "osipy",
-      "version": "0.1.0",
-      "model": "extended_tofts",
-      "aif_type": "parker",
-      "parameters": {
-        "r2_threshold": 0.5,
-        "relaxivity": 4.5
-      },
-      "timestamp": "2024-01-15T10:30:00Z"
+```json
+{
+  "Description": "Perfusion parameter maps from osipy analysis",
+  "GeneratedBy": {
+    "Name": "osipy",
+    "Version": "0.1.4"
+  },
+  "Timestamp": "2026-12-14T09:44:34.308268+00:00",
+  "Parameters": {
+    "Ktrans": {
+      "Units": "1/min",
+      "Model": "Standard Tofts",
+      "FittingMethod": "levenberg_marquardt",
+      "Reference": "Tofts PS, Kermode AG (1991). Magn Reson Med 17(2):357-367.",
+      "ValidFraction": 1.0,
+      "Statistics": {
+        "mean": 0.1836557155150732,
+        "std": 0.0772595888376933,
+        "min": 0.05068462504017362,
+        "max": 0.2993024839472752,
+        "median": 0.20654334984566064
+      }
     }
-    ```
+  }
+}
+```
+
+The sidecar does not hold the options of the analysis, for example the AIF or the fitter settings. To record them, give a dictionary in the `metadata` argument. `export_bids` adds its keys to the sidecar.
 
 ## Interoperability
 
-### Compatible with OSIPI Software
-
-Results from osipy can be compared with:
-
-- ROCKETSHIP (MATLAB)
-- TOPPCAT (Python)
-- NordicICE (commercial)
-- Olea Sphere (commercial)
-
 ### Data Exchange
 
-Standard file formats ensure interoperability:
+osipy exchanges data in standard file formats:
 
 | Format | Use |
 |--------|-----|
@@ -262,44 +208,6 @@ Validation uses OSIPI-agreed tolerances per parameter:
 
 These tolerances are defined in `osipy.common.validation.comparison.DEFAULT_TOLERANCES`.
 
-## Validation Reports
-
-`validate_against_dro()` returns a `ValidationReport` dataclass with comparison metrics:
-
-!!! example "Inspect validation report results"
-
-    ```python
-    from osipy.common.validation import validate_against_dro
-
-    # Compare computed results against DRO ground truth
-    report = validate_against_dro(
-        computed=result.parameter_maps,
-        reference=dro_data,
-    )
-
-    # Inspect results
-    print(f"Overall pass: {report.overall_pass}")
-    for param, rate in report.pass_rate.items():
-        print(f"  {param} pass rate: {rate:.1%}")
-    ```
-
-### Export as JSON
-
-`ValidationReport` supports structured export for CI/CD integration and record-keeping:
-
-!!! example "Export validation report to JSON"
-
-    ```python
-    # As a dictionary
-    report_dict = report.to_dict()
-
-    # As a JSON string
-    json_str = report.to_json()
-
-    # Write directly to file
-    report.to_json("validation_report.json")
-    ```
-
 ## OSIPI Resources
 
 ### Useful Links
@@ -307,26 +215,22 @@ These tolerances are defined in `osipy.common.validation.comparison.DEFAULT_TOLE
 - [OSIPI Website](https://osipi.ismrm.org/)
 - [CAPLEX Lexicon](https://osipi.github.io/OSIPI_CAPLEX/)
 - [DCE-MRI DRO (OSF)](https://osf.io/u7a6f/)
-- ASL DRO (OSF) — link pending verification
+- ASL DRO (OSF): link pending verification
 - [OSIPI GitHub](https://github.com/OSIPI)
 
-### Task Force Reports
+### OSIPI Publications
 
-- [TF 1.2: DCE/DSC Lexicon (Dickie et al.)](https://doi.org/10.1002/mrm.29840)
-- [TF 2.1: DCE Software Inventory (van Houdt et al.)](https://doi.org/10.1002/mrm.29826)
-- [TF 4.1: DCE DRO Description (Shalom et al.)](https://doi.org/10.1002/mrm.29909)
+- Dickie BR et al. "A community-endorsed open-source lexicon for contrast agent-based perfusion MRI: A consensus guidelines report from the ISMRM Open Science Initiative for Perfusion Imaging (OSIPI)." *Magn Reson Med* 2024;91(5):1761-1773. [doi:10.1002/mrm.29840](https://doi.org/10.1002/mrm.29840)
+- van Houdt PJ et al. "Contrast-agent-based perfusion MRI code repository and testing framework: ISMRM Open Science Initiative for Perfusion Imaging (OSIPI)." *Magn Reson Med* 2024;91(5):1774-1786. [doi:10.1002/mrm.29826](https://doi.org/10.1002/mrm.29826)
+- Shalom ES et al. "The ISMRM Open Science Initiative for Perfusion Imaging (OSIPI): Results from the OSIPI-Dynamic Contrast-Enhanced challenge." *Magn Reson Med* 2024;91(5):1803-1821. [doi:10.1002/mrm.29909](https://doi.org/10.1002/mrm.29909)
 
 ## Contributing to OSIPI
 
-osipy contributes to the OSIPI ecosystem through:
-
-1. **Code contributions**: Sharing implementations
-2. **Validation data**: Testing against DROs
-3. **Documentation**: Standards compliance docs
-4. **Benchmarks**: Performance comparisons
+osipy contributes to OSIPI with shared implementations, tests against DROs, documentation of the standards compliance, and performance comparisons.
 
 ## See Also
 
 - [Architecture Overview](architecture.md)
 - [DCE-MRI Tutorial](../tutorials/dce-analysis.md)
 - [How to Export BIDS Results](../how-to/export-bids.md)
+- [How to Validate Against a DRO](../how-to/validate-against-dro.md)

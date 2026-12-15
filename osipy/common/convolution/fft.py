@@ -59,7 +59,7 @@ def convolve_aif(
 
     Notes
     -----
-    Uses FFT-based convolution which is O(n log n) and highly
+    Uses FFT-based convolution which is O(n log n) and
     parallelizable on GPU. The result is truncated to the same length
     as the input (causal convolution).
     """

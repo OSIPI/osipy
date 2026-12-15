@@ -1,25 +1,30 @@
 # Registry-Driven Configuration
 
-osipy's YAML/CLI configuration is **generated from the component registries**.
-Each pipeline-component selection — the DCE pharmacokinetic model, the DSC
-deconvolution method, the ASL M0 calibration, the IVIM fitting method, and so
-on — is a nested, validated block whose options and parameters come directly
-from what is registered.
+osipy's YAML/CLI configuration is generated from the component registries.
+Each pipeline-component selection (for example the DCE pharmacokinetic model,
+the DSC deconvolution method, the ASL M0 calibration or the IVIM fitting
+method) is a nested, validated block. Its options and parameters come from
+what is registered.
 
 ## How it works
 
 ### Each component declares a `MethodConfig`
 
-Every selectable component ships a small pydantic model
+Every selectable component has a pydantic model
 (`osipy.common.config.MethodConfig`). The model has the `method` field, a
 `Literal` equal to the registry name of the component, and one field for each
-option of the component:
+option of the component.
+This excerpt is shortened from `osipy/dsc/deconvolution/svd_fitters.py` (without the docstring and the field descriptions):
 
+<!-- no-run: excerpt of the source -->
 ```python
+_Fraction = Annotated[float, Field(gt=0.0, lt=1.0, allow_inf_nan=False)]
+
+
 class OSVDConfig(MethodConfig):
     method: Literal["oSVD"] = "oSVD"
-    oscillation_index: float = Field(default=0.035, gt=0.0)
-    default_threshold: float = Field(default=0.2, gt=0.0, lt=1.0)
+    oscillation_index: float = Field(default=0.035, gt=0.0, allow_inf_nan=False)
+    default_threshold: _Fraction = Field(default=0.2)
 ```
 
 `MethodConfig` sets `extra="forbid"`, so a typo or an option belonging to a
@@ -37,9 +42,9 @@ deconvolution:
   default_threshold: 0.2
 ```
 
-Switch the method and the surfaced options change with it (`sSVD`/`cSVD` expose a
-single `threshold`; `oSVD` exposes `oscillation_index` and `default_threshold`;
-`tikhonov` exposes `lambda_`).
+When you change the method, the valid options change with it: `sSVD` and `cSVD`
+have one `threshold`, `oSVD` has `oscillation_index` and `default_threshold`,
+and `tikhonov` has `lambda_`.
 The key is `method` for all components. The name of the block gives
 the topic, for example `model: {method: biexponential}`.
 
@@ -54,13 +59,20 @@ The `# A | B | C` option comments are the registry names at the time the templat
 ### The same schema validates *and* builds the component
 
 Each component type has one `Registry` (`osipy.common.registry`).
-A component is registered together with its config model:
+A component is registered together with its config model.
+This excerpt is shortened from `osipy/common/fitting/least_squares.py`:
 
+<!-- no-run: excerpt of the source -->
 ```python
 @FITTERS.register("lm", config=LMFitterConfig)
 class LevenbergMarquardtFitter(BaseFitter):
-    def __init__(self, max_iterations=100, tolerance=1e-6, chunk_size=None, r2_threshold=0.5):
-        ...
+    def __init__(
+        self,
+        max_iterations: int = 100,
+        tolerance: float = 1e-6,
+        chunk_size: int | None = None,
+        r2_threshold: float = 0.5,
+    ) -> None: ...
 ```
 
 When the class is registered, the registry compares the config with the constructor.
@@ -78,13 +90,18 @@ fitter = FITTERS.create(LMFitterConfig(max_iterations=50))  # options go to the 
 ```
 
 `registry.to_config()` changes a name or a config instance into a config instance.
-`registry.choice()` gives a pydantic field that selects a component:
+`registry.choice()` gives a pydantic field that selects a component.
+This excerpt is shortened from `osipy/dce/t1_mapping/vfa.py` (without the docstring and the field descriptions):
 
+<!-- no-run: excerpt of the source -->
 ```python
 class VFAConfig(MethodConfig):
     method: Literal["vfa"] = "vfa"
-    fitter: MethodConfig = FITTERS.choice(default="lm", description="fitter for the nonlinear fit")
+    fit_method: Literal["linear", "nonlinear"] = Field(default="linear")
+    fitter: MethodConfig = FITTERS.choice(default=DEFAULT_FITTER)
 ```
+
+`DEFAULT_FITTER` is the config of the `lm` fitter with its defaults.
 
 Validation and construction use one schema, so each option that the schema accepts goes to the component.
 
@@ -108,6 +125,14 @@ print(field_choice.registry.names())    # the fitter names at this time
 print(field_choice.registry.configs)    # name -> config model
 print(field_choice.default)             # the default config of the field
 ```
+
+```text
+['bayesian', 'lm']
+{'lm': <class 'osipy.common.fitting.least_squares.LMFitterConfig'>, 'bayesian': <class 'osipy.common.fitting.bayesian.BayesianFitterConfig'>}
+method='lm' max_iterations=100 tolerance=1e-06 r2_threshold=0.5
+```
+
+The config generators and the wizard use this function. Thus they have no list of components of their own.
 
 ### Defaults of a nested selection
 
@@ -135,18 +160,12 @@ These rules apply to a field with a default:
 The constructor of the component obeys the same rule through `registry.to_config(value, default=...)`.
 Thus `LookLockerT1Mapping(fitter="lm")` also has `tolerance=1e-8`.
 
-All registries use `Registry`: the fitter registry, the three ASL registries (M0 calibration, difference method, quantification method), the three DCE registries (pharmacokinetic model, T1 mapping method, concentration model), the three AIF registries (population AIF model, AIF detector, AIF source), the three DSC registries (deconvolution method, leakage correction method, normalization method) and the two IVIM registries (signal model, fitting method).
+All registries use `Registry`. [Extension Points](architecture.md#extension-points) lists them.
 
 ### Adding a method
 
-1. Write the component class and its `MethodConfig` subclass.
-2. Register the class with the decorator of the registry, for example `@FITTERS.register("mymethod", config=MyConfig)`.
-
-See [How to add a fitter](../how-to/add-fitter.md) for a complete example, and [Extension Points](architecture.md#extension-points) for the decorator of each registry.
-
-The component then becomes a selectable option in the config, in
-`--dump-defaults`, and in the wizard. No edit of the schema, runner, or
-wizard is necessary.
+A registered component is a selectable option in the config, in `--dump-defaults` and in the wizard. No edit of the schema, the runner or the wizard is necessary.
+See [How to add a fitter](../how-to/add-fitter.md) for the steps, [Rules for every component](../contributing.md#rules-for-every-component) for the full rules, and [Extension Points](architecture.md#extension-points) for the registry of each component type.
 
 ## When a new component becomes selectable
 
@@ -154,6 +173,10 @@ A component is selectable as soon as it is registered.
 This applies to `registry.create()`, `registry.to_config()`, the pipeline configs, the config models and the YAML schema.
 Each of them reads the registry when it runs. The order of the imports has no effect.
 
+In this example, `my_package.my_fitter` is your module that registers a fitter with the name `my_fitter`, and `config.yaml` selects that fitter.
+[How to add a fitter](../how-to/add-fitter.md) has a form of this example that you can run.
+
+<!-- no-run: needs your module my_package.my_fitter and your config.yaml -->
 ```python
 from osipy.cli.config import load_config   # the config models exist now
 import my_package.my_fitter                # registers "my_fitter" later
@@ -176,16 +199,18 @@ A property of the data is not a registry entry. For example, the ASL labeling ty
 
 ## Per-modality shape
 
-| Modality | Nested component blocks |
-|----------|-------------------------|
-| DCE | `acquisition` (TR, flip angles, baseline frames, relaxivity, assumed T1), `t1_mapping.method` (`vfa` with `fit_method`, or `look_locker`, each with a nested `fitter`), `concentration.method`, `aif.method` (`population` with a nested `model`, `detected` with a nested `detector`, or `provided`), `model.method`, `fitting` (a nested `fitter`, `fit_delay`, `bounds`, `initial_guess`) |
-| DSC | `acquisition` (echo time, baseline frames), `leakage.method` (`bsw` with `use_t1_correction`, `use_t2_correction` and `fitting_range`, or `none` for no correction), `deconvolution.method` (`sSVD` or `cSVD` with `threshold`, `oSVD` with `oscillation_index` and `default_threshold`, or `tikhonov` with `lambda_`) |
-| ASL | `acquisition` (labeling type, PLD, labeling duration, bolus duration, volume order), `m0.method`, `difference.method`, `quantification.method` (`single_pld` or `multi_pld`, with a nested `fitter`) |
-| IVIM | `model.method` (`biexponential`, or `simplified` with `b_threshold`), `fitting.method` (`segmented`, `full` or `bayesian`, each with a nested `fitter`, `bounds` and `initial_guess`) |
+| Modality | Blocks in `pipeline` |
+|----------|----------------------|
+| DCE | `acquisition`, `t1_mapping`, `concentration`, `aif`, `model`, `fitting` |
+| DSC | `acquisition`, `leakage`, `deconvolution` |
+| ASL | `acquisition`, `m0`, `difference`, `quantification` |
+| IVIM | `model`, `fitting` |
+
+The [YAML Configuration Reference](../reference/cli-config.md) gives the methods and the options of each block. It is generated from the registries.
 
 Other parameters that do not belong to a method or to the acquisition (DSC
-`hematocrit_ratio`, IVIM `normalize_signal`, …) stay as flat keys in the
-`pipeline` block. Generate an
-authoritative template with `osipy --dump-defaults dce` (or `dsc`/`asl`/`ivim`);
-see [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md) for runnable
-examples.
+`hematocrit_ratio`, IVIM `normalize_signal`, …) are flat keys in the
+`pipeline` block. Generate a
+template with `osipy --dump-defaults dce` (or `dsc`/`asl`/`ivim`).
+See [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md) for
+examples that run.

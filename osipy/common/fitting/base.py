@@ -1,7 +1,7 @@
 """Base classes for model fitting algorithms.
 
 This module provides the abstract base class for all fitting algorithms.
-Fitters operate on ``FittableModel`` instances — models with all
+Fitters operate on ``FittableModel`` instances: models with all
 independent variables already bound so only free parameters remain.
 
 The ``BaseFitter.fit_image()`` concrete method handles mask extraction,

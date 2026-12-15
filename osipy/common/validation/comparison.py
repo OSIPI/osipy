@@ -98,7 +98,12 @@ def load_dro(
 
     Examples
     --------
-    >>> dro = load_dro("tests/fixtures/osipi_dro/dce_dro_v10")
+    Run this example from the root of the repository:
+
+    >>> from osipy.common.validation import load_dro
+    >>> dro = load_dro("tests/fixtures/osipi_dro/dce")
+    >>> sorted(dro.parameters)
+    ['Ktrans', 'vp']
     """
     dro_path = Path(dro_path)
 
@@ -122,7 +127,6 @@ def _load_osipi_dro(dro_path: Path) -> DROData:
     mask = None
     metadata: dict[str, Any] = {}
 
-    # Look for parameter files
     param_patterns = {
         "Ktrans": "*[Kk]trans*.nii*",
         "ve": "*ve*.nii*",
@@ -137,13 +141,11 @@ def _load_osipi_dro(dro_path: Path) -> DROData:
             img = cast("SpatialImage", nib.load(matches[0]))
             parameters[param] = np.asarray(img.get_fdata())
 
-    # Look for mask
     mask_files = list(dro_path.glob("*mask*.nii*"))
     if mask_files:
         mask_img = cast("SpatialImage", nib.load(mask_files[0]))
         mask = np.asarray(mask_img.get_fdata()) > 0
 
-    # Look for metadata
     json_files = list(dro_path.glob("*.json"))
     if json_files:
         with json_files[0].open(encoding="utf-8") as f:
@@ -204,13 +206,17 @@ def validate_against_dro(
     --------
     >>> import numpy as np
     >>> from osipy.common.validation.comparison import validate_against_dro
-    >>> computed = {"Ktrans": np.random.rand(10, 10, 5) * 0.1}
-    >>> reference = {"Ktrans": np.random.rand(10, 10, 5) * 0.1}
+    >>> reference = {"Ktrans": np.full((8, 8, 4), 0.1)}
+    >>> computed = {"Ktrans": reference["Ktrans"] + 0.001}
     >>> report = validate_against_dro(computed, reference)
     >>> print(report.summary())
+    Validation Report: unknown
+    Overall: PASS
+    <BLANKLINE>
+    Parameter Results:
+      Ktrans: 100.0% within tolerance [PASS]
 
     """
-    # Extract reference parameters
     if isinstance(reference, DROData):
         ref_params = reference.parameters
         ref_name = reference.name
@@ -220,7 +226,6 @@ def validate_against_dro(
         ref_params = reference
         ref_name = reference_name
 
-    # Extract computed values
     comp_params: dict[str, np.ndarray] = {}
     for key, value in computed.items():
         if isinstance(value, ParameterMap):
@@ -228,16 +233,13 @@ def validate_against_dro(
         else:
             comp_params[key] = np.asarray(value)
 
-    # Use default tolerances if not specified
     tolerances = tolerances or DEFAULT_TOLERANCES
 
-    # Initialize result containers
     absolute_errors: dict[str, np.ndarray] = {}
     relative_errors: dict[str, np.ndarray] = {}
     within_tolerance: dict[str, np.ndarray] = {}
     pass_rate: dict[str, float] = {}
 
-    # Compare each parameter
     for param in ref_params:
         if param not in comp_params:
             continue
@@ -245,12 +247,10 @@ def validate_against_dro(
         ref_vals = ref_params[param]
         comp_vals = comp_params[param]
 
-        # Ensure same shape
         if ref_vals.shape != comp_vals.shape:
             # Try to reshape or skip
             continue
 
-        # Apply mask
         if mask is not None:
             ref_flat = ref_vals[mask]
             comp_flat = comp_vals[mask]
@@ -258,7 +258,6 @@ def validate_against_dro(
             ref_flat = ref_vals.ravel()
             comp_flat = comp_vals.ravel()
 
-        # Remove invalid values
         valid = np.isfinite(ref_flat) & np.isfinite(comp_flat) & (ref_flat > 0)
         ref_valid = ref_flat[valid]
         comp_valid = comp_flat[valid]
@@ -266,7 +265,6 @@ def validate_against_dro(
         if len(ref_valid) == 0:
             continue
 
-        # Compute errors
         abs_err = np.abs(comp_valid - ref_valid)
         rel_err = abs_err / (ref_valid + 1e-10)
 
@@ -287,7 +285,6 @@ def validate_against_dro(
         absolute_errors[param] = full_abs
         relative_errors[param] = full_rel
 
-        # Check tolerance
         param_tol = tolerances.get(param, {"relative": 0.10})
         rel_tol = param_tol.get("relative", 0.10)
         abs_tol = param_tol.get("absolute", np.inf)
@@ -304,7 +301,6 @@ def validate_against_dro(
         within_tolerance[param] = full_within
         pass_rate[param] = float(np.mean(within)) if len(within) > 0 else 0.0
 
-    # Determine overall pass
     min_pass_rate = 0.95  # 95% of voxels must be within tolerance
     overall_pass = all(rate >= min_pass_rate for rate in pass_rate.values())
 
@@ -344,6 +340,7 @@ def create_synthetic_dro(
 
     Examples
     --------
+    >>> from osipy.common.validation import create_synthetic_dro
     >>> dro = create_synthetic_dro(shape=(8, 8, 4), modality="dce")
     """
     rng = np.random.default_rng(42)
@@ -375,7 +372,6 @@ def create_synthetic_dro(
         msg = f"Unknown modality: {modality}"
         raise DataValidationError(msg)
 
-    # Add noise
     for key in parameters:
         parameters[key] += rng.normal(0, noise_level * parameters[key].mean(), shape)
         parameters[key] = np.clip(parameters[key], 0, None)

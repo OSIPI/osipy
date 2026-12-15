@@ -6,11 +6,11 @@ OSIPI CAPLEX definitions for IVIM quantities.
 
 IVIM parameters:
 
-- **D** (diffusion coefficient): True tissue diffusion coefficient,
+- D (diffusion coefficient): True tissue diffusion coefficient,
   units mm^2/s.
-- **D*** (pseudo-diffusion coefficient): Perfusion-related
+- D* (pseudo-diffusion coefficient): Perfusion-related
   incoherent motion coefficient, units mm^2/s.
-- **f** (perfusion fraction): Fraction of signal arising from the
+- f (perfusion fraction): Fraction of signal arising from the
   perfusion (microvascular) compartment, dimensionless [0, 1].
 
 References
@@ -65,10 +65,11 @@ class IVIMBiexponentialModel(IVIMModel):
         S(b) = S0 * [(1-f) * exp(-b*D) + f * exp(-b*D*)]
 
     where:
-        - S0 is the signal at b=0
-        - f is the perfusion fraction
-        - D is the tissue diffusion coefficient
-        - D* is the pseudo-diffusion coefficient
+
+    - S0 is the signal at b=0
+    - f is the perfusion fraction
+    - D is the tissue diffusion coefficient
+    - D* is the pseudo-diffusion coefficient
 
     This model assumes that D* >> D, so the perfusion component
     decays rapidly at low b-values.
@@ -164,6 +165,7 @@ class IVIMSimplifiedModel(IVIMModel):
         S(0) = S0
 
     This allows two-step fitting:
+
     1. Fit mono-exponential at high b-values to get D
     2. Fit f from low b-values
 
