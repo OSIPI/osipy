@@ -136,9 +136,8 @@ def main() -> None:
     if args.config is None or args.data_path is None:
         parser.error("the following arguments are required: config, data_path")
 
-    log_level = logging.DEBUG if args.verbose else logging.INFO
     logging.basicConfig(
-        level=log_level,
+        level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
@@ -147,6 +146,9 @@ def main() -> None:
         from osipy.cli.runner import run_pipeline
 
         config = load_config(args.config)
+        # --verbose has precedence over the level of the config.
+        if not args.verbose:
+            logging.getLogger().setLevel(config.logging.level)
         run_pipeline(config, args.data_path, output_dir=args.output)
     except Exception as exc:
         logger.debug("Pipeline failed", exc_info=True)

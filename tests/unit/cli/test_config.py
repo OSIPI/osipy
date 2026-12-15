@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import textwrap
 from typing import TYPE_CHECKING
 
@@ -1260,6 +1261,29 @@ class TestCLIParser:
         with pytest.raises(SystemExit) as exc_info:
             main()
         assert exc_info.value.code == 2
+
+    @pytest.mark.parametrize(
+        ("flags", "level"),
+        [([], "WARNING"), (["--verbose"], "ERROR")],
+    )
+    def test_log_level_comes_from_the_config(
+        self, tmp_path, monkeypatch, flags, level
+    ) -> None:
+        """A run logs at ``logging.level``, but not with ``--verbose``.
+
+        pytest has a log handler, thus ``basicConfig`` does not set the level
+        here. The test sets ERROR and reads which level the run leaves.
+        """
+        from osipy.cli.main import main
+
+        config = tmp_path / "config.yaml"
+        config.write_text("modality: dce\nlogging:\n  level: WARNING\n")
+        root = logging.getLogger()
+        monkeypatch.setattr(root, "level", logging.ERROR)
+        monkeypatch.setattr("osipy.cli.runner.run_pipeline", lambda *a, **kw: None)
+        monkeypatch.setattr("sys.argv", ["osipy", *flags, str(config), "data"])
+        main()
+        assert logging.getLevelName(root.level) == level
 
 
 # ---------------------------------------------------------------------------

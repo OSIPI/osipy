@@ -110,10 +110,7 @@ class OutputConfig(BaseModel):
 
     format: Literal["nifti"] = Field(
         default="nifti",
-        description=(
-            "format of the output maps (no effect in this version: "
-            "the output is always NIfTI, .nii.gz)"
-        ),
+        description="format of the output maps (NIfTI, .nii.gz)",
     )
 
 
@@ -131,10 +128,7 @@ class LoggingConfig(BaseModel):
 
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="INFO",
-        description=(
-            "log level (no effect in this version: the CLI logs at INFO, "
-            "or at DEBUG with --verbose)"
-        ),
+        description="log level (--verbose selects DEBUG)",
     )
 
 
