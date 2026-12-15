@@ -114,7 +114,10 @@ def run_analysis(
             "asl": Modality.ASL,
             "ivim": Modality.IVIM,
         }
-        modality = modality_map.get(modality.lower(), Modality.DCE)
+        if modality.lower() not in modality_map:
+            msg = f"Unsupported modality: {modality!r}. Valid: {sorted(modality_map)}"
+            raise DataValidationError(msg)
+        modality = modality_map[modality.lower()]
 
     if modality == Modality.DCE:
         return _run_dce_analysis(data, **kwargs)

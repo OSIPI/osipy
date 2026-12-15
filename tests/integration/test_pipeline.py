@@ -6,7 +6,9 @@ Tests for osipy/pipeline/ module.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
+from osipy.common.exceptions import DataValidationError
 from osipy.common.types import Modality
 from osipy.pipeline import PipelineResult, run_analysis
 
@@ -41,6 +43,14 @@ class TestRunAnalysis:
         )
 
         assert result.modality == Modality.IVIM
+
+
+class TestUnknownModality:
+    """A modality string that is not a modality is an error."""
+
+    def test_unknown_modality_raises(self) -> None:
+        with pytest.raises(DataValidationError, match="Unsupported modality: 'pet'"):
+            run_analysis(np.zeros((2, 2, 1, 4)), modality="pet")
 
 
 class TestAutomatedPipelineHeadless:
