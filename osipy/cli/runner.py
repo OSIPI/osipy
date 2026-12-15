@@ -758,7 +758,10 @@ def _run_ivim(config: PipelineConfig, data_path: Path, output_dir: Path) -> None
             )
 
     if b_values is None:
-        msg = "b-values must be provided via 'data.b_values' or 'data.b_values_file'"
+        msg = (
+            "b-values must be provided via 'data.b_values', 'data.b_values_file' "
+            "or the JSON sidecar (key 'bValues' or 'DiffusionBValue')"
+        )
         raise DataValidationError(msg)
 
     pipeline = IVIMPipeline(mc.to_pipeline_config())

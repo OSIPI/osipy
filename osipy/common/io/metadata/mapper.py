@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from osipy.common.io.metadata.defaults import DEFAULT_IVIM_PARAMS, DICOM_TO_PARAM
+from osipy.common.io.metadata.defaults import DICOM_TO_PARAM
 from osipy.common.io.metadata.prompter import ParameterPrompter
 from osipy.common.io.metadata.validator import ParameterValidator
 from osipy.common.types import (
@@ -200,8 +200,9 @@ class MetadataMapper:
         elif self.modality == Modality.IVIM:
             b_values = params.get("b_values")
             if b_values is None:
-                b_values = np.array(DEFAULT_IVIM_PARAMS["b_values"])
-            elif not isinstance(b_values, np.ndarray):
+                # No b-values in the metadata: the caller must supply them.
+                return AcquisitionParams(**base_kwargs)
+            if not isinstance(b_values, np.ndarray):
                 b_values = np.array(b_values)
 
             return IVIMAcquisitionParams(

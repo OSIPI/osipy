@@ -89,14 +89,13 @@ class ParameterPrompter:
         Any
             User-provided value, default value, or None.
         """
-        if default is None and self.use_defaults:
+        # The b-values define the data, thus they have no modality default.
+        if default is None and self.use_defaults and param_name != "b_values":
             default = get_default_value(self.modality, param_name)
 
         if not self.interactive:
             if default is not None:
-                # The b-value default is a long list, thus log it at DEBUG.
-                log_level = logging.DEBUG if param_name == "b_values" else logging.INFO
-                logger.log(log_level, f"Using default {param_name}={default}")
+                logger.info(f"Using default {param_name}={default}")
             return default
 
         # Check if stdin is available for interactive input

@@ -4,6 +4,7 @@ Tests the metadata mapper, validator, prompter, and defaults.
 """
 
 import numpy as np
+import pytest
 
 from osipy.common.io.metadata.defaults import (
     get_default_params,
@@ -275,6 +276,19 @@ class TestMetadataMapper:
 
         assert isinstance(params, IVIMAcquisitionParams)
         np.testing.assert_array_equal(params.b_values, [0, 50, 100, 200, 400, 800])
+
+    @pytest.mark.parametrize("interactive", [False, True])
+    def test_ivim_b_values_have_no_default(self, interactive):
+        """A sidecar without b-values gives parameters without b-values.
+
+        The test has no terminal, thus ``interactive=True`` cannot prompt.
+        """
+        mapper = MetadataMapper(Modality.IVIM, interactive=interactive)
+
+        params = mapper.map_to_acquisition_params(bids_sidecar={"RepetitionTime": 3})
+
+        assert not isinstance(params, IVIMAcquisitionParams)
+        assert not hasattr(params, "b_values")
 
     def test_map_with_defaults(self):
         """Test that defaults are used when metadata missing."""

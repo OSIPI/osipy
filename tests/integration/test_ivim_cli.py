@@ -8,6 +8,8 @@ that the value has no effect today.
 
 from __future__ import annotations
 
+import json
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import nibabel as nib
@@ -198,6 +200,26 @@ class TestSelections:
     def test_b_values_are_necessary(self, tmp_path, ivim_files) -> None:
         with pytest.raises(DataValidationError, match="b-values must be provided"):
             _run(tmp_path, ivim_files["noisy"], data={"mask": "mask.nii.gz"})
+
+    def test_sidecar_without_b_values_gives_no_default(
+        self, tmp_path, ivim_files
+    ) -> None:
+        data_file = tmp_path / "dwi.nii.gz"
+        shutil.copy(ivim_files["noisy"], data_file)
+        shutil.copy(ivim_files["noisy"].parent / "mask.nii.gz", tmp_path)
+        (tmp_path / "dwi.json").write_text('{"RepetitionTime": 3.0}')
+        with pytest.raises(DataValidationError, match="b-values must be provided"):
+            _run(tmp_path, data_file, data={"mask": "mask.nii.gz"})
+
+    def test_b_values_come_from_the_sidecar(self, tmp_path, ivim_files) -> None:
+        data_file = tmp_path / "dwi.nii.gz"
+        shutil.copy(ivim_files["noisy"], data_file)
+        shutil.copy(ivim_files["noisy"].parent / "mask.nii.gz", tmp_path)
+        sidecar = {"bValues": ivim_files["b_values"].tolist()}
+        (tmp_path / "dwi.json").write_text(json.dumps(sidecar))
+        from_sidecar = _run(tmp_path, data_file, data={"mask": "mask.nii.gz"})
+        from_file = _run(tmp_path, ivim_files["noisy"], tag="file")
+        np.testing.assert_array_equal(_stack(from_sidecar), _stack(from_file))
 
 
 class TestOptions:
