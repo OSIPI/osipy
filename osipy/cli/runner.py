@@ -477,10 +477,25 @@ def _run_dce(config: PipelineConfig, data_path: Path, output_dir: Path) -> None:
                 affine=affine,
             )
 
+    acq = mc.acquisition
+    has_t1 = t1_map is not None or acq.t1_assumed is not None
+    if config.data.content == "signal" and not has_t1:
+        msg = (
+            "The DCE pipeline converts signal to concentration and needs a T1 "
+            "value. Set 'data.t1_map' or 'pipeline.acquisition.t1_assumed'. "
+            "If the file holds concentration, set 'data.content: concentration'."
+        )
+        raise DataValidationError(msg)
+    if config.data.content == "concentration" and has_t1:
+        msg = (
+            "'data.content' is 'concentration', thus the run does no conversion. "
+            "Remove 'data.t1_map' and 'pipeline.acquisition.t1_assumed'."
+        )
+        raise DataValidationError(msg)
+
     # Build acquisition params.
     # Prefer DICOM-detected TR / flip angle over config values; the config
     # values act as fallbacks for when metadata is missing.
-    acq = mc.acquisition
     detected = dataset.acquisition_params  # from DICOM / NIfTI headers
     detected_tr = getattr(detected, "tr", None) if detected else None
     tr_value = detected_tr if detected_tr is not None else acq.tr

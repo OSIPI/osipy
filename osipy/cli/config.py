@@ -56,6 +56,13 @@ class DataConfig(BaseModel):
         default="auto",
         description="format of the input data (auto: detected from the data path)",
     )
+    content: Literal["signal", "concentration"] = Field(
+        default="signal",
+        description=(
+            "what a DCE NIfTI file holds (signal: the run needs a T1 value; "
+            "concentration in mM: the run does no conversion)"
+        ),
+    )
     mask: str | None = Field(
         default=None,
         description="tissue mask, relative to data_path or absolute",

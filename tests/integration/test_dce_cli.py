@@ -284,6 +284,40 @@ class TestSelections:
         with pytest.raises(AIFError, match=f"need {cluster_size}"):
             _run(tmp_path, dce_files["data"], pipeline)
 
+    def test_no_t1_value_raises(self, tmp_path, dce_files) -> None:
+        with pytest.raises(DataValidationError, match="needs a T1 value"):
+            _run(tmp_path, dce_files["data"], data={"t1_map": None})
+
+    def test_concentration_content_needs_no_t1(self, tmp_path, dce_files) -> None:
+        """Concentration input is fitted as it is, and a T1 value is an error."""
+        truth = generate_synthetic_dce_data(shape=(8, 8, 2), n_timepoints=40)
+        time = truth["time"].astype(np.float64) * 60.0
+        data_file = dce_files["data"].parent / "concentration.nii.gz"
+        concentration = truth["signal"].astype(np.float32)
+        concentration[..., 0] = 0.0
+        _write_nifti(data_file, concentration, dt=float(time[1] - time[0]))
+        content = {"t1_map": None, "content": "concentration"}
+        maps = _run(tmp_path, data_file, data=content)
+        mask = dce_files["mask"]
+        estimate = maps["ktrans"][mask].astype(np.float64)
+        within = _within_default_tolerance(
+            estimate, dce_files["Ktrans"][mask], "Ktrans"
+        )
+        assert within.all()
+        with pytest.raises(DataValidationError, match="does no conversion"):
+            _run(tmp_path, data_file, data={"content": "concentration"})
+
+    def test_assumed_t1_replaces_the_t1_map(self, tmp_path, dce_files) -> None:
+        with_map = _run(tmp_path, dce_files["data"], tag="map")
+        assumed = _run(
+            tmp_path,
+            dce_files["data"],
+            {"acquisition": {"t1_assumed": 1400.0}},
+            tag="assumed",
+            data={"t1_map": None},
+        )
+        assert _differs(with_map["ktrans"], assumed["ktrans"])
+
     def test_provided_aif_raises_without_aif_file(self, tmp_path, dce_files) -> None:
         with pytest.raises(DataValidationError, match="needs an AIF"):
             _run(tmp_path, dce_files["data"], {"aif": {"method": "provided"}})
