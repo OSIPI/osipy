@@ -273,3 +273,255 @@ class TestPredictedRelativeReduction:
         )
 
         assert (result == 0).all()
+
+
+# Agreement with the reference minimum. The LM fitter stops at a relative
+# predicted cost reduction of 1e-6 (its default tolerance). The largest cost
+# excess measured on these problems is 1e-7, thus 1e-5 is a margin of 100.
+# The largest parameter differences measured are 7e-4 relative and 1e-4 of
+# the bound range; the tolerances below are 5 times larger.
+COST_TOLERANCE = 1e-5
+PARAMETER_RTOL = 5e-3
+PARAMETER_ATOL = 5e-4
+
+
+def _reference_aif(time: np.ndarray) -> np.ndarray:
+    """Return a bolus with a recirculation tail, in mM, for ``time`` in seconds."""
+    minutes = time / 60.0
+    return 5.0 * np.exp(-minutes / 0.5) * (minutes > 0.2) + 2.0 * np.exp(-minutes / 3.0)
+
+
+def _reference_problem(model_name: str) -> tuple[Any, np.ndarray]:
+    """Return a DCE model and noisy curves of shape ``(65, n_voxels)``.
+
+    The first 20 voxels have true values inside the bounds. Each further group
+    of 20 voxels has one true value outside the bounds (``vp`` below 0 for
+    Extended Tofts, ``ve`` above 1 for each model), thus the minimum of the
+    fit is on a bound. The 2CXM model
+    has 4 parameters, which uses the general linear solve of the LM step.
+    """
+    from osipy.dce.models import ExtendedToftsModel, ToftsModel, TwoCompartmentModel
+
+    rng = np.random.default_rng(20261216)
+    n = 20
+    ve_inside = rng.uniform(0.2, 0.5, 2 * n)
+    ve_above = rng.uniform(1.2, 1.6, n)
+    vp_inside = rng.uniform(0.02, 0.08, 2 * n)
+    vp_below = rng.uniform(-0.04, -0.01, n)
+    ve = np.concatenate([ve_inside[:n], ve_above])
+    if model_name == "tofts":
+        model: Any = ToftsModel()
+        true = np.stack([rng.uniform(0.05, 0.3, 2 * n), ve])
+    elif model_name == "extended_tofts":
+        model = ExtendedToftsModel()
+        true = np.stack(
+            [
+                rng.uniform(0.05, 0.3, 3 * n),
+                np.concatenate([ve_inside, ve_above]),
+                np.concatenate([vp_inside[:n], vp_below, vp_inside[n:]]),
+            ]
+        )
+    else:
+        model = TwoCompartmentModel()
+        true = np.stack(
+            [
+                rng.uniform(20.0, 60.0, 2 * n),
+                rng.uniform(2.0, 10.0, 2 * n),
+                ve,
+                vp_inside[: 2 * n],
+            ]
+        )
+    time = np.linspace(0.0, 300.0, 65)
+    curves = np.asarray(
+        model.predict(time[:, None], _reference_aif(time)[:, None], true, np)
+    )
+    return model, curves + rng.normal(0.0, 0.01, curves.shape)
+
+
+def _array_module(backend: str) -> Any:
+    """Return numpy, or cupy if ``backend`` is ``"cupy"`` and a GPU is available."""
+    if backend == "numpy":
+        return np
+    from osipy.common.backend import is_gpu_available
+
+    if not is_gpu_available():
+        pytest.skip("GPU (CuPy) not available")
+    import cupy
+
+    return cupy
+
+
+def _assert_at_reference_minimum(
+    model: Any,
+    curves: np.ndarray,
+    params: np.ndarray,
+    label: str,
+    prior: tuple[np.ndarray, np.ndarray] | None = None,
+) -> None:
+    """Assert that each voxel of ``params`` is at the minimum that SciPy finds.
+
+    The cost is the sum of squared residuals, plus ``sum(weights * (params -
+    mean) ** 2)`` with ``prior = (weights, mean)``. SciPy starts from the start
+    value of the fitter and from ``params``; the lower cost of the two is the
+    reference.
+    """
+    import scipy
+    from scipy.optimize import least_squares
+
+    from osipy.dce.models.binding import BoundDCEModel
+
+    time = np.linspace(0.0, 300.0, 65)
+    reference_model = BoundDCEModel(model, time, _reference_aif(time))
+    bounds = reference_model.get_bounds()
+    lower = np.array([bounds[name][0] for name in reference_model.parameters])
+    upper = np.array([bounds[name][1] for name in reference_model.parameters])
+    start = np.clip(
+        reference_model.get_initial_guess_batch(curves, np),
+        lower[:, None],
+        upper[:, None],
+    )
+
+    def residuals(values: np.ndarray, voxel: int) -> np.ndarray:
+        predicted = reference_model.predict_array_batch(values[:, None], np)
+        result = predicted[:, 0] - curves[:, voxel]
+        if prior is None:
+            return result
+        weights, mean = prior
+        penalty = np.sqrt(weights[:, 0]) * (values - mean[:, voxel])
+        return np.concatenate([result, penalty])
+
+    label = f"SciPy {scipy.__version__}, {label}"
+    inside = (lower + 1e-9 * (upper - lower), upper - 1e-9 * (upper - lower))
+    for voxel in range(curves.shape[1]):
+        reference = min(
+            (
+                least_squares(
+                    residuals,
+                    np.clip(begin, *inside),
+                    bounds=(lower, upper),
+                    method="trf",
+                    x_scale="jac",
+                    xtol=1e-14,
+                    ftol=1e-14,
+                    gtol=1e-14,
+                    max_nfev=10_000,
+                    args=(voxel,),
+                )
+                for begin in (start[:, voxel], params[:, voxel])
+            ),
+            key=lambda result: result.cost,
+        )
+        fitted_cost = float(np.sum(residuals(params[:, voxel], voxel) ** 2))
+        reference_cost = 2.0 * reference.cost
+        assert fitted_cost <= reference_cost * (1.0 + COST_TOLERANCE), (
+            f"{label}, voxel {voxel}: cost {fitted_cost} against {reference_cost}"
+        )
+        difference = np.abs(params[:, voxel] - reference.x)
+        allowed = PARAMETER_RTOL * np.abs(reference.x) + PARAMETER_ATOL * (
+            upper - lower
+        )
+        assert np.all(difference <= allowed), (
+            f"{label}, voxel {voxel}: parameters {params[:, voxel]} against "
+            f"{reference.x}"
+        )
+
+
+class TestAgainstScipyReference:
+    """The LM loop finds the minimum that SciPy finds, also on the bounds.
+
+    SciPy's trust-region-reflective solver (``least_squares`` with
+    ``method="trf"``) handles bounds in each step. It is a reference only:
+    SciPy is a development dependency and the library does not import it.
+    """
+
+    @pytest.mark.parametrize("backend", ["numpy", "cupy"])
+    @pytest.mark.parametrize("model_name", ["tofts", "extended_tofts", "2cxm"])
+    def test_lm_reaches_the_minimum_of_scipy(
+        self, model_name: str, backend: str
+    ) -> None:
+        from osipy.common.backend import to_numpy
+        from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
+        from osipy.dce.models.binding import BoundDCEModel
+
+        xp = _array_module(backend)
+        model, curves = _reference_problem(model_name)
+        time = np.linspace(0.0, 300.0, 65)
+        fitted_model = BoundDCEModel(
+            model, xp.asarray(time), xp.asarray(_reference_aif(time))
+        )
+
+        params, _, converged = LevenbergMarquardtFitter().fit_batch(
+            fitted_model, xp.asarray(curves)
+        )
+
+        converged = to_numpy(converged)
+        label = f"{backend}, {model_name}"
+        assert converged.all(), f"{label}: not converged {np.flatnonzero(~converged)}"
+        _assert_at_reference_minimum(model, curves, to_numpy(params), label)
+
+    @pytest.mark.parametrize("backend", ["numpy", "cupy"])
+    def test_loop_with_a_prior_reaches_the_minimum_of_scipy(self, backend: str) -> None:
+        """The loop of the Bayesian MAP fitter, with the prior in the cost."""
+        from osipy.common.backend import to_numpy
+        from osipy.common.fitting.least_squares import (
+            _bound_arrays,
+            levenberg_marquardt_loop,
+        )
+        from osipy.dce.models.binding import BoundDCEModel
+
+        xp = _array_module(backend)
+        model, curves = _reference_problem("extended_tofts")
+        time = np.linspace(0.0, 300.0, 65)
+        fitted_model = BoundDCEModel(
+            model, xp.asarray(time), xp.asarray(_reference_aif(time))
+        )
+        observed = xp.asarray(curves)
+        lower, upper = _bound_arrays(
+            fitted_model.parameters, fitted_model.get_bounds(), observed.dtype, xp
+        )
+        mean = fitted_model.get_initial_guess_batch(observed, xp)
+        weights = xp.asarray((0.01 / np.array([[0.5], [0.5], [0.1]])) ** 2)
+
+        params, _, converged = levenberg_marquardt_loop(
+            fitted_model,
+            observed,
+            xp.clip(mean, lower, upper),
+            (lower, upper),
+            100,
+            1e-6,
+            xp,
+            prior=(weights, mean),
+        )
+
+        converged = to_numpy(converged)
+        label = f"{backend}, extended_tofts with a prior"
+        assert converged.all(), f"{label}: not converged {np.flatnonzero(~converged)}"
+        _assert_at_reference_minimum(
+            model,
+            curves,
+            to_numpy(params),
+            label,
+            prior=(to_numpy(weights), to_numpy(mean)),
+        )
+
+
+def test_library_does_not_import_scipy() -> None:
+    """SciPy is a reference for the tests only: no file of the library imports it."""
+    import ast
+    from pathlib import Path
+
+    import osipy
+
+    package = Path(osipy.__file__).parent
+    found = []
+    for path in sorted(package.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            else:
+                continue
+            if any(name == "scipy" or name.startswith("scipy.") for name in names):
+                found.append(f"{path.relative_to(package)}:{node.lineno}")
+    assert not found, f"the library imports scipy: {found}"

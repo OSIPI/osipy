@@ -113,7 +113,7 @@ def my_numerical_function(data, aif):
 
 Direct `np.*` is acceptable only for type hints (`numpy.typing.NDArray`), constants (`np.pi`, `np.inf`), I/O (nibabel, pydicom), and matplotlib code. Use `xp.where()` rather than Python branching on array values.
 
-scipy is not a dependency and must not be added. Use instead:
+scipy is not a dependency of the library and must not be imported by `osipy`. It is a development dependency for one purpose: the tests use its solvers as a reference for the accuracy of the osipy fitters (`TestAgainstScipyReference` in `tests/unit/common/test_fitting.py`). In the library, use instead:
 
 | Instead of | Use |
 |------------|-----|

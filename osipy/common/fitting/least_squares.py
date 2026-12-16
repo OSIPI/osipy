@@ -222,12 +222,35 @@ def levenberg_marquardt_loop(
     step without damping, because the reduction that a damped step predicts
     is small when the damping is large.
 
+    The step does not move a parameter that is on a bound when the gradient
+    pushes it out of the bounds. These parameters are the set ``I+(x)`` of
+    Bertsekas (Eq. 17) [2]_. Their rows and columns of ``J^T J`` are set to
+    zero, apart from the diagonal, and their values of ``J^T r`` are set to
+    zero. Thus the step of these parameters is zero, and the other parameters
+    get the step of the problem without them. This is the condition of
+    Proposition 1 of [2]_ (a matrix that is diagonal with respect to
+    ``I+(x)``, Eq. 18). The parameters are the same as the parameters that
+    the second condition leaves out. The set is calculated again in each
+    iteration, thus a parameter that the gradient moves into the bounds is
+    free in the next step. Bertsekas uses bounds of 0 only, a set that is
+    larger by a margin (Eq. 32) and a step length from an Armijo rule. This
+    function uses the lower and the upper bounds, no margin, and the
+    damping and the cost test of the LM method.
+
+    A step is accepted when the cost does not increase. A step of zero (for
+    example when all parameters are held on their bounds) thus gives a cost
+    change of zero, and the voxel converges if the second condition is also
+    true.
+
     References
     ----------
     .. [1] More JJ (1977). The Levenberg-Marquardt algorithm: implementation
        and theory. Conference on numerical analysis, Dundee, UK. Argonne
        National Laboratory, report CONF-770636-1.
        https://www.osti.gov/biblio/7256021
+    .. [2] Bertsekas DP (1982). Projected Newton methods for optimization
+       problems with simple constraints. SIAM J Control Optim 20(2):221-246.
+       doi:10.1137/0320018
     """
     lower_bounds, upper_bounds = bounds
     n_params, n_voxels = params.shape
@@ -306,13 +329,19 @@ def levenberg_marquardt_loop(
             jtr -= prior_weights * (act_params - act_mean)
             jtj[diag_idx, diag_idx, :] += prior_weights[:, 0].reshape(n_params, 1)
 
+        on_lower = act_params <= lower_bounds
+        on_upper = act_params >= upper_bounds
         act_predicted = _predicted_relative_reduction(
-            jtj,
-            jtr,
-            cost,
-            (act_params <= lower_bounds, act_params >= upper_bounds),
-            xp,
+            jtj, jtr, cost, (on_lower, on_upper), xp
         )
+
+        # A parameter on a bound that the gradient pushes out of the bounds
+        # does not move in this step (see Notes)
+        held = (on_lower & (jtr < 0)) | (on_upper & (jtr > 0))
+        diagonal = jtj[diag_idx, diag_idx, :]
+        jtr = xp.where(held, 0.0, jtr)
+        jtj = xp.where(held[:, xp.newaxis, :] | held[xp.newaxis, :, :], 0.0, jtj)
+        jtj[diag_idx, diag_idx, :] = xp.where(held & (diagonal == 0), 1.0, diagonal)
 
         # Vectorized damping
         jtj[diag_idx, diag_idx, :] += act_lambda * (jtj[diag_idx, diag_idx, :] + 1e-10)
@@ -330,7 +359,7 @@ def levenberg_marquardt_loop(
             )
 
         # Accept/reject per voxel
-        improved = new_cost < cost
+        improved = new_cost <= cost
         act_params = xp.where(improved, new_params, act_params)
         act_prev_cost = xp.where(improved, cost, act_prev_cost)
         act_lambda = xp.where(improved, act_lambda * 0.5, act_lambda * 2.0)

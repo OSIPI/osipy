@@ -358,7 +358,8 @@ class TestTwoCompartmentModel:
         """A PS near 0 gives a finite curve near the PS = 0 curve.
 
         The slow eigenvalue is then near 0, and the model uses a very large
-        time constant for it.
+        time constant for it. At PS = 0 the model does not divide by 0, thus
+        it gives no warning (the test settings make a warning an error).
         """
         t = np.linspace(0, 300, 121)
         aif = generate_parker_aif(t)
@@ -373,9 +374,7 @@ class TestTwoCompartmentModel:
             ]
         )
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)  # 1/0 at PS = 0
-            ct = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+        ct = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
 
         assert np.all(np.isfinite(ct))
         np.testing.assert_allclose(

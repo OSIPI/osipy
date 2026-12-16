@@ -208,9 +208,16 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
         amp2 = fp_frac * (lambda2 + beta) / (-denom)
 
         # Time constants of the two exponentials (expconv takes scalar or
-        # array time constants)
-        tau1 = xp.where(lambda1 < -1e-15, -1.0 / lambda1, xp.asarray(1e15))
-        tau2 = xp.where(lambda2 < -1e-15, -1.0 / lambda2, xp.asarray(1e15))
+        # array time constants). An eigenvalue of 0 (for example PS = 0) is
+        # not divided, so that no warning is given.
+        is_decay1 = lambda1 < -1e-15
+        is_decay2 = lambda2 < -1e-15
+        tau1 = xp.where(
+            is_decay1, -1.0 / xp.where(is_decay1, lambda1, -1.0), xp.asarray(1e15)
+        )
+        tau2 = xp.where(
+            is_decay2, -1.0 / xp.where(is_decay2, lambda2, -1.0), xp.asarray(1e15)
+        )
 
         conv1 = expconv(aif, tau1, t_min)
         conv2 = expconv(aif, tau2, t_min)
