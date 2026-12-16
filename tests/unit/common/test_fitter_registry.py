@@ -257,3 +257,23 @@ class TestMergeBounds:
         overrides = {"Ktrans": (0.0, 5.0)}
         BaseFitter._merge_bounds(model_bounds, overrides)
         assert model_bounds["Ktrans"] == (0.0, 1.0)
+
+
+class TestWLSFitterRegistry:
+    def test_wls_is_registered_with_its_config(self):
+        from osipy.common.fitting import WeightedLeastSquaresFitter, WLSFitterConfig
+
+        assert FITTERS.component_class("wls") is WeightedLeastSquaresFitter
+        assert FITTERS.config_class("wls") is WLSFitterConfig
+        assert isinstance(FITTERS.create("wls"), WeightedLeastSquaresFitter)
+
+    def test_wls_config_sets_the_options(self):
+        from osipy.common.fitting import WLSFitterConfig
+
+        config = WLSFitterConfig(max_iterations=3, tolerance=0.0, r2_threshold=0.9)
+        fitter = FITTERS.create(config)
+        assert fitter.max_iterations == 3
+        assert fitter.tolerance == 0.0
+        assert fitter.r2_threshold == 0.9
+        with pytest.raises(ValidationError):
+            WLSFitterConfig(max_iterations=-1)

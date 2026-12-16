@@ -609,3 +609,54 @@ def test_library_does_not_import_scipy() -> None:
             if any(name == "scipy" or name.startswith("scipy.") for name in names):
                 found.append(f"{path.relative_to(package)}:{node.lineno}")
     assert not found, f"the library imports scipy: {found}"
+
+
+class TestSolveNormalEquationsSkip:
+    """The ``skip`` mask of ``solve_normal_equations``."""
+
+    @staticmethod
+    def _systems(n_params: int, n_voxels: int) -> tuple[Any, Any]:
+        rng = np.random.default_rng(n_params)
+        a = rng.normal(size=(n_params + 3, n_params, n_voxels))
+        jtj = np.einsum("tpn,tqn->pqn", a, a)
+        jtr = rng.normal(size=(n_params, n_voxels))
+        return jtj, jtr
+
+    @pytest.mark.parametrize("n_params", [2, 3, 4, 6])
+    def test_skipped_voxels_get_zero_and_the_others_do_not_change(
+        self, n_params: int
+    ) -> None:
+        from osipy.common.fitting.least_squares import solve_normal_equations
+
+        jtj, jtr = self._systems(n_params, 5)
+        skip = np.array([False, True, False, False, True])
+
+        delta = solve_normal_equations(jtj, jtr, np, skip=skip)
+
+        assert not delta[:, skip].any()
+        alone = solve_normal_equations(jtj[:, :, ~skip], jtr[:, ~skip], np)
+        np.testing.assert_array_equal(delta[:, ~skip], alone)
+
+    def test_singular_skipped_voxel_does_not_change_the_other_voxels(self) -> None:
+        from osipy.common.fitting.least_squares import solve_normal_equations
+
+        jtj, jtr = self._systems(4, 5)
+        expected = solve_normal_equations(jtj[:, :, 1:], jtr[:, 1:], np)
+        # The solver adds 1e-12 to the diagonal, thus this voxel is singular
+        # and the batched solve fails if the voxel is in it.
+        jtj[:, :, 0] = -1e-12 * np.eye(4)
+        skip = np.array([True, False, False, False, False])
+
+        delta = solve_normal_equations(jtj, jtr, np, skip=skip)
+
+        np.testing.assert_array_equal(delta[:, 1:], expected)
+        assert not delta[:, 0].any()
+        assert not np.array_equal(solve_normal_equations(jtj, jtr, np)[:, 1:], expected)
+
+    def test_all_voxels_skipped(self) -> None:
+        from osipy.common.fitting.least_squares import solve_normal_equations
+
+        jtj, jtr = self._systems(4, 3)
+        delta = solve_normal_equations(jtj, jtr, np, skip=np.ones(3, dtype=bool))
+        assert delta.shape == jtr.shape
+        assert not delta.any()
