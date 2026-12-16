@@ -181,6 +181,65 @@ class TestConvergenceFlag:
         assert converged.all()
 
 
+class TestBoundsAndDamping:
+    """The hold of parameters on the bounds and the update of the damping."""
+
+    def test_voxel_with_every_parameter_on_a_bound_converges(self) -> None:
+        """The minimum is the corner of the bounds: the step is zero there.
+
+        A step of zero does not change the cost, thus it must count as
+        accepted, or the voxel never converges.
+        """
+        from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
+        from osipy.dce.models import ToftsModel
+        from osipy.dce.models.binding import BoundDCEModel
+
+        model = ToftsModel()
+        bounds = model.get_bounds()
+        corner = np.array([[bounds["Ktrans"][1]], [bounds["ve"][1]]])
+        time = np.linspace(0.0, 300.0, 65)
+        aif = _reference_aif(time)
+        curve = 3.0 * np.asarray(model.predict(time[:, None], aif[:, None], corner, np))
+
+        params, _, converged = LevenbergMarquardtFitter().fit_batch(
+            BoundDCEModel(model, time, aif), curve
+        )
+
+        assert converged.all()
+        np.testing.assert_array_equal(params, corner)
+
+    def test_damping_update_follows_the_gain_ratio(self) -> None:
+        """Madsen et al. Eq. 2.21: accepted steps by the gain ratio, rejected by nu."""
+        from osipy.common.fitting.least_squares import _update_damping
+
+        damping = np.full(6, 1e-3)
+        nu = np.array([2.0, 2.0, 2.0, 2.0, 2.0, 8.0])
+        accepted = np.array([True, True, True, True, False, False])
+        gain_ratio = np.array([0.0, 0.25, 0.5, 2.0, 0.0, 0.0])
+
+        new_damping, new_nu = _update_damping(damping, nu, accepted, gain_ratio, np)
+
+        factors = [2.0, 1.0 + 0.5**3, 1.0, 1.0 / 3.0, 2.0, 8.0]
+        np.testing.assert_allclose(new_damping, 1e-3 * np.array(factors), rtol=1e-15)
+        np.testing.assert_array_equal(new_nu, [2.0, 2.0, 2.0, 2.0, 4.0, 16.0])
+
+    def test_damping_update_has_no_overflow(self) -> None:
+        """A large gain ratio, and nu at its upper limit, in float32."""
+        from osipy.common.fitting.least_squares import _update_damping
+
+        damping = np.full(2, 1e9, dtype=np.float32)
+        nu = np.full(2, 1e20, dtype=np.float32)
+        accepted = np.array([True, False])
+        gain_ratio = np.array([1e30, 0.0], dtype=np.float32)
+
+        new_damping, new_nu = _update_damping(damping, nu, accepted, gain_ratio, np)
+
+        assert np.all(np.isfinite(new_damping)) and np.all(np.isfinite(new_nu))
+        assert new_damping[0] == pytest.approx(1e9 / 3.0, rel=1e-6)
+        assert new_damping[1] == np.float32(1e10)
+        assert new_nu[1] <= 1e20
+
+
 class TestPredictedRelativeReduction:
     """The helper agrees with a direct solve of the reduced system."""
 
@@ -279,7 +338,7 @@ class TestPredictedRelativeReduction:
 # predicted cost reduction of 1e-6 (its default tolerance). The largest cost
 # excess measured on these problems is 1e-7, thus 1e-5 is a margin of 100.
 # The largest parameter differences measured are 7e-4 relative and 1e-4 of
-# the bound range; the tolerances below are 5 times larger.
+# the bound range; the tolerances below are 7 and 5 times larger.
 COST_TOLERANCE = 1e-5
 PARAMETER_RTOL = 5e-3
 PARAMETER_ATOL = 5e-4
@@ -435,10 +494,12 @@ class TestAgainstScipyReference:
     """
 
     @pytest.mark.parametrize("backend", ["numpy", "cupy"])
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
     @pytest.mark.parametrize("model_name", ["tofts", "extended_tofts", "2cxm"])
     def test_lm_reaches_the_minimum_of_scipy(
-        self, model_name: str, backend: str
+        self, model_name: str, dtype: type, backend: str
     ) -> None:
+        """float32 is the default type of a fit on the GPU."""
         from osipy.common.backend import to_numpy
         from osipy.common.fitting.least_squares import LevenbergMarquardtFitter
         from osipy.dce.models.binding import BoundDCEModel
@@ -447,17 +508,25 @@ class TestAgainstScipyReference:
         model, curves = _reference_problem(model_name)
         time = np.linspace(0.0, 300.0, 65)
         fitted_model = BoundDCEModel(
-            model, xp.asarray(time), xp.asarray(_reference_aif(time))
+            model,
+            xp.asarray(time, dtype=dtype),
+            xp.asarray(_reference_aif(time), dtype=dtype),
         )
 
         params, _, converged = LevenbergMarquardtFitter().fit_batch(
-            fitted_model, xp.asarray(curves)
+            fitted_model, xp.asarray(curves, dtype=dtype)
         )
 
         converged = to_numpy(converged)
-        label = f"{backend}, {model_name}"
+        params = to_numpy(params).astype(np.float64)
+        label = f"{backend}, {np.dtype(dtype).name}, {model_name}"
         assert converged.all(), f"{label}: not converged {np.flatnonzero(~converged)}"
-        _assert_at_reference_minimum(model, curves, to_numpy(params), label)
+        bounds = fitted_model.get_bounds()
+        lower = np.array([[bounds[name][0]] for name in fitted_model.parameters])
+        upper = np.array([[bounds[name][1]] for name in fitted_model.parameters])
+        on_bound = ((params <= lower) | (params >= upper)).any(axis=0)
+        assert on_bound.sum() >= 10, f"{label}: the problem must test the bounds"
+        _assert_at_reference_minimum(model, curves, params, label)
 
     @pytest.mark.parametrize("backend", ["numpy", "cupy"])
     def test_loop_with_a_prior_reaches_the_minimum_of_scipy(self, backend: str) -> None:
@@ -480,19 +549,28 @@ class TestAgainstScipyReference:
             fitted_model.parameters, fitted_model.get_bounds(), observed.dtype, xp
         )
         mean = fitted_model.get_initial_guess_batch(observed, xp)
-        weights = xp.asarray((0.01 / np.array([[0.5], [0.5], [0.1]])) ** 2)
+        # Weights large enough that the fit without the prior fails the check
+        weights = xp.asarray((0.1 / np.array([[0.5], [0.5], [0.1]])) ** 2)
 
-        params, _, converged = levenberg_marquardt_loop(
-            fitted_model,
-            observed,
-            xp.clip(mean, lower, upper),
-            (lower, upper),
-            100,
-            1e-6,
-            xp,
-            prior=(weights, mean),
-        )
+        def fit(prior: Any) -> tuple[Any, Any]:
+            params, _, converged = levenberg_marquardt_loop(
+                fitted_model,
+                observed,
+                xp.clip(mean, lower, upper),
+                (lower, upper),
+                100,
+                1e-6,
+                xp,
+                prior=prior,
+            )
+            return params, converged
 
+        params, converged = fit((weights, mean))
+        without_prior, _ = fit(None)
+
+        assert not np.allclose(
+            to_numpy(params), to_numpy(without_prior), rtol=1e-3, atol=1e-4
+        ), "the prior has no effect on the fit"
         converged = to_numpy(converged)
         label = f"{backend}, extended_tofts with a prior"
         assert converged.all(), f"{label}: not converged {np.flatnonzero(~converged)}"

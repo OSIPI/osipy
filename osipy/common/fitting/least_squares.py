@@ -229,18 +229,35 @@ def levenberg_marquardt_loop(
     zero. Thus the step of these parameters is zero, and the other parameters
     get the step of the problem without them. This is the condition of
     Proposition 1 of [2]_ (a matrix that is diagonal with respect to
-    ``I+(x)``, Eq. 18). The parameters are the same as the parameters that
-    the second condition leaves out. The set is calculated again in each
-    iteration, thus a parameter that the gradient moves into the bounds is
-    free in the next step. Bertsekas uses bounds of 0 only, a set that is
-    larger by a margin (Eq. 32) and a step length from an Armijo rule. This
-    function uses the lower and the upper bounds, no margin, and the
-    damping and the cost test of the LM method.
+    ``I+(x)``, Eq. 18). The second condition also leaves out these
+    parameters. The set is calculated again in each iteration, thus a
+    parameter that the gradient moves into the bounds is free in the next
+    step. Bertsekas uses bounds of 0 only, a set that is larger by a margin
+    (Eq. 32) and a step length from an Armijo rule. He uses the margin
+    because the set without it can make the iterates zigzag near a bound.
+    This function uses the lower and the upper bounds, no margin, and the
+    damping and the cost test of the LM method: a step that goes past a
+    bound is cut at the bound, and a step that increases the cost is
+    rejected.
 
-    A step is accepted when the cost does not increase. A step of zero (for
+    A step is accepted when the new cost is finite and does not increase.
+    A step of zero (for
     example when all parameters are held on their bounds) thus gives a cost
     change of zero, and the voxel converges if the second condition is also
     true.
+
+    The damping ``lambda`` multiplies the diagonal of ``J^T J`` (Marquardt
+    scaling). It changes with the gain ratio ``rho`` of Madsen et al.
+    (Eq. 2.18) [3]_, the actual cost reduction divided by the reduction that
+    the linear model predicts for the step. After an accepted step,
+    ``lambda`` is multiplied by ``max(1/3, 1 - (2 rho - 1)^3)`` and ``nu`` is
+    set to 2. After a rejected step, ``lambda`` is multiplied by ``nu`` and
+    ``nu`` by 2 (Eq. 2.21 of [3]_, from Nielsen 1999). The start value of
+    ``nu`` is 2. Madsen et al. accept a step when ``rho > 0`` and damp with
+    ``lambda I``. This function accepts a step that does not increase the
+    cost, uses the diagonal of ``J^T J``, and calculates the predicted
+    reduction for the step after the clip to the bounds. ``lambda`` stays
+    between 1e-10 and 1e10.
 
     References
     ----------
@@ -251,6 +268,10 @@ def levenberg_marquardt_loop(
     .. [2] Bertsekas DP (1982). Projected Newton methods for optimization
        problems with simple constraints. SIAM J Control Optim 20(2):221-246.
        doi:10.1137/0320018
+    .. [3] Madsen K, Nielsen HB, Tingleff O (2004). Methods for non-linear
+       least squares problems, 2nd edition. Informatics and Mathematical
+       Modelling, Technical University of Denmark.
+       http://www2.imm.dtu.dk/pubdb/edoc/imm3215.pdf
     """
     lower_bounds, upper_bounds = bounds
     n_params, n_voxels = params.shape
@@ -266,8 +287,10 @@ def levenberg_marquardt_loop(
     act_params = params.copy()
     if prior is not None:
         prior_weights, act_mean = prior
-    # Levenberg-Marquardt damping parameter
+    # Levenberg-Marquardt damping parameter, and the factor that increases it
+    # after a rejected step (see Notes)
     act_lambda = 1e-3 * xp.ones(n_voxels, dtype=observed_batch.dtype)
+    act_nu = xp.full(n_voxels, 2.0, dtype=observed_batch.dtype)
     act_prev_cost = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
     # Relative cost reduction that a Gauss-Newton step predicts, at the
     # parameters before the last step
@@ -315,6 +338,7 @@ def levenberg_marquardt_loop(
             if prior is not None:
                 act_mean = act_mean[:, still_active]
             act_lambda = act_lambda[still_active]
+            act_nu = act_nu[still_active]
             act_prev_cost = act_prev_cost[still_active]
             act_predicted = act_predicted[still_active]
 
@@ -350,12 +374,21 @@ def levenberg_marquardt_loop(
         jtj = xp.where(held[:, xp.newaxis, :] | held[xp.newaxis, :, :], 0.0, jtj)
         jtj[diag_idx, diag_idx, :] = xp.where(held & (diagonal == 0), 1.0, diagonal)
 
-        # Vectorized damping
+        # Vectorized damping, on a copy: the predicted gain below uses the
+        # matrix without the damping
+        undamped = jtj
+        jtj = jtj.copy()
         jtj[diag_idx, diag_idx, :] += act_lambda * (jtj[diag_idx, diag_idx, :] + 1e-10)
 
         delta_params = solve_normal_equations(jtj, jtr, xp)
 
         new_params = xp.clip(act_params + delta_params, lower_bounds, upper_bounds)
+        step = new_params - act_params
+        # Cost reduction that the linear model predicts for the step:
+        # 2 s^T J^T r - s^T J^T J s, with J^T J without the damping
+        predicted_gain = 2.0 * xp.sum(step * jtr, axis=0) - xp.einsum(
+            "pn,pqn,qn->n", step, undamped, step
+        )
 
         # Cost check for acceptance
         pred_new = model.predict_array_batch(new_params, xp)
@@ -367,14 +400,19 @@ def levenberg_marquardt_loop(
             xp,
         )
 
-        # Accept/reject per voxel
-        improved = new_cost <= cost
+        # Accept/reject per voxel, and update the damping from the gain ratio
+        improved = xp.isfinite(new_cost) & (new_cost <= cost)
+        has_gain = predicted_gain > 0
+        gain_ratio = xp.where(
+            has_gain, (cost - new_cost) / xp.where(has_gain, predicted_gain, 1.0), 1.0
+        )
+        act_lambda, act_nu = _update_damping(
+            act_lambda, act_nu, improved, gain_ratio, xp
+        )
         act_params = xp.where(improved, new_params, act_params)
         act_prev_cost = xp.where(improved, cost, act_prev_cost)
         pred = xp.where(improved, pred_new, pred)
         cost = xp.where(improved, new_cost, cost)
-        act_lambda = xp.where(improved, act_lambda * 0.5, act_lambda * 2.0)
-        act_lambda = xp.clip(act_lambda, 1e-10, 1e10)
 
     # Write back any remaining active (unconverged) voxels after loop exits
     if active_idx.shape[0] > 0:
@@ -382,6 +420,33 @@ def levenberg_marquardt_loop(
 
     r2 = _r_squared(observed_batch, model.predict_array_batch(params, xp), xp)
     return params, r2, converged
+
+
+def _update_damping(
+    damping: NDArray[np.floating],
+    nu: NDArray[np.floating],
+    accepted: NDArray[np.bool_],
+    gain_ratio: NDArray[np.floating],
+    xp: Any,
+) -> tuple[NDArray[np.floating], NDArray[np.floating]]:
+    """Return the next damping and ``nu`` of each voxel (Madsen et al. Eq. 2.21).
+
+    After an accepted step, the damping is multiplied by
+    ``max(1/3, 1 - (2 rho - 1)^3)`` and ``nu`` is set to 2. After a rejected
+    step, the damping is multiplied by ``nu`` and ``nu`` is doubled. The
+    damping is kept between 1e-10 and 1e10.
+
+    ``rho`` is clipped to [0, 1] first. This gives the same factor (it is
+    1/3 for each ``rho`` of 1 or more) and the cube cannot overflow. ``nu``
+    is kept at 1e20 or less: the damping is then at its upper limit after
+    one more rejected step, thus a larger ``nu`` has no effect and could
+    overflow in float32.
+    """
+    rho = xp.clip(gain_ratio, 0.0, 1.0)
+    decrease = xp.maximum(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0) ** 3)
+    damping = xp.where(accepted, damping * decrease, damping * nu)
+    nu = xp.where(accepted, 2.0, xp.minimum(2.0 * nu, 1e20))
+    return xp.clip(damping, 1e-10, 1e10), nu
 
 
 def numerical_jacobian(
