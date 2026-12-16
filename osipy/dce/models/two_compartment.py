@@ -209,10 +209,10 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
 
         # Time constants of the two exponentials (expconv takes scalar or
         # array time constants)
-        tau1 = xp.where(xp.abs(lambda1) > 1e-15, -1.0 / lambda1, xp.asarray(1e15))
-        tau2 = xp.where(xp.abs(lambda2) > 1e-15, -1.0 / lambda2, xp.asarray(1e15))
+        tau1 = xp.where(lambda1 < -1e-15, -1.0 / lambda1, xp.asarray(1e15))
+        tau2 = xp.where(lambda2 < -1e-15, -1.0 / lambda2, xp.asarray(1e15))
 
         conv1 = expconv(aif, tau1, t_min)
         conv2 = expconv(aif, tau2, t_min)
 
-        return amp1 * conv1 + amp2 * conv2
+        return amp1 * tau1 * conv1 + amp2 * tau2 * conv2

@@ -194,6 +194,37 @@ class TestTwoCompartmentModel:
         assert bounds["ve"][1] <= 1.0  # Volume fraction <= 1
         assert bounds["vp"][1] <= 1.0
 
+    def test_predict_near_zero_ps(self) -> None:
+        """A PS near 0 gives a finite curve near the PS = 0 curve.
+
+        The slow eigenvalue is then near 0, and the model uses a very large
+        time constant for it.
+        """
+        t = np.linspace(0, 300, 121)
+        aif = generate_parker_aif(t)
+        model = TwoCompartmentModel()
+        ps = np.concatenate([[0.0], 10.0 ** np.arange(-20.0, -8.0)])
+        params = np.stack(
+            [
+                np.full_like(ps, 150.0),
+                ps,
+                np.full_like(ps, 0.2),
+                np.full_like(ps, 0.002),
+            ]
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # 1/0 at PS = 0
+            ct = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert np.all(np.isfinite(ct))
+        np.testing.assert_allclose(
+            ct[:, 1:],
+            np.broadcast_to(ct[:, :1], ct[:, 1:].shape),
+            rtol=1e-6,
+            atol=1e-12,
+        )
+
 
 class TestModelRegistry:
     """Tests for model registry functionality."""

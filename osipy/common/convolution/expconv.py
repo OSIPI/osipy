@@ -1,11 +1,10 @@
 """Exponential convolution functions for pharmacokinetic modeling.
 
-This module implements efficient recursive formulas for convolving signals
-with exponential and multi-exponential functions. These are the
-building blocks for compartmental pharmacokinetic models.
+This module implements the recursive formula for the convolution of a signal
+with a normalized exponential function. It is the building block of the
+compartmental pharmacokinetic models.
 
 GPU/CPU agnostic using the xp array module pattern.
-NO scipy dependency: see XP Compatibility Requirements in plan.md.
 
 References
 ----------
@@ -16,9 +15,10 @@ doi:10.1002/mrm.25991
 Attribution
 -----------
 ``expconv`` adapts the recursive exponential-convolution algorithm from
-dcmri v0.6.20 (https://github.com/dcmri/dcmri, module ``dcmri/utils.py``),
-licensed under the Apache License, Version 2.0. Modified: ``(f, T, t)``
-signature, batched/GPU array-module path, and non-normalized output. See the
+dcmri v0.6.20 (https://github.com/dcmri/dcmri, module
+``src/dcmri/utils.py``), licensed under the Apache License, Version 2.0.
+Modified: ``t`` is necessary and ``dt`` is removed, batched/GPU array-module
+path, checks of ``T`` and ``t``, and a series for small time steps. See the
 project NOTICE file.
 """
 
@@ -39,15 +39,18 @@ def expconv(
     T: float | NDArray[np.floating],
     t: NDArray[np.floating],
 ) -> NDArray[np.floating]:
-    """Convolve a signal with exponential decay function(s).
+    """Convolve a signal with normalized exponential function(s).
 
-    Computes the convolution:
+    Computes the convolution of Flouri et al. (2016), Eq. A1:
 
-        (f * exp(-t/T))(t) = integral_0^t f(u) * exp(-(t-u)/T) du
+        g(t) = (1/T) * integral_0^t f(u) * exp(-(t-u)/T) du
 
-    using an efficient recursive formula that avoids explicit numerical
-    integration. This is the fundamental operation for compartmental
-    pharmacokinetic models.
+    The exponential has unit area. Thus ``T * expconv(f, T, t)`` is the
+    convolution with ``exp(-t/T)``, and the result goes to ``f`` when ``T``
+    goes to 0. The first time point is the exception: there the result is 0
+    for each ``T > 0``. The function integrates the exponential exactly and
+    interpolates ``f`` linearly between the time points. The time points can
+    have a non-uniform spacing.
 
     Handles both single-voxel (scalar *T*) and batch (array *T*) cases.
     When *T* is an array, every voxel is processed in a single pass
@@ -60,27 +63,39 @@ def expconv(
         Shape ``(n_times,)`` or ``(n_times, 1)`` or
         ``(n_times, n_voxels)``.
     T : float or ndarray
-        Time constant(s) of the exponential decay in seconds.
+        Time constant(s) of the exponential, in the unit of ``t``.
         Scalar for a single convolution, or array of shape
-        ``(n_voxels,)`` for batch convolution.
+        ``(n_voxels,)`` for batch convolution. ``T = 0`` returns ``f``.
+        An infinite ``T`` returns zeros.
     t : ndarray
-        Time points in seconds. Shape ``(n_times,)`` or
-        ``(n_times, 1)``. Must be monotonically increasing.
+        Time points. Shape ``(n_times,)`` or ``(n_times, 1)``. The values
+        must increase strictly.
 
     Returns
     -------
     ndarray
-        Convolution result.  Shape ``(n_times,)`` for scalar *T*,
+        Convolution result.  The shape of ``f`` for scalar *T*,
         ``(n_times, n_voxels)`` for array *T*.
+
+    Raises
+    ------
+    DataValidationError
+        If ``f`` and ``t`` have different lengths, if ``f`` has more than
+        one column and not one column for each value of ``T``, if ``t``
+        does not increase strictly, or if a value of ``T`` is negative.
 
     Notes
     -----
-    The recursive formula from Flouri et al. (2016) is used:
+    The recursive algorithm of the Appendix of Flouri et al. (2016) is used.
+    With ``x[i] = (t[i+1] - t[i]) / T``:
 
-        E[i] = E[i-1] * exp(-dt/T) + integral_{t[i-1]}^{t[i]} f(u) * exp(-(t[i]-u)/T) du
+        g[i+1] = exp(-x[i]) * g[i] + f[i] * E0 + (f[i+1] - f[i]) * E1 / x[i]
 
-    where the integral within each interval is evaluated analytically
-    assuming piecewise-linear interpolation of f.
+    where ``E0 = 1 - exp(-x[i])`` and ``E1 = x[i] - E0``. The linear
+    interpolation of ``f`` is the only approximation. For ``x`` below 1e-3,
+    the difference ``x - E0`` loses digits, thus ``E1 / x`` comes from the
+    series ``x/2 - x**2/6 + x**3/24 - x**4/120``. The limit of 1e-3 is for
+    float64 values.
 
     This is O(n) in computation time, compared to O(n^2) for naive
     numerical integration.
@@ -91,7 +106,7 @@ def expconv(
     >>> from osipy.common.convolution import expconv
     >>> t = np.linspace(0, 10, 101)
     >>> aif = np.exp(-t / 2)  # Input function
-    >>> T = 5.0  # 5 second time constant
+    >>> T = 5.0  # Time constant in the unit of t
     >>> result = expconv(aif, T, t)
 
     References
@@ -101,69 +116,63 @@ def expconv(
            Magn Reson Med. 76(3):998-1006. doi:10.1002/mrm.25991
     """
     xp = get_array_module(f)
-
     f = xp.asarray(f)
-    t = xp.asarray(t)
-
-    # Flatten t to 1-D (may arrive as (n_time, 1) from batch predict)
-    t_flat = t.ravel()
+    t_flat = xp.asarray(t).ravel()  # may arrive as (n_time, 1) from batch predict
     n = len(t_flat)
 
     T_val = xp.asarray(T)
     is_scalar = T_val.ndim == 0
+    T_arr = T_val.reshape(-1)  # (n_voxels,)
 
+    f_shape = f.shape
     if is_scalar:
-        # --- Scalar T: single convolution ---
-        T_scalar = float(T_val)
-        f_flat = f.ravel()
-
-        if len(f_flat) != n:
+        if f.size != n:
             raise DataValidationError("f and t must have the same length")
-        if n == 0:
-            return xp.array([], dtype=f.dtype)
-        if T_scalar <= 0:
-            return xp.zeros(n, dtype=f.dtype)
-
-        dt_arr = t_flat[1:] - t_flat[:-1]
-        x = dt_arr / T_scalar
-
-        E = xp.exp(-x)
-        E0 = 1.0 - E
-        E1 = x - E0
-
-        df = xp.where(xp.abs(x) > 1e-10, (f_flat[1:] - f_flat[:-1]) / x, 0.0)
-        add = f_flat[:-1] * E0 + df * E1
-
-        result = xp.zeros(n, dtype=f.dtype)
-        for i in range(n - 1):
-            result[i + 1] = E[i] * result[i] + add[i]
-
-        return result * T_scalar
-
-    # --- Array T: batch convolution ---
-    T_arr = T_val
-    n_voxels = len(T_arr)
-
-    if n == 0:
-        return xp.zeros((0, n_voxels), dtype=f.dtype)
-
-    # Normalize f to 2-D so broadcasting works for all input shapes
-    if f.ndim == 1:
+        f = f.reshape(n, 1)
+    elif f.ndim == 1:
         f = f[:, xp.newaxis]
-
+    if f.shape[0] != n:
+        raise DataValidationError("f and t must have the same length")
+    if f.shape[1] not in (1, T_arr.shape[0]):
+        raise DataValidationError(
+            "f must have one column, or one column for each value of T"
+        )
+    if bool(xp.any(T_arr < 0)):
+        raise DataValidationError("T must not be negative")
     dt_arr = t_flat[1:] - t_flat[:-1]
-    x = dt_arr[:, xp.newaxis] / T_arr[xp.newaxis, :]  # (n-1, n_voxels)
+    if not bool(xp.all(dt_arr > 0)):
+        raise DataValidationError("t must increase strictly")
 
-    E = xp.exp(-x)
-    E0 = 1.0 - E
-    E1 = x - E0
+    # T = 0 gives the input signal; these columns are replaced at the end.
+    is_zero = T_arr == 0
+    x = dt_arr[:, xp.newaxis] / xp.where(is_zero, 1.0, T_arr)  # (n-1, n_voxels)
+    # The arrays below have the shape (n-1, n_voxels). They are changed in place,
+    # because each temporary array of this size costs as much as the arithmetic.
+    E0 = xp.expm1(-x)
+    xp.negative(E0, out=E0)  # 1 - exp(-x)
+    E = 1.0 - E0
 
-    f_diff = f[1:] - f[:-1]
-    df = xp.where(xp.abs(x) > 1e-10, f_diff / x, 0.0)
-    add = f[:-1] * E0 + df * E1  # (n-1, n_voxels)
+    # E1/x = 1 - E0/x loses digits for a small x, thus a series is used there:
+    # x/2 - x^2/6 + x^3/24 - x^4/120. The two clamps keep the branch that is
+    # not used free of overflow and of 0/0.
+    x_small = xp.minimum(x, 1e-3)
+    series = x_small / 120.0
+    xp.subtract(1.0 / 24.0, series, out=series)
+    series *= x_small
+    xp.subtract(1.0 / 6.0, series, out=series)
+    series *= x_small
+    xp.subtract(0.5, series, out=series)
+    series *= x_small
+    direct = xp.maximum(x, 1e-3)
+    xp.divide(E0, direct, out=direct)
+    xp.subtract(1.0, direct, out=direct)
+    E1_over_x = xp.where(x < 1e-3, series, direct)
 
-    result = xp.zeros((n, n_voxels), dtype=f.dtype)
+    add = f[:-1] * E0 + (f[1:] - f[:-1]) * E1_over_x  # (n-1, n_voxels)
+
+    result = xp.zeros((n, T_arr.shape[0]), dtype=xp.result_type(f.dtype, x.dtype))
     for i in range(n - 1):
         result[i + 1] = E[i] * result[i] + add[i]
+    result = xp.where(is_zero, f, result)
 
-    return result * T_arr[xp.newaxis, :]
+    return result.reshape(f_shape) if is_scalar else result

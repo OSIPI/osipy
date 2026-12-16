@@ -14,9 +14,10 @@ dcmri — https://github.com/dcmri/dcmri
 
   The expconv function in osipy/common/convolution/expconv.py is a derivative
   work MODIFIED from dcmri version 0.6.20 (Apache-2.0 Section 4(b)): it adapts
-  dcmri's recursive exponential-convolution algorithm (module dcmri/utils.py).
-  Modified: an (f, T, t) signature, batched/GPU-capable execution via the
-  array-module abstraction, and non-normalized output.
+  dcmri's recursive exponential-convolution algorithm (module
+  src/dcmri/utils.py). Modified: t is necessary and dt is removed,
+  batched/GPU-capable execution via the array-module abstraction, checks of T
+  and t, and a series for small time steps.
 
 OSIPI TF6.2 DCE-DSC-MRI Challenges
   https://github.com/OSIPI/TF6.2_DCE-DSC-MRI_Challenges

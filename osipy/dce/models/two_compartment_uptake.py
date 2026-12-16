@@ -180,5 +180,5 @@ class TwoCompartmentUptakeModel(BasePerfusionModel[TwoCompartmentUptakeParams]):
         # Cumulative integral of AIF (handles 1-D and 2-D)
         cum_aif = _cumulative_aif_integral(aif, t_min, xp)
 
-        # Ct = Fp * [(1-E) * expconv(Ca,T,t) + E * ∫Ca dτ]
-        return fp_frac * ((1.0 - E) * conv_term + E * cum_aif)
+        # Ct = Fp * [(1-E) * T * expconv(Ca,T,t) + E * ∫Ca dτ]
+        return fp_frac * ((1.0 - E) * T * conv_term + E * cum_aif)
