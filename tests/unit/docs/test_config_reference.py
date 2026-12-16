@@ -296,7 +296,7 @@ def test_markdown_characters_in_a_description_are_escaped(generator, page):
     The check is for the table rows. A code block shows the text as it is.
     """
     table_rows = [line for line in page.splitlines() if line.startswith("|")]
-    rows = [line for line in table_rows if "T2* of calibration tissue" in line]
+    rows = [line for line in table_rows if "T2* leakage term" in line]
     assert not rows
-    escaped = [line for line in table_rows if r"T2\* of calibration" in line]
+    escaped = [line for line in table_rows if r"T2\* leakage term" in line]
     assert escaped

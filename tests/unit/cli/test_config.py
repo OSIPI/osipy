@@ -538,7 +538,7 @@ class TestASLPipelineYAML:
         assert cfg.acquisition.label_control_order == "label_first"
         assert cfg.m0.method == "single"
         assert cfg.m0.t1_tissue == 1330.0
-        assert cfg.m0.t2_star_tissue is None
+        assert cfg.m0.tr_m0 == 6000.0
         assert cfg.difference.method == "pairwise"
         assert cfg.quantification.method == "single_pld"
         assert cfg.quantification.t1_blood == 1650.0
@@ -603,15 +603,26 @@ class TestASLPipelineYAML:
             m0={
                 "method": "reference_region",
                 "reference_region": "white_matter",
-                "t2_star_tissue": 50.0,
+                "tr_m0": 4000.0,
             }
         )
         assert cfg.m0.method == "reference_region"
         assert cfg.m0.reference_region == "white_matter"
-        assert cfg.m0.t2_star_tissue == 50.0
+        assert cfg.m0.tr_m0 == 4000.0
         # 'single' has no reference_region option (extra=forbid).
         with pytest.raises(ValidationError):
             ASLPipelineYAML(m0={"method": "single", "reference_region": "csf"})
+
+    @pytest.mark.parametrize("method", ["single", "voxelwise", "reference_region"])
+    @pytest.mark.parametrize(
+        ("option", "value"), [("te_m0", 20.0), ("t2_star_tissue", 50.0)]
+    )
+    def test_removed_m0_t2_star_options_are_rejected(
+        self, method: str, option: str, value: float
+    ) -> None:
+        """The options of the removed T2* correction of M0 are unknown keys."""
+        with pytest.raises(ValidationError, match=option):
+            ASLPipelineYAML(m0={"method": method, option: value})
 
     def test_valid_difference_methods(self) -> None:
         """All registered difference methods are selectable via the nested config."""

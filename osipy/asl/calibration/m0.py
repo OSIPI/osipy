@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 
 class _M0CorrectionConfig(MethodConfig):
-    """Options of the M0 corrections that each M0 calibration method shares.
+    """Options of the M0 correction that each M0 calibration method shares.
 
     ``BaseM0Calibration.correct_m0`` reads these options.
     """
@@ -51,16 +51,6 @@ class _M0CorrectionConfig(MethodConfig):
     )
     tr_m0: float = Field(
         default=6000.0, gt=0.0, description="ms, TR of the M0 acquisition"
-    )
-    te_m0: float = Field(
-        default=13.0,
-        ge=0.0,
-        description="ms, TE of the M0 acquisition (used only with t2_star_tissue)",
-    )
-    t2_star_tissue: float | None = Field(
-        default=None,
-        gt=0.0,
-        description="ms, T2* of calibration tissue (omit for no T2* correction)",
     )
 
 
@@ -148,11 +138,6 @@ class VoxelwiseM0Calibration(BaseM0Calibration):
         T1 of the calibration tissue in milliseconds.
     tr_m0 : float
         Repetition time of the M0 acquisition in milliseconds.
-    te_m0 : float
-        Echo time of the M0 acquisition in milliseconds.
-    t2_star_tissue : float | None
-        T2* of the calibration tissue in milliseconds. If None, the method
-        does not apply the T2* decay correction.
     """
 
     name = "voxelwise"
@@ -197,11 +182,6 @@ class ReferenceRegionM0Calibration(BaseM0Calibration):
         T1 of the calibration tissue in milliseconds.
     tr_m0 : float
         Repetition time of the M0 acquisition in milliseconds.
-    te_m0 : float
-        Echo time of the M0 acquisition in milliseconds.
-    t2_star_tissue : float | None
-        T2* of the calibration tissue in milliseconds. If None, the method
-        does not apply the T2* decay correction.
 
     Raises
     ------
@@ -217,15 +197,8 @@ class ReferenceRegionM0Calibration(BaseM0Calibration):
         reference_region: str = "csf",
         t1_tissue: float = 1330.0,
         tr_m0: float = 6000.0,
-        te_m0: float = 13.0,
-        t2_star_tissue: float | None = None,
     ) -> None:
-        super().__init__(
-            t1_tissue=t1_tissue,
-            tr_m0=tr_m0,
-            te_m0=te_m0,
-            t2_star_tissue=t2_star_tissue,
-        )
+        super().__init__(t1_tissue=t1_tissue, tr_m0=tr_m0)
         if reference_region not in _REFERENCE_REGIONS:
             valid = ", ".join(sorted(_REFERENCE_REGIONS))
             msg = f"Unknown reference region '{reference_region}'. Valid: {valid}"
@@ -264,11 +237,6 @@ class SingleM0Calibration(BaseM0Calibration):
         T1 of the calibration tissue in milliseconds.
     tr_m0 : float
         Repetition time of the M0 acquisition in milliseconds.
-    te_m0 : float
-        Echo time of the M0 acquisition in milliseconds.
-    t2_star_tissue : float | None
-        T2* of the calibration tissue in milliseconds. If None, the method
-        does not apply the T2* decay correction.
     """
 
     name = "single"
@@ -322,7 +290,7 @@ def apply_m0_calibration(
     calibrated_data : NDArray[np.floating]
         Calibrated ASL data (ΔM/M0 ratio scaled appropriately).
     m0_corrected : NDArray[np.floating]
-        M0 values after T1/T2* corrections.
+        M0 image after the T1 recovery correction.
 
     Raises
     ------

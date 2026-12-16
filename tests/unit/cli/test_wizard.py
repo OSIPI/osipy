@@ -611,10 +611,10 @@ class TestCollectASLConfig:
         """Pressing Enter for all prompts returns defaults (nested configs)."""
         # Prompts: acquisition (labeling_type, pld, labeling_duration,
         # bolus_duration, label/control order) = 5, m0 method + t1_tissue,
-        # tr_m0, te_m0, t2_star_tissue = 5, difference method = 1,
+        # tr_m0 = 3, difference method = 1,
         # quantification method + t1_blood, partition_coefficient,
-        # labeling_efficiency = 4. Total 15.
-        inputs = _make_input_fn([""] * 15)
+        # labeling_efficiency = 4. Total 13.
+        inputs = _make_input_fn([""] * 13)
         with patch("builtins.input", side_effect=inputs):
             cfg = _collect_fields(ASLPipelineYAML())
         assert cfg["acquisition"] == {
@@ -627,7 +627,6 @@ class TestCollectASLConfig:
             "method": "single",
             "t1_tissue": 1330.0,
             "tr_m0": 6000.0,
-            "te_m0": 13.0,
         }
         assert cfg["difference"] == {"method": "pairwise"}
         assert cfg["quantification"] == {
@@ -639,7 +638,7 @@ class TestCollectASLConfig:
         assert set(cfg) == {"acquisition", "m0", "difference", "quantification"}
 
     def test_optional_values_are_collected(self) -> None:
-        """Optional values (bolus_duration, t2_star_tissue) are kept when given."""
+        """An optional value (bolus_duration) is kept when given."""
         inputs = _make_input_fn(
             [
                 "pasl",  # labeling scheme
@@ -649,9 +648,7 @@ class TestCollectASLConfig:
                 "control_first",  # label/control order
                 "reference_region",  # m0 method
                 "",  # t1_tissue
-                "",  # tr_m0
-                "20",  # te_m0
-                "50",  # t2_star_tissue
+                "4000",  # tr_m0
                 "white_matter",  # reference_region
                 "surround",  # difference method
                 "",  # quantification method: single_pld
@@ -670,8 +667,7 @@ class TestCollectASLConfig:
             "label_control_order": "control_first",
         }
         assert cfg["m0"]["reference_region"] == "white_matter"
-        assert cfg["m0"]["te_m0"] == 20.0
-        assert cfg["m0"]["t2_star_tissue"] == 50.0
+        assert cfg["m0"]["tr_m0"] == 4000.0
         assert cfg["difference"]["method"] == "surround"
         assert cfg["quantification"]["method"] == "single_pld"
         assert cfg["quantification"]["labeling_efficiency"] == 0.98
@@ -688,8 +684,6 @@ class TestCollectASLConfig:
                 "single",  # m0 method
                 "",  # m0 t1_tissue
                 "",  # m0 tr_m0
-                "",  # m0 te_m0
-                "",  # m0 t2_star_tissue: skip
                 "pairwise",  # difference method
                 "",  # quantification method: default multi_pld
                 "",  # t1_blood
@@ -720,7 +714,7 @@ class TestCollectASLConfig:
         }
 
     def test_invalid_pld_prompts_again(self) -> None:
-        inputs = _make_input_fn(["", "abc", "2000"] + [""] * 13)
+        inputs = _make_input_fn(["", "abc", "2000"] + [""] * 11)
         with patch("builtins.input", side_effect=inputs):
             cfg = _collect_fields(ASLPipelineYAML())
         assert cfg["acquisition"]["pld"] == 2000.0
@@ -729,8 +723,8 @@ class TestCollectASLConfig:
         """A collected multi-PLD config validates with every collected value."""
         inputs = _make_input_fn(
             ["casl", "400, 800, 1600", "1500", "", "control_first"]
-            + [""] * 4
-            + ["45"]  # m0 t2_star_tissue
+            + [""] * 2  # m0 method, t1_tissue
+            + ["4000"]  # m0 tr_m0
             + ["mean", "multi_pld"]
             + ["", "1200", "", ""]  # t1_blood, t1_tissue, lambda, alpha
             + ["lm", "", "1e-9", ""]
@@ -743,7 +737,7 @@ class TestCollectASLConfig:
         assert validated.acquisition.pld == [400.0, 800.0, 1600.0]
         assert validated.acquisition.labeling_duration == 1500.0
         assert validated.acquisition.label_control_order == "control_first"
-        assert validated.m0.t2_star_tissue == 45.0
+        assert validated.m0.tr_m0 == 4000.0
         assert validated.difference.method == "mean"
         assert validated.quantification.t1_tissue == 1200.0
         assert validated.quantification.fitter.tolerance == 1e-9
@@ -981,7 +975,7 @@ class TestRunWizard:
         monkeypatch.chdir(tmp_path)
         # asl, a PLD list with the single_pld method, then the data defaults
         # The last answer accepts the default output path, config.yaml.
-        answers = ["3", "", "500, 1000", *[""] * 9, "single_pld", *[""] * 7]
+        answers = ["3", "", "500, 1000", *[""] * 7, "single_pld", *[""] * 7]
         _run_wizard_with(answers)
         assert "needs one PLD" in capsys.readouterr().err
         written = yaml.safe_load((tmp_path / "config.yaml").read_text())

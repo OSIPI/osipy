@@ -186,8 +186,8 @@ The built-in methods are `single`, `voxelwise` and `reference_region`.
 1. Write a class that inherits `BaseM0Calibration`, and implement `calibrate()`.
    `asl_data` is the difference image, and `m0_image` is the M0 image with the same shape. `mask` is a boolean array with that shape or `None`.
    The return value is the calibrated data (the difference image divided by M0) and the corrected M0 image.
-2. If the method has a constructor, pass the shared options (`t1_tissue`, `tr_m0`, `te_m0`, `t2_star_tissue`) to `super().__init__()`.
-   `self.correct_m0()` applies the T1 recovery correction and the T2* correction with these options.
+2. If the method has a constructor, pass the shared options (`t1_tissue`, `tr_m0`) to `super().__init__()`.
+   `self.correct_m0()` applies the T1 recovery correction with these options.
 
 `ASLPipeline` uses `correct_m0()` of the selected method, and the quantification method divides by the corrected M0 image. To apply `calibrate()`, call `apply_m0_calibration()`.
 
@@ -237,7 +237,7 @@ Each voxel of the calibrated data is the difference signal divided by one value,
     assert np.allclose(calibrated, delta_m / np.median(m0_corrected))
     ```
 
-In a YAML config, the method is the `pipeline.m0` block. In the pipeline, this block selects only the T1 and T2* correction of the M0 image (see the warning above).
+In a YAML config, the method is the `pipeline.m0` block. In the pipeline, this block selects only the T1 recovery correction of the M0 image (see the warning above).
 
 ```yaml
 modality: asl

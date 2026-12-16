@@ -64,8 +64,7 @@ class ASLPipelineConfig:
     m0 : str | MethodConfig
         M0 calibration method from the ``M0_CALIBRATIONS`` registry
         (``single``/``voxelwise``/``reference_region``), with its options
-        (``t1_tissue``, ``tr_m0``, ``te_m0``, ``t2_star_tissue``,
-        ``reference_region``).
+        (``t1_tissue``, ``tr_m0``, ``reference_region``).
     difference : str | MethodConfig
         Label/control difference method from the ``DIFFERENCE_METHODS``
         registry (``pairwise``/``surround``/``mean``).
@@ -252,9 +251,9 @@ class ASLPipeline:
                     msg = f"Shape mismatch: ASL {spatial_shape} vs M0 {m0_data.shape}"
                     raise DataValidationError(msg)
                 # Known limitation (T-02): the pipeline uses only the M0 image
-                # after the T1 recovery and T2* corrections. The corrections
-                # are the same for each M0 calibration method, thus the
-                # selected method has no effect on CBF.
+                # after the T1 recovery correction. The correction is the
+                # same for each M0 calibration method, thus the selected
+                # method has no effect on CBF.
                 m0_corrected = M0_CALIBRATIONS.create(self.config.m0).correct_m0(
                     m0_data
                 )

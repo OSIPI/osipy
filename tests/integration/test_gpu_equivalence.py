@@ -573,12 +573,12 @@ class TestASLGPUEquivalence:
         "config",
         [
             {"method": "single"},
-            {"method": "voxelwise", "t2_star_tissue": 50.0, "te_m0": 20.0},
+            {"method": "voxelwise", "t1_tissue": 1600.0, "tr_m0": 2000.0},
             {"method": "reference_region", "reference_region": "csf"},
             {"method": "reference_region", "reference_region": "white_matter"},
             {"method": "reference_region", "reference_region": "custom"},
         ],
-        ids=["single", "voxelwise_t2_star", "ref_csf", "ref_wm", "ref_custom"],
+        ids=["single", "voxelwise_short_tr", "ref_csf", "ref_wm", "ref_custom"],
     )
     def test_m0_calibration_gpu_cpu_equivalence(self, asl_data, config):
         """Each registered M0 calibration gives equal CPU and GPU results."""

@@ -37,25 +37,15 @@ class BaseM0Calibration(BaseComponent):
         J Magn Reson Imaging 1999;9(4):531-538).
     tr_m0 : float
         Repetition time of the M0 acquisition in milliseconds.
-    te_m0 : float
-        Echo time of the M0 acquisition in milliseconds. It has an effect
-        only when ``t2_star_tissue`` is set.
-    t2_star_tissue : float | None
-        T2* of the calibration tissue in milliseconds. If None, the method
-        does not apply the T2* decay correction.
     """
 
     def __init__(
         self,
         t1_tissue: float = 1330.0,
         tr_m0: float = 6000.0,
-        te_m0: float = 13.0,
-        t2_star_tissue: float | None = None,
     ) -> None:
         self.t1_tissue = t1_tissue
         self.tr_m0 = tr_m0
-        self.te_m0 = te_m0
-        self.t2_star_tissue = t2_star_tissue
 
     @abstractmethod
     def calibrate(
@@ -80,14 +70,14 @@ class BaseM0Calibration(BaseComponent):
         calibrated : NDArray[np.floating]
             Calibrated ASL data (delta-M divided by M0).
         m0_corrected : NDArray[np.floating]
-            M0 image after the T1 recovery and T2* corrections.
+            M0 image after the T1 recovery correction.
         """
         ...
 
     def correct_m0(
         self, m0_image: NDArray[np.floating[Any]]
     ) -> NDArray[np.floating[Any]]:
-        """Correct the M0 image for T1 recovery and T2* decay.
+        """Correct the M0 image for incomplete T1 recovery.
 
         Parameters
         ----------
@@ -97,8 +87,7 @@ class BaseM0Calibration(BaseComponent):
         Returns
         -------
         NDArray[np.floating]
-            Corrected M0 image. The T2* correction is applied only when
-            ``t2_star_tissue`` is set and ``te_m0`` is larger than 0.
+            Corrected M0 image.
         """
         xp = get_array_module(m0_image)
 
@@ -106,11 +95,4 @@ class BaseM0Calibration(BaseComponent):
         t1_s = self.t1_tissue / 1000.0
         recovery_factor = 1.0 / (1.0 - xp.exp(-tr_s / t1_s))
         m0_corrected: NDArray[np.floating[Any]] = m0_image * recovery_factor
-
-        if self.t2_star_tissue is not None and self.te_m0 > 0:
-            te_s = self.te_m0 / 1000.0
-            t2_star_s = self.t2_star_tissue / 1000.0
-            t2_factor = xp.exp(te_s / t2_star_s)
-            m0_corrected = m0_corrected * t2_factor
-
         return m0_corrected

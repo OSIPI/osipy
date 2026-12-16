@@ -114,7 +114,7 @@ $$
 
 ### M₀ Acquisition
 
-Acquire a separate M₀ image with a long TR (> 5 s) for full relaxation, no labeling, and the same coil and geometry as ASL.
+Acquire a separate M₀ image with a long TR (> 5 s) for full relaxation, no labeling, and the same coil, geometry and readout as the ASL images. With the same readout, the division by the M₀ image also corrects the differences in transverse relaxation.
 
 ### M₀ Corrections
 
@@ -122,7 +122,6 @@ M₀ may need corrections for:
 
 1. T1 recovery, if TR < 5×T1
 2. Coil sensitivity (spatial B1 variations)
-3. T2* decay, if TE is significant
 
 ## Signal-to-Noise Considerations
 

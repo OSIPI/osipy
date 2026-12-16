@@ -390,13 +390,8 @@ class TestM0Selection:
         [
             ({}, {"tr_m0": 2000.0}),
             ({"tr_m0": 2000.0}, {"tr_m0": 2000.0, "t1_tissue": 1600.0}),
-            ({}, {"t2_star_tissue": 50.0}),
-            (
-                {"t2_star_tissue": 50.0, "te_m0": 13.0},
-                {"t2_star_tissue": 50.0, "te_m0": 30.0},
-            ),
         ],
-        ids=["tr_m0", "t1_tissue", "t2_star_tissue", "te_m0"],
+        ids=["tr_m0", "t1_tissue"],
     )
     def test_option_changes_cbf(
         self, tmp_path, asl_files, method, base_options, changed_options

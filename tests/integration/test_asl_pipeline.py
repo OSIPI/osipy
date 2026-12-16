@@ -486,14 +486,6 @@ class TestASLPipelineOptions:
             self._cbf(m0=SingleM0Config(t1_tissue=1500.0, tr_m0=2000.0)),
             rtol=1e-3,
         )
-        assert not np.allclose(
-            base, self._cbf(m0=SingleM0Config(t2_star_tissue=50.0)), rtol=1e-3
-        )
-        assert not np.allclose(
-            self._cbf(m0=SingleM0Config(t2_star_tissue=50.0, te_m0=13.0)),
-            self._cbf(m0=SingleM0Config(t2_star_tissue=50.0, te_m0=30.0)),
-            rtol=1e-3,
-        )
 
     def test_m0_method_does_not_change_cbf(self) -> None:
         """Known limitation: the pipeline discards the calibrated data.
