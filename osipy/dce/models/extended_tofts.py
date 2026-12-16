@@ -17,7 +17,7 @@ References
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from osipy.common.convolution import convolve_aif
+from osipy.common.convolution import expconv
 from osipy.dce.models.base import (
     BasePerfusionModel,
     ModelParameters,
@@ -84,6 +84,11 @@ class ExtendedToftsModel(BasePerfusionModel[ExtendedToftsParams]):
     - Ktrans is volume transfer constant (OSIPI: Q.PH1.008)
     - kep = Ktrans/ve is the rate constant (OSIPI: Q.PH1.009)
 
+    The integral is computed with ``expconv``: the exponential is integrated
+    exactly, and Cp is interpolated linearly between the time points
+    (Flouri et al. 2016, Appendix). The time points can have a non-uniform
+    spacing.
+
     Assumptions:
 
     - Fast exchange between plasma and EES
@@ -98,6 +103,9 @@ class ExtendedToftsModel(BasePerfusionModel[ExtendedToftsParams]):
            Open Science Initiative for Perfusion Imaging (OSIPI). MRM
            2024;91(5):1761-1773. doi:10.1002/mrm.29840
     .. [3] Tofts PS et al. J Magn Reson Imaging 1999;10(3):223-232.
+    .. [4] Flouri D, Lesnic D, Sourbron SP. Fitting the two-compartment model
+           in DCE-MRI by linear inversion. Magn Reson Med
+           2016;76(3):998-1006. doi:10.1002/mrm.25991
     """
 
     params_class = ExtendedToftsParams
@@ -178,17 +186,16 @@ class ExtendedToftsModel(BasePerfusionModel[ExtendedToftsParams]):
         # Convert time to model units (minutes)
         t_min = self._convert_time(t, xp)
 
-        ve_safe = xp.where(ve > 0, ve, xp.asarray(1e-10))
-        kep = ktrans / ve_safe
+        # T = ve/Ktrans = 1/kep. Ktrans = 0 gives an infinite T, and expconv
+        # then returns zeros.
+        is_zero = ktrans == 0
+        ktrans_safe = xp.where(is_zero, xp.asarray(1.0), ktrans)
+        T = xp.where(is_zero, xp.asarray(float("inf")), ve / ktrans_safe)
 
         # Vascular contribution (broadcasting handles scalar and array vp)
         ct_vascular = vp * aif
 
-        # Time step in minutes
-        dt = float(t_min.ravel()[1] - t_min.ravel()[0]) if t_min.size > 1 else 1.0
-
-        irf = ktrans * xp.exp(-kep * t_min)
-
-        ct_ees = convolve_aif(aif, irf, dt=dt)
+        # Ktrans * exp(-kep*t) = ve * exp(-t/T) / T
+        ct_ees = ve * expconv(aif, T, t_min)
 
         return ct_vascular + ct_ees

@@ -29,7 +29,7 @@ Build a validated, standards-compliant Python library for MRI perfusion analysis
 
 4. Hardware abstraction: all numerical code uses the `xp = get_array_module()` pattern, thus the same code runs on the CPU and on the GPU. GPU acceleration with CuPy is optional. The library operates fully on the CPU when CuPy is not installed.
 
-5. No scipy: all numerical operations use `xp`-compatible code (vectorized Levenberg-Marquardt, FFT convolution, `xp.linalg`) to keep GPU compatibility.
+5. No scipy: all numerical operations use `xp`-compatible code (vectorized Levenberg-Marquardt, recursive exponential convolution, `xp.linalg`) to keep GPU compatibility.
 
 ## 3. Target Users
 
@@ -72,7 +72,7 @@ Build a validated, standards-compliant Python library for MRI perfusion analysis
 - AIF: 5 population models (Parker, Georgiou, Fritz-Hansen, Weinmann, McGrath) + automatic detection
 - I/O: NIfTI, DICOM, and BIDS loading, and BIDS derivative export
 - Fitting: Custom vectorized Levenberg-Marquardt optimizer
-- Convolution: FFT convolution (`convolve_aif`) and recursive exponential convolution (`expconv`, Flouri et al.)
+- Convolution: recursive exponential convolution (`expconv`, Flouri et al.)
 - CLI: `osipy` command for running pipelines from YAML configuration files with Pydantic v2 validation
 
 ### In Scope: Technical
@@ -201,7 +201,7 @@ osipy/
 │   ├── aif/            # Arterial input function (population models, detection, delay, sources)
 │   ├── backend/        # GPU/CPU abstraction (get_array_module, to_gpu, to_numpy, GPUConfig)
 │   ├── config/         # MethodConfig base class for component options
-│   ├── convolution/    # FFT convolution (convolve_aif), exponential convolution (expconv)
+│   ├── convolution/    # Exponential convolution (expconv)
 │   ├── fitting/        # Fitters (Levenberg-Marquardt, Bayesian), batch fitting, fit statistics
 │   ├── io/             # File I/O (NIfTI, DICOM discovery and loading, BIDS)
 │   │   └── metadata/   # Sidecar mapping, defaults, validation, prompts
@@ -265,7 +265,7 @@ All four modalities use a shared `LevenbergMarquardtFitter` via the `FittableMod
 
 The custom Levenberg-Marquardt optimizer fits N voxels at the same time with batched xp operations. It has no Python loops over voxels.
 
-Each pharmacokinetic model has one convolution method. The Tofts and Extended Tofts models use FFT convolution (`convolve_aif`). The 2CXM and 2CUM models use recursive exponential convolution (`expconv`). The Patlak model uses the cumulative integral of the AIF.
+The Tofts, Extended Tofts, 2CXM and 2CUM models use recursive exponential convolution (`expconv`). The Patlak model uses the cumulative integral of the AIF.
 
 ## 7. Features
 
@@ -342,8 +342,7 @@ Each pharmacokinetic model has one convolution method. The Tofts and Extended To
 
 | Feature | Description |
 |---------|-------------|
-| Exponential convolution | Recursive `expconv` using Flouri et al. (2016) formulation. The 2CXM and 2CUM models use it |
-| FFT convolution | `convolve_aif`. The Tofts and Extended Tofts models use it |
+| Exponential convolution | Recursive `expconv` using Flouri et al. (2016) formulation. The Tofts, Extended Tofts, 2CXM and 2CUM models use it |
 
 ### CLI
 

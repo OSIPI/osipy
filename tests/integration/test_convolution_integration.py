@@ -7,7 +7,6 @@ results.
 
 import numpy as np
 
-from osipy.common.convolution import convolve_aif
 from osipy.dce.models.extended_tofts import ExtendedToftsModel, ExtendedToftsParams
 from osipy.dce.models.tofts import ToftsModel, ToftsParams
 from osipy.dsc.deconvolution import DECONVOLUTION_METHODS
@@ -88,7 +87,7 @@ class TestDeconvolutionWithDSCModels:
 
         # Create tissue concentration: C(t) = CBF * AIF ⊗ R(t)
         dt = t[1] - t[0]
-        tissue = convolve_aif(aif, residue / true_cbf, dt=dt)  # Normalized convolution
+        tissue = np.convolve(aif, residue / true_cbf)[:n_time] * dt
         tissue = tissue.reshape(1, 1, 1, n_time)  # 4D shape
 
         # Run SVD deconvolution via registry

@@ -13,54 +13,6 @@ import pytest
 from osipy.common.backend.config import GPUConfig, get_backend, set_backend
 
 
-class TestConvolutionEquivalence:
-    """Test GPU convolution matches CPU implementation."""
-
-    def test_convolve_aif_equivalence(self) -> None:
-        """GPU and CPU convolve_aif should produce identical results."""
-        cp = pytest.importorskip("cupy")
-        from osipy.common.convolution import convolve_aif
-
-        n = 100
-        aif = np.exp(-0.1 * np.arange(n))
-        irf = np.exp(-0.05 * np.arange(n)) * 0.5
-        dt = 1.0
-
-        # CPU result
-        cpu_result = convolve_aif(aif, irf, dt=dt)
-
-        # GPU result
-        gpu_result = convolve_aif(cp.asarray(aif), cp.asarray(irf), dt=dt)
-        gpu_result_np = cp.asnumpy(gpu_result)
-
-        # Check equivalence to 4 significant figures
-        np.testing.assert_array_almost_equal(
-            cpu_result,
-            gpu_result_np,
-            decimal=4,
-            err_msg="GPU convolution does not match CPU to 4 significant figures",
-        )
-
-    def test_convolve_aif_batch_equivalence(self) -> None:
-        """GPU batch convolution should match CPU."""
-        cp = pytest.importorskip("cupy")
-        from osipy.common.convolution import convolve_aif
-
-        n_time = 50
-        n_voxels = 100
-        aif = np.exp(-0.1 * np.arange(n_time))
-        irfs = np.random.rand(n_time, n_voxels) * np.exp(
-            -0.05 * np.arange(n_time)[:, np.newaxis]
-        )
-        dt = 0.5
-
-        cpu_result = convolve_aif(aif, irfs, dt=dt)
-        gpu_result = convolve_aif(cp.asarray(aif), cp.asarray(irfs), dt=dt)
-        gpu_result_np = cp.asnumpy(gpu_result)
-
-        np.testing.assert_array_almost_equal(cpu_result, gpu_result_np, decimal=4)
-
-
 class TestModelPredictionEquivalence:
     """Test GPU model predictions match CPU."""
 

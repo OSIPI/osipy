@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from osipy.common.exceptions import FittingError
+from osipy.common.exceptions import DataValidationError, FittingError
 from osipy.dce.fitting import fit_model
 from osipy.dce.models import (
     DCE_MODELS,
@@ -131,6 +131,166 @@ class TestExtendedToftsModel:
         assert isinstance(guess, ExtendedToftsParams)
         assert guess.Ktrans > 0
         assert guess.vp > 0
+
+
+class TestToftsConvolution:
+    """Tests of the convolution in the Tofts and Extended Tofts models.
+
+    The models integrate the exponential exactly and interpolate the AIF
+    linearly between the time points (``expconv``).
+    """
+
+    KTRANS = 0.1  # 1/min
+    VE = 0.2
+    VP = 0.02
+
+    @staticmethod
+    def _biexponential_aif(t_min: np.ndarray) -> np.ndarray:
+        """AIF with a closed-form Tofts solution, in mM."""
+        return 5.0 * np.exp(-t_min / 0.5) + 2.0 * np.exp(-t_min / 3.0)
+
+    def _tofts_biexponential(self, t_min: np.ndarray) -> np.ndarray:
+        """Analytic Tofts curve for ``_biexponential_aif``."""
+        kep = self.KTRANS / self.VE
+        return self.KTRANS * sum(
+            amp * (np.exp(-t_min / tau) - np.exp(-kep * t_min)) / (kep - 1.0 / tau)
+            for amp, tau in ((5.0, 0.5), (2.0, 3.0))
+        )
+
+    def _tofts_ramp(self, t_min: np.ndarray, slope: float) -> np.ndarray:
+        """Analytic Tofts curve for the AIF ``slope * t``."""
+        kep = self.KTRANS / self.VE
+        return self.KTRANS * slope * (t_min / kep + np.expm1(-kep * t_min) / kep**2)
+
+    def test_linear_aif_is_exact_on_non_uniform_time(self) -> None:
+        """A linear AIF gives the analytic curve on a non-uniform time grid."""
+        rng = np.random.default_rng(0)
+        t = np.concatenate([[0.0], np.cumsum(rng.uniform(1.0, 20.0, 60))])  # s
+        t_min = t / 60.0
+        slope = 0.7  # mM/min
+        aif = slope * t_min
+        expected = self._tofts_ramp(t_min, slope)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=self.KTRANS, ve=self.VE))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, ExtendedToftsParams(Ktrans=self.KTRANS, ve=self.VE, vp=self.VP)
+        )
+
+        np.testing.assert_allclose(ct, expected, rtol=1e-10, atol=1e-14)
+        np.testing.assert_allclose(
+            ct_ext, self.VP * aif + expected, rtol=1e-10, atol=1e-14
+        )
+
+    @pytest.mark.parametrize("dt", [1.0, 2.0, 5.0])
+    def test_curved_aif_matches_analytic_curve(self, dt: float) -> None:
+        """The curve agrees with the analytic solution for time steps to 5 s.
+
+        The only error is the linear interpolation of the AIF, which falls
+        with the square of the time step. A rectangle sum has an error above
+        3% of the peak at each of these time steps.
+        """
+        t = np.arange(0.0, 600.0 + dt, dt)
+        t_min = t / 60.0
+        expected = self._tofts_biexponential(t_min)
+
+        ct = ToftsModel().predict(
+            t,
+            self._biexponential_aif(t_min),
+            ToftsParams(Ktrans=self.KTRANS, ve=self.VE),
+        )
+
+        assert np.max(np.abs(ct - expected)) < 1e-4 * dt**2 * np.max(expected)
+
+    @pytest.mark.parametrize("dt", [1.0, 2.0, 5.0])
+    def test_extended_tofts_fit_recovers_vp(self, dt: float) -> None:
+        """A fit to the analytic curve recovers vp for time steps to 5 s.
+
+        vp takes the error of the convolution near the AIF peak.
+        """
+        t = np.arange(0.0, 600.0 + dt, dt)
+        t_min = t / 60.0
+        aif = self._biexponential_aif(t_min)
+        ct = self.VP * aif + self._tofts_biexponential(t_min)
+
+        result = fit_model("extended_tofts", ct[None, None, None, :], aif, t)
+
+        fitted = {
+            name: float(result.parameter_maps[name].values[0, 0, 0])
+            for name in ("Ktrans", "ve", "vp")
+        }
+        assert fitted["vp"] == pytest.approx(self.VP, rel=5e-3)
+        assert fitted["Ktrans"] == pytest.approx(self.KTRANS, rel=5e-3)
+        assert fitted["ve"] == pytest.approx(self.VE, rel=5e-3)
+
+    def test_zero_ktrans(self) -> None:
+        """Ktrans = 0 gives no leakage term and no warning."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=0.0, ve=self.VE))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, ExtendedToftsParams(Ktrans=0.0, ve=self.VE, vp=self.VP)
+        )
+
+        np.testing.assert_array_equal(ct, np.zeros_like(t))
+        np.testing.assert_allclose(ct_ext, self.VP * aif, rtol=1e-15)
+
+    def test_zero_ve(self) -> None:
+        """ve = 0 gives no leakage term."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=self.KTRANS, ve=0.0))
+
+        np.testing.assert_array_equal(ct, np.zeros_like(t))
+
+    def test_nan_ktrans_gives_nan(self) -> None:
+        """A NaN parameter gives a NaN curve, not a zero curve."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, np.array([np.nan, self.VE]))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, np.array([np.nan, self.VE, self.VP])
+        )
+
+        assert np.all(np.isnan(ct[1:]))
+        assert np.all(np.isnan(ct_ext[1:]))
+
+    def test_negative_ktrans_raises(self) -> None:
+        """A negative Ktrans gives a negative time constant, which is an error."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        with pytest.raises(DataValidationError, match="must not be negative"):
+            ToftsModel().predict(t, aif, ToftsParams(Ktrans=-0.1, ve=self.VE))
+
+    def test_column_input_keeps_its_shape(self) -> None:
+        """Column ``t`` and ``aif`` with one parameter set give a column."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+        params = np.array([self.KTRANS, self.VE, self.VP])
+        model = ExtendedToftsModel()
+
+        column = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert column.shape == (61, 1)
+        np.testing.assert_array_equal(column[:, 0], model.predict(t, aif, params))
+
+    def test_batch_matches_single(self) -> None:
+        """A batch of voxels gives the curve of each voxel alone."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+        params = np.array([[0.05, 0.0, 0.3], [0.2, 0.3, 0.5], [0.0, 0.02, 0.1]])
+        model = ExtendedToftsModel()
+
+        batch = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert batch.shape == (61, 3)
+        for k in range(3):
+            np.testing.assert_array_equal(
+                batch[:, k], model.predict(t, aif, params[:, k])
+            )
 
 
 class TestPatlakModel:

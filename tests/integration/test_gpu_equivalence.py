@@ -195,9 +195,7 @@ class TestDSCDeconvolutionGPUHandling:
 
         # Create tissue concentration via convolution
         dt = t[1] - t[0]
-        from osipy.common.convolution import convolve_aif
-
-        tissue = convolve_aif(aif, residue, dt=dt)
+        tissue = np.convolve(aif, residue)[:n_time] * dt
 
         # Create 4D data (small volume)
         nx, ny, nz = 4, 4, 2
@@ -414,6 +412,25 @@ class TestConvolutionGPUEquivalence:
             result_gpu_np,
             rtol=1e-10,
             err_msg="expconv GPU/CPU results differ",
+        )
+
+    def test_expconv_batch_gpu_cpu_equivalence(self):
+        """Test exponential convolution with an array of time constants."""
+        from osipy.common.convolution import expconv
+
+        t = np.linspace(0, 20, 200)
+        f = np.exp(-t / 3)
+        T = np.array([0.0, 0.5, 5.0, 1e15, np.inf])
+
+        result_cpu = expconv(f, T, t)
+        result_gpu = expconv(to_gpu(f), to_gpu(T), to_gpu(t))
+
+        assert_allclose(
+            result_cpu,
+            to_numpy(result_gpu),
+            rtol=1e-10,
+            atol=1e-300,
+            err_msg="expconv GPU/CPU results differ for an array of T",
         )
 
 

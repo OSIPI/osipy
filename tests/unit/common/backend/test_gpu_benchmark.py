@@ -61,46 +61,6 @@ def benchmark(
     return sum(times) / len(times)
 
 
-class TestConvolutionBenchmark:
-    """Benchmark GPU convolution performance."""
-
-    def test_batch_convolution_speedup(self) -> None:
-        """GPU batch convolution should be faster than CPU for large data."""
-        from osipy.common.convolution import convolve_aif
-
-        n_time = 100
-        n_voxels = 10000  # Large dataset
-
-        aif_np = np.exp(-0.1 * np.arange(n_time)).astype(np.float64)
-        irfs_np = np.random.rand(n_time, n_voxels).astype(np.float64) * 0.1
-
-        aif_gpu = cp.asarray(aif_np)
-        irfs_gpu = cp.asarray(irfs_np)
-
-        def cpu_compute() -> None:
-            convolve_aif(aif_np, irfs_np)
-
-        def gpu_compute() -> None:
-            convolve_aif(aif_gpu, irfs_gpu)
-            cp.cuda.Stream.null.synchronize()
-
-        cpu_time = benchmark(cpu_compute, n_iterations=3)
-        gpu_time = benchmark(gpu_compute, n_iterations=3)
-
-        speedup = cpu_time / gpu_time
-
-        # Log performance
-        print(f"\nBatch convolution ({n_voxels} voxels):")
-        print(f"  CPU time: {cpu_time * 1000:.2f} ms")
-        print(f"  GPU time: {gpu_time * 1000:.2f} ms")
-        print(f"  Speedup: {speedup:.1f}x")
-
-        # GPU should be faster for large datasets
-        assert gpu_time < cpu_time, (
-            f"GPU ({gpu_time:.3f}s) not faster than CPU ({cpu_time:.3f}s)"
-        )
-
-
 class TestFittingBenchmark:
     """Benchmark GPU fitting performance."""
 

@@ -133,7 +133,7 @@ $$
 h(t) = K^{trans} \cdot e^{-k_{ep}t} + v_p \cdot \delta(t)
 $$
 
-The convolution method is fixed for each model. Tofts and Extended Tofts use an FFT convolution (`convolve_aif`). 2CXM and 2CUM use a recursive exponential convolution (`expconv`). Patlak and the uptake term of 2CUM need only the cumulative integral of the AIF.
+Tofts, Extended Tofts, 2CXM and 2CUM use one convolution method, the recursive exponential convolution (`expconv`). This method integrates the exponential function exactly and interpolates the AIF linearly between the time points. Patlak and the uptake term of 2CUM need only the cumulative integral of the AIF.
 
 ### Relationship Between Parameters
 

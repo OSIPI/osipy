@@ -28,7 +28,7 @@ References
    MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
-from osipy.common.convolution import convolve_aif, expconv
+from osipy.common.convolution import expconv
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import (
     AIFError,
@@ -72,7 +72,6 @@ __all__ = [
     "Registry",
     "RegistryChoice",
     "all_registries",
-    "convolve_aif",
     "expconv",
     "registry_choice_of",
 ]

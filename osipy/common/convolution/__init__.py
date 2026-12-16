@@ -3,7 +3,6 @@
 Functions:
 
 - expconv(): Recursive exponential convolution (Flouri et al. 2016)
-- convolve_aif(): FFT-based AIF/impulse-response convolution
 
 References
 ----------
@@ -20,6 +19,5 @@ The expconv function in this package is a derivative work adapted from dcmri
 """
 
 from osipy.common.convolution.expconv import expconv
-from osipy.common.convolution.fft import convolve_aif
 
-__all__ = ["convolve_aif", "expconv"]
+__all__ = ["expconv"]

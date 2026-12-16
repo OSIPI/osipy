@@ -34,7 +34,7 @@ Not every modality depends on every common submodule. A solid arrow shows that a
 
 - All four modalities use the shared Fitting engine (`LevenbergMarquardtFitter`) via the `FittableModel` protocol, plus Backend (array module), ParameterMap, Exceptions, and Types. Each modality wraps its signal model in a binding adapter (`BoundDCEModel`, `BoundIVIMModel`, `BoundASLModel`, `BoundDSCModel`, `BoundGammaVariateModel`) that fixes independent variables so the fitter only sees free parameters.
 - All four modalities share the `BaseSignalModel` base class from common/models (`BasePerfusionModel` for DCE, `IVIMModel` for IVIM, `BuxtonMultiPLDModel` for ASL, `DSCConvolutionModel` for DSC).
-- Only DCE uses the AIF utilities (population AIFs and automatic detection) and the Convolution functions (recursive exponential and FFT). DSC takes the AIF as an array from the caller.
+- Only DCE uses the AIF utilities (population AIFs and automatic detection) and the Convolution function (recursive exponential). DSC takes the AIF as an array from the caller.
 - The CLI and end users use I/O, Validation, and Visualization. The pipelines and the modality modules do not use them.
 
 ## Module Structure
@@ -136,8 +136,8 @@ Reference: [`population`](../reference/common/aif/population.md), [`detection`](
 
 The DCE pharmacokinetic models use this module to convolve the AIF with tissue response functions.
 
-`convolve_aif()` convolves the AIF with a model kernel, and `expconv()` is the recursive convolution with an exponential function for the compartment models.
-Reference: [`fft`](../reference/common/convolution/fft.md), [`expconv`](../reference/common/convolution/expconv.md).
+`expconv()` is the recursive convolution with a normalized exponential function. The Tofts, Extended Tofts, 2CXM and 2CUM models use it.
+Reference: [`expconv`](../reference/common/convolution/expconv.md).
 
 ### Modality Modules
 
