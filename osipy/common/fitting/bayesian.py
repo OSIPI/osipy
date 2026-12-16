@@ -19,7 +19,7 @@ from osipy.common.config import MethodConfig
 from osipy.common.fitting.base import BaseFitter
 from osipy.common.fitting.least_squares import (
     _bound_arrays,
-    damped_least_squares,
+    levenberg_marquardt_loop,
     numerical_jacobian,
 )
 from osipy.common.fitting.registry import FITTERS
@@ -145,7 +145,7 @@ class BayesianFitter(BaseFitter):
     ) -> tuple["NDArray[Any]", "NDArray[Any]", "NDArray[Any]"]:
         """Fit a batch of voxels using vectorized MAP estimation.
 
-        Runs the loop of the LM fitter (``damped_least_squares``) with a
+        Runs the loop of the LM fitter (``levenberg_marquardt_loop``) with a
         prior penalty in the cost function.
 
         Parameters
@@ -190,7 +190,7 @@ class BayesianFitter(BaseFitter):
         # Per-parameter prior weights: (n_params, 1) for broadcasting
         prior_weights = (noise_std / prior_std.reshape(n_params, 1)) ** 2
 
-        return damped_least_squares(
+        return levenberg_marquardt_loop(
             model,
             observed_batch,
             params,

@@ -104,7 +104,7 @@ class TestConvergenceFlag:
         with a cost that is 0.1 % to 0.9 % above the reference, and have
         the flag.
         """
-        from osipy.common.fitting.least_squares import damped_least_squares
+        from osipy.common.fitting.least_squares import levenberg_marquardt_loop
         from osipy.dce.models import DCE_MODELS
         from osipy.dce.models.binding import BoundDCEModel
         from tests.fixtures.osipi_codecollection.dce_csv_loader import load_osipi_dro
@@ -133,10 +133,10 @@ class TestConvergenceFlag:
             return np.sum(residuals**2, axis=0)
 
         # Reference minimum: a fit from the true values with a strict tolerance
-        reference, _, _ = damped_least_squares(
+        reference, _, _ = levenberg_marquardt_loop(
             model, observed, truth.copy(), (lower, upper), 200, 1e-10, np
         )
-        fitted, _, converged = damped_least_squares(
+        fitted, _, converged = levenberg_marquardt_loop(
             model, observed, start.copy(), (lower, upper), 100, 1e-6, np
         )
 
@@ -152,7 +152,7 @@ class TestConvergenceFlag:
         The loop flags these voxels as converged for each floating-point type.
         """
         from osipy.common.backend.array_module import ignore_fp_errors
-        from osipy.common.fitting.least_squares import damped_least_squares
+        from osipy.common.fitting.least_squares import levenberg_marquardt_loop
         from osipy.dce.models import DCE_MODELS
         from osipy.dce.models.binding import BoundDCEModel
 
@@ -174,7 +174,7 @@ class TestConvergenceFlag:
 
         # The fitters run the loop in this context also
         with ignore_fp_errors(np):
-            _, _, converged = damped_least_squares(
+            _, _, converged = levenberg_marquardt_loop(
                 model, observed, start.astype(dtype), (lower, upper), 100, 1e-6, np
             )
 

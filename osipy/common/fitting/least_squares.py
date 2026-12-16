@@ -144,7 +144,7 @@ class LevenbergMarquardtFitter(BaseFitter):
         # Use model's data-dependent initial guesses
         params = model.get_initial_guess_batch(observed_batch, xp)
         params = xp.clip(params, lower_bounds, upper_bounds)
-        return damped_least_squares(
+        return levenberg_marquardt_loop(
             model,
             observed_batch,
             params,
@@ -155,7 +155,7 @@ class LevenbergMarquardtFitter(BaseFitter):
         )
 
 
-def damped_least_squares(
+def levenberg_marquardt_loop(
     model: FittableModel,
     observed_batch: NDArray[np.floating[Any]],
     params: NDArray[Any],
