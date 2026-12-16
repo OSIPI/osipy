@@ -4,6 +4,7 @@ Tests the metadata mapper, validator, prompter, and defaults.
 """
 
 import numpy as np
+import pytest
 
 from osipy.common.io.metadata.defaults import (
     get_default_params,
@@ -15,7 +16,6 @@ from osipy.common.io.metadata.validator import (
     ParameterValidator,
     ValidationResult,
 )
-from osipy.common.io.vendors.base import VendorMetadata
 from osipy.common.types import (
     ASLAcquisitionParams,
     DCEAcquisitionParams,
@@ -233,46 +233,22 @@ class TestMetadataMapper:
         assert params.labeling_duration == 1800.0
         assert params.background_suppression is True
 
-    def test_map_from_vendor_metadata(self):
-        """Test mapping from VendorMetadata."""
+    def test_map_from_bids_sidecar_with_labeling_duration_array(self):
+        """BIDS permits LabelingDuration as an array, with 0 for an m0scan."""
         mapper = MetadataMapper(Modality.ASL, interactive=False)
-
-        vendor_meta = VendorMetadata(
-            vendor="Siemens",
-            tr=5000.0,
-            te=12.0,
-            labeling_type="PCASL",
-            post_labeling_delay=1800.0,
-            labeling_duration=1800.0,
-        )
-
-        params = mapper.map_to_acquisition_params(vendor_metadata=vendor_meta)
-
-        assert isinstance(params, ASLAcquisitionParams)
-        assert params.tr == 5000.0
-        assert params.labeling_type == LabelingType.PCASL
-
-    def test_priority_bids_over_vendor(self):
-        """Test that BIDS takes priority over vendor metadata."""
-        mapper = MetadataMapper(Modality.ASL, interactive=False)
-
-        vendor_meta = VendorMetadata(
-            vendor="Siemens",
-            post_labeling_delay=1500.0,  # Vendor value
-        )
 
         bids_sidecar = {
+            "RepetitionTimePreparation": 4.5,
             "ArterialSpinLabelingType": "PCASL",
-            "PostLabelingDelay": 2.0,  # BIDS value (seconds)
+            "PostLabelingDelay": [0, 1.8, 1.8],
+            "LabelingDuration": [0, 1.8, 1.8],
         }
 
-        params = mapper.map_to_acquisition_params(
-            vendor_metadata=vendor_meta,
-            bids_sidecar=bids_sidecar,
-        )
+        params = mapper.map_to_acquisition_params(bids_sidecar=bids_sidecar)
 
-        # BIDS should take priority
-        assert params.pld == 2000.0  # 2.0s = 2000ms
+        assert isinstance(params, ASLAcquisitionParams)
+        assert params.labeling_duration == (0.0, 1800.0, 1800.0)
+        assert params.effective_labeling_duration == 1800.0
 
     def test_map_dce_params(self):
         """Test mapping DCE parameters."""
@@ -300,6 +276,19 @@ class TestMetadataMapper:
 
         assert isinstance(params, IVIMAcquisitionParams)
         np.testing.assert_array_equal(params.b_values, [0, 50, 100, 200, 400, 800])
+
+    @pytest.mark.parametrize("interactive", [False, True])
+    def test_ivim_b_values_have_no_default(self, interactive):
+        """A sidecar without b-values gives parameters without b-values.
+
+        The test has no terminal, thus ``interactive=True`` cannot prompt.
+        """
+        mapper = MetadataMapper(Modality.IVIM, interactive=interactive)
+
+        params = mapper.map_to_acquisition_params(bids_sidecar={"RepetitionTime": 3})
+
+        assert not isinstance(params, IVIMAcquisitionParams)
+        assert not hasattr(params, "b_values")
 
     def test_map_with_defaults(self):
         """Test that defaults are used when metadata missing."""

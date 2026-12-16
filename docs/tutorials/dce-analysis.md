@@ -5,87 +5,114 @@ DCE-MRI workflow: data loading, T1 mapping, signal-to-concentration conversion, 
 ## Prerequisites
 
 - Completed [Getting Started](getting-started.md) tutorial
-- DCE-MRI data with known acquisition parameters
-- VFA data for T1 mapping (or pre-computed T1 map)
+- No data files are necessary: Step 1 has a script that makes example data.
 
-**Using the CLI?** Generate a config with `osipy --dump-defaults dce > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The PK model, T1 mapping method, concentration model, and population AIF are each selectable config blocks — for example set `t1_mapping_method.fit_method: nonlinear` for LM-refined VFA T1, or `concentration.method: linear` for the linear signal-to-concentration approximation. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
+To run the same analysis from a YAML file, see [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md).
 
 ## Background
 
-DCE-MRI measures tissue perfusion by tracking the passage of a gadolinium-based contrast agent. The analysis pipeline involves:
+DCE-MRI measures tissue perfusion by tracking the passage of a gadolinium-based contrast agent. The analysis has three steps:
 
-1. **T1 Mapping**: Estimate pre-contrast T1 relaxation times
-2. **Signal Conversion**: Convert MRI signal to contrast agent concentration
-3. **Model Fitting**: Fit pharmacokinetic models to extract parameters
+1. T1 mapping: estimate the pre-contrast T1 relaxation times.
+2. Signal conversion: convert the MRI signal to contrast agent concentration.
+3. Model fitting: fit a pharmacokinetic model to get the parameters.
 
-Key parameters include:
+The parameters are:
 
 | Parameter | Symbol | Units | Description |
 |-----------|--------|-------|-------------|
 | Transfer constant | Ktrans | min⁻¹ | Rate of contrast transfer from plasma to EES |
-| EES volume fraction | ve | fraction | Extravascular extracellular space volume |
-| Plasma volume fraction | vp | fraction | Blood plasma volume in tissue |
+| EES volume fraction | ve | fraction (0 to 1) | Extravascular extracellular space volume |
+| Plasma volume fraction | vp | fraction (0 to 1) | Blood plasma volume in tissue |
 
 Symbols and units follow the OSIPI CAPLEX consensus lexicon (Dickie BR
 et al. MRM 2024;91(5):1761-1773, [doi:10.1002/mrm.29840](https://doi.org/10.1002/mrm.29840),
-PMID 37831600). CAPLEX lists ve/vp in mL/100mL; osipy uses the
-numerically-equivalent fraction convention.
+PMID 37831600). CAPLEX gives ve and vp in mL/100mL. osipy reports them as
+fractions (0 to 1). Multiply by 100 to get mL/100mL.
 
 For more theory, see [Understanding Pharmacokinetic Models](../explanation/pharmacokinetic-models.md).
 
 ## Step 1: Load Your Data
 
+You need two NIfTI files of one subject, on the same voxel grid:
+
+- `dce_4d.nii.gz`: the dynamic series. Signal in arbitrary units, shape `(x, y, z, t)`.
+- `vfa_images.nii.gz`: the variable flip angle (VFA) images for T1 mapping. Signal in arbitrary units, shape `(x, y, z, n_flip_angles)`.
+
+You also need the repetition time (ms), the VFA flip angles and the flip angle of the dynamic series (degrees), the time between frames (seconds), and the number of frames before the contrast agent arrives. Set your values in Step 1 (files, TR, VFA flip angles, time between frames) and in Step 4 (flip angle of the dynamic series, baseline frames, relaxivity).
+
+??? example "No data? Make the two example files"
+
+    This script writes `dce_4d.nii.gz` (12 x 12 x 4 voxels, 60 frames) and `vfa_images.nii.gz` (4 flip angles) into the current directory. The tissue follows the Extended Tofts model with Ktrans near 0.1 min⁻¹, ve near 0.2 and vp near 0.02. The contrast agent arrives after 5 baseline frames. The values in Step 1 and Step 4 are the values of these files.
+
+    ```python
+    import numpy as np
+    import osipy
+    from osipy.common.io import save_nifti
+
+    rng = np.random.default_rng(0)
+    shape = (12, 12, 4)
+    tr = 5.0                    # ms
+    time = np.arange(60) * 3.5  # seconds
+    t1 = 1200.0 * (0.9 + 0.2 * rng.random(shape))  # ms
+
+    # Plasma concentration: a Parker AIF that arrives 5 frames late
+    aif_true = osipy.ParkerAIF()(time).concentration
+    aif_true = np.concatenate([np.zeros(5), aif_true[:-5]])
+
+    # Tissue concentration (mM) from the Extended Tofts model
+    model = osipy.ExtendedToftsModel()
+    conc = np.zeros((*shape, time.size))
+    for index in np.ndindex(shape):
+        params = model.params_to_array({
+            "Ktrans": 0.1 * (0.8 + 0.4 * rng.random()),
+            "ve": 0.2 * (0.8 + 0.4 * rng.random()),
+            "vp": 0.02 * (0.8 + 0.4 * rng.random()),
+        })
+        conc[index] = model.predict(time, aif_true, params)
+
+
+    def spgr(flip_angle, r1):
+        """Spoiled gradient echo signal. Flip angle in degrees, R1 in 1/s."""
+        e1 = np.exp(-tr / 1000.0 * r1)
+        alpha = np.deg2rad(flip_angle)
+        return 1000.0 * np.sin(alpha) * (1 - e1) / (1 - np.cos(alpha) * e1)
+
+
+    # DCE signal at 15 degrees with relaxivity 4.5 /mM/s, and VFA signal
+    dce = spgr(15.0, 1000.0 / t1[..., None] + 4.5 * conc)
+    dce *= 1 + 0.002 * rng.standard_normal(dce.shape)
+    vfa = np.stack([spgr(fa, 1000.0 / t1) for fa in (2, 5, 10, 15)], axis=-1)
+
+    save_nifti(dce, "dce_4d.nii.gz", affine=np.eye(4))
+    save_nifti(vfa, "vfa_images.nii.gz", affine=np.eye(4))
+    ```
+
 ```python
 import numpy as np
 import osipy
 
-# Load DCE-MRI data (returns PerfusionDataset)
-dce_dataset = osipy.load_nifti("dce_4d.nii.gz")
+dce_dataset = osipy.load_nifti("dce_4d.nii.gz")   # signal, shape (x, y, z, t)
+vfa_data = osipy.load_nifti("vfa_images.nii.gz")  # signal, shape (x, y, z, n_flip_angles)
 
-# Load VFA images for T1 mapping
-# These should be acquired at different flip angles
-vfa_data = osipy.load_nifti("vfa_images.nii.gz")
-
-# Define acquisition parameters
-flip_angles = [2, 5, 10, 15]  # degrees
-tr = 5.0  # Repetition time in ms
-
-# DCE timing
-n_timepoints = dce_dataset.shape[-1]
-temporal_resolution = 3.5  # seconds between frames
-time = np.arange(n_timepoints) * temporal_resolution
-
-print(f"DCE data shape: {dce_dataset.shape}")
-print(f"VFA data shape: {vfa_data.shape}")
-print(f"Time points: {n_timepoints}, spanning {time[-1]:.1f} seconds")
+tr = 5.0                      # ms, repetition time of both acquisitions
+flip_angles = [2, 5, 10, 15]  # degrees, one for each VFA volume
+time = np.arange(dce_dataset.shape[-1]) * 3.5  # seconds, 3.5 s between frames
 ```
-
-!!! info "Data Organization"
-
-    DCE-MRI data should be a 4D array with shape `(x, y, z, time)`.
-    VFA data should be a 4D array with shape `(x, y, z, flip_angles)`.
 
 ## Step 2: Compute T1 Map
 
-Accurate T1 mapping is essential for converting signal to concentration:
+The conversion from signal to concentration needs the T1 of each voxel before the contrast agent arrives.
 
 ```python
-# Set acquisition parameters on VFA dataset so compute_t1_map has what it needs
-from osipy.dce import DCEAcquisitionParams
-vfa_data.acquisition_params = DCEAcquisitionParams(
-    tr=tr, flip_angles=flip_angles
-)
+t1_result = osipy.compute_t1_map(signal=vfa_data.data, flip_angles=flip_angles, tr=tr)
+t1_values = t1_result.t1_map.values  # ms
+t1_quality = t1_result.quality_mask  # True where the T1 fit is valid
 
-# Compute T1 map using Variable Flip Angle method
-t1_result = osipy.compute_t1_map(vfa_data, method="vfa")
-
-# The result is a T1MappingResult with t1_map (ParameterMap) and quality_mask
-t1_values = t1_result.t1_map.values
-t1_quality = t1_result.quality_mask
-
-print(f"T1 map shape: {t1_values.shape}")
-print(f"T1 range: {t1_values[t1_quality > 0].min():.0f} - {t1_values[t1_quality > 0].max():.0f} ms")
+print(f"T1 range: {t1_values[t1_quality].min():.0f} - {t1_values[t1_quality].max():.0f} ms")
 ```
+
+The example data gives `T1 range: 1080 - 1320 ms`.
 
 !!! tip "T1 Quality Check"
 
@@ -101,52 +128,40 @@ print(f"T1 range: {t1_values[t1_quality > 0].min():.0f} - {t1_values[t1_quality 
 
 ## Step 3: Create a Tissue Mask
 
+The mask keeps the voxels with a mean signal above 10% of the maximum and a valid T1 below 3000 ms. The T1 limit removes CSF.
+
 ```python
-# Simple threshold-based mask
-# Use the mean DCE signal to identify tissue (.data accesses the raw array)
 mean_signal = dce_dataset.data.mean(axis=-1)
-signal_threshold = mean_signal.max() * 0.1  # 10% of max
-
-# Combine with T1 quality
-mask = (mean_signal > signal_threshold) & (t1_quality > 0)
-
-# Optionally: exclude CSF (very high T1)
-mask = mask & (t1_values < 3000)
+mask = (mean_signal > 0.1 * mean_signal.max()) & t1_quality & (t1_values < 3000)
 
 print(f"Tissue voxels: {mask.sum()} / {mask.size}")
 ```
 
+In the example data, all 576 voxels are tissue.
+
 ## Step 4: Convert Signal to Concentration
+
+The relaxivity of 4.5 mM⁻¹ s⁻¹ is the value for Gd-DTPA in water at 3T (Sasaki 2005, PMID 16462135). The relaxivity in plasma in vivo at 3T is lower. Use the value for your contrast agent.
 
 ```python
 from osipy.dce import DCEAcquisitionParams
 
-# Define acquisition parameters
 acq_params = DCEAcquisitionParams(
-    tr=5.0,            # ms
-    te=2.0,            # ms
-    flip_angles=[15],  # degrees (DCE flip angle)
+    tr=tr,             # ms
+    flip_angles=[15],  # degrees, flip angle of the dynamic series
     baseline_frames=5,
-    relaxivity=4.5,    # mM^-1 s^-1 — Gd-DTPA in water at 3T
-                       # (Sasaki 2005, PMID 16462135: R1_3T_water=4.50).
-                       # In vivo plasma r1 at 3T is lower; override for
-                       # agent-specific in-vivo accuracy.
+    relaxivity=4.5,    # 1/(mM s)
 )
-
-# Convert signal to concentration
-# dce_signal_to_concentration wraps signal_to_concentration from osipy.dce
 concentration = osipy.dce_signal_to_concentration(
     signal=dce_dataset.data,
     t1_map=t1_result.t1_map,
     acquisition_params=acq_params,
 )
 
-print(f"Concentration shape: {concentration.shape}")
-
-# Check concentration range
-valid_conc = concentration[mask]
-print(f"Concentration range: {valid_conc.min():.3f} - {valid_conc.max():.3f} mM")
+print(f"Concentration range: {concentration[mask].min():.3f} - {concentration[mask].max():.3f} mM")
 ```
+
+The example data gives `Concentration range: 0.000 - 0.217 mM`.
 
 !!! warning "Negative Concentrations"
 
@@ -158,333 +173,152 @@ print(f"Concentration range: {valid_conc.min():.3f} - {valid_conc.max():.3f} mM"
 
 ## Step 5: Select an Arterial Input Function
 
-The AIF describes contrast agent concentration in blood plasma. You have several options:
+The AIF describes contrast agent concentration in blood plasma.
 
 ### Option A: Population-based AIF (Recommended for beginners)
 
-```python
-# Parker AIF - widely used population average
-# Derived from 23 abdominal cancer patients at 1.5T receiving gadodiamide
-# (Parker 2006, PMID 17036301). Use with caution at 3T, in brain/head-and-neck,
-# or with different contrast agents — consider a measured or study-matched AIF
-# when those conditions differ.
-aif = osipy.ParkerAIF()(time)
+The Parker AIF is a population average from 23 abdominal cancer patients at 1.5T who received gadodiamide (Parker 2006, PMID 17036301). Use it with caution at 3T, in brain or head and neck, or with a different contrast agent. `osipy.GeorgiouAIF` is an alternative with a different shape.
 
-# Alternative: Georgiou AIF (different shape)
-# aif = osipy.GeorgiouAIF()(time)
+```python
+aif = osipy.ParkerAIF()(time)
 
 print(f"AIF peak: {aif.concentration.max():.2f} mM at {time[aif.concentration.argmax()]:.1f} s")
 ```
 
+The output is `AIF peak: 6.07 mM at 10.5 s`.
+
 ### Option B: Measured AIF
 
-```python
-# If you have manually selected an arterial ROI:
-# aif_roi_indices = [...]  # Indices of arterial voxels
-# aif_signal = dce_dataset.data[aif_roi_indices].mean(axis=0)
-
-# Convert to concentration using the same acquisition parameters
-# aif_conc = osipy.dce_signal_to_concentration(
-#     signal=aif_signal,
-#     t1_map=None,  # Pass None if no T1 map for AIF voxels
-#     acquisition_params=acq_params,
-#     t1_blood=1600,  # Blood T1 at 3T in ms
-# )
-
-# Create AIF object
-# aif = osipy.ArterialInputFunction(time=time, concentration=aif_conc)
-```
-
-See [How to Use a Custom AIF](../how-to/use-custom-aif.md) for detailed instructions.
+To measure the AIF in an arterial region of your data, see [How to Use a Custom AIF](../how-to/use-custom-aif.md).
 
 ## Step 6: Fit the Pharmacokinetic Model
 
+The data has baseline frames before the contrast agent arrives. The population AIF has no baseline frames. `fit_delay=True` adds the arterial delay (in seconds) to the fitted parameters, which aligns the AIF with the bolus arrival in each voxel.
+
+The quality mask marks the fitted voxels. The block keeps the fitted voxels that also have R² >= 0.5.
+
 ```python
-# Fit Extended Tofts model
 result = osipy.fit_model(
     "extended_tofts",
     concentration=concentration,
     aif=aif,
     time=time,
-    mask=mask
+    mask=mask,
+    fit_delay=True,
 )
 
-# Extract parameter maps (result is a DCEFitResult object)
-ktrans = result.parameter_maps["Ktrans"].values
-ve = result.parameter_maps["ve"].values
-vp = result.parameter_maps["vp"].values
 r_squared = result.r_squared_map
-quality_mask = result.quality_mask
-
-# Statistics on valid voxels
-valid = quality_mask
-print(f"\nFitting Results (valid voxels: {valid.sum()}):")
-print(f"  Ktrans: {ktrans[valid].mean():.4f} ± {ktrans[valid].std():.4f} min⁻¹")
-print(f"  ve:     {ve[valid].mean():.4f} ± {ve[valid].std():.4f}")
-print(f"  vp:     {vp[valid].mean():.4f} ± {vp[valid].std():.4f}")
-print(f"  R²:     {r_squared[valid].mean():.4f} ± {r_squared[valid].std():.4f}")
+valid = result.quality_mask & (r_squared >= 0.5)
+print(f"Fitting Results (valid voxels: {valid.sum()}):")
+for name, pmap in result.parameter_maps.items():
+    print(f"  {name}: {pmap.values[valid].mean():.4f} ± {pmap.values[valid].std():.4f} {pmap.units}")
+print(f"  R²: {r_squared[valid].mean():.4f}")
 ```
+
+Output for the example data:
+
+```text
+Fitting Results (valid voxels: 576):
+  Ktrans: 0.0994 ± 0.0119 1/min
+  ve: 0.1996 ± 0.0232 fraction
+  vp: 0.0199 ± 0.0023 fraction
+  delay: 17.5024 ± 0.0242 s
+  R²: 0.9997
+```
+
+The means are close to the values of the example data (Ktrans 0.1 min⁻¹, ve 0.2, vp 0.02, arrival after 5 frames of 3.5 s).
 
 See [Understanding Pharmacokinetic Models](../explanation/pharmacokinetic-models.md) for model comparison and selection guidance.
 
 ### Compare with Standard Tofts
 
+The Standard Tofts model has no vp term. The example data has plasma signal, thus the Standard Tofts fit has a lower R² (0.9238 against 0.9997).
+
 ```python
-# Compare with Standard Tofts
 result_standard = osipy.fit_model(
-    "tofts",
-    concentration=concentration,
-    aif=aif,
-    time=time,
-    mask=mask
+    "tofts", concentration=concentration, aif=aif, time=time, mask=mask, fit_delay=True
 )
 
-print(f"\nStandard Tofts R²: {result_standard.r_squared_map[valid].mean():.4f}")
+print(f"Standard Tofts R²: {result_standard.r_squared_map[valid].mean():.4f}")
 print(f"Extended Tofts R²: {r_squared[valid].mean():.4f}")
 ```
 
 ## Step 7: Visualize Results
 
-### Parameter Maps
+This block shows the middle slice of each parameter map and of the R² map. For color maps and layouts, see [How to Visualize Parameter Maps](../how-to/visualize-parameter-maps.md).
 
 ```python
 import matplotlib.pyplot as plt
 
-# Select a representative slice
-slice_idx = dce_dataset.shape[2] // 2
-
-fig, axes = plt.subplots(2, 3, figsize=(12, 8))
-
-# Row 1: Parameter maps
-im0 = axes[0, 0].imshow(ktrans[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.5)
-axes[0, 0].set_title('Ktrans (min⁻¹)')
-plt.colorbar(im0, ax=axes[0, 0])
-
-im1 = axes[0, 1].imshow(ve[:, :, slice_idx], cmap='viridis', vmin=0, vmax=1)
-axes[0, 1].set_title('ve')
-plt.colorbar(im1, ax=axes[0, 1])
-
-im2 = axes[0, 2].imshow(vp[:, :, slice_idx], cmap='plasma', vmin=0, vmax=0.2)
-axes[0, 2].set_title('vp')
-plt.colorbar(im2, ax=axes[0, 2])
-
-# Row 2: Quality metrics
-im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0, vmax=1)
-axes[1, 0].set_title('R²')
-plt.colorbar(im3, ax=axes[1, 0])
-
-im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap='binary')
-axes[1, 1].set_title('Quality Mask')
-plt.colorbar(im4, ax=axes[1, 1])
-
-# Anatomy reference
-im5 = axes[1, 2].imshow(mean_signal[:, :, slice_idx], cmap='gray')
-axes[1, 2].set_title('Mean Signal')
-plt.colorbar(im5, ax=axes[1, 2])
-
-for ax in axes.flat:
-    ax.axis('off')
-
-plt.tight_layout()
-plt.savefig('dce_parameter_maps.png', dpi=300, bbox_inches='tight')
-plt.show()
+z = dce_dataset.shape[2] // 2
+fig, axes = plt.subplots(1, 4, figsize=(14, 3))
+for ax, name in zip(axes, ["Ktrans", "ve", "vp"]):
+    fig.colorbar(ax.imshow(result.parameter_maps[name].values[:, :, z]), ax=ax)
+    ax.set_title(name)
+fig.colorbar(axes[3].imshow(r_squared[:, :, z], cmap="gray", vmin=0, vmax=1), ax=axes[3])
+axes[3].set_title("R²")
+fig.savefig("dce_parameter_maps.png")
 ```
 
-### Visualize Time Curves
+This block shows the AIF and the concentration curves of a maximum of 5 valid voxels.
 
 ```python
-# Plot concentration time curves for sample voxels
-fig, ax = plt.subplots(figsize=(10, 5))
-
-# AIF
-ax.plot(time, aif.concentration, 'r-', linewidth=2, label='AIF')
-
-# Sample tissue voxels
-sample_indices = np.where(valid)
-n_samples = min(5, len(sample_indices[0]))
-for i in range(n_samples):
-    x, y, z = sample_indices[0][i*10], sample_indices[1][i*10], sample_indices[2][i*10]
-    ax.plot(time, concentration[x, y, z, :], alpha=0.5, label=f'Voxel {i+1}')
-
-ax.set_xlabel('Time (s)')
-ax.set_ylabel('Concentration (mM)')
-ax.set_title('DCE-MRI Concentration Time Curves')
+fig, ax = plt.subplots()
+ax.plot(time, aif.concentration, "r-", label="AIF")
+for x, y, z in np.argwhere(valid)[::100][:5]:
+    ax.plot(time, concentration[x, y, z], alpha=0.5, label=f"Voxel ({x}, {y}, {z})")
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("Concentration (mM)")
 ax.legend()
-ax.grid(True, alpha=0.3)
-
-plt.savefig('dce_time_curves.png', dpi=150)
-plt.show()
+fig.savefig("dce_time_curves.png")
 ```
 
 ## Step 8: Export Results
 
-Save your results in BIDS-compliant format:
-
-!!! warning "Experimental Feature"
-
-    BIDS derivative export is partially implemented and may not produce fully compliant output for all use cases.
-
-### Export to BIDS derivatives
+`export_bids` writes the parameter maps as BIDS derivatives.
 
 ```python
-# Export to BIDS derivatives
-# export_bids signature: (parameter_maps, output_dir, subject_id, session_id, metadata)
-# parameter_maps must be dict[str, ParameterMap]
 osipy.export_bids(
     parameter_maps=result.parameter_maps,
     output_dir="derivatives/osipy",
     subject_id="01",
     session_id="01",
 )
-
-print("Results exported to derivatives/osipy/")
 ```
 
-The output structure will be:
+`export_bids` writes one file for each map in `parameter_maps`, and one JSON sidecar. The output structure is:
 
 ```text
 derivatives/osipy/
+├── dataset_description.json
 └── sub-01/
     └── ses-01/
         └── perf/
             ├── sub-01_ses-01_Ktrans.nii.gz
+            ├── sub-01_ses-01_delay.nii.gz
             ├── sub-01_ses-01_ve.nii.gz
             ├── sub-01_ses-01_vp.nii.gz
-            ├── sub-01_ses-01_R2.nii.gz
-            ├── sub-01_ses-01_quality-mask.nii.gz
-            └── sub-01_ses-01_dce.json  # Provenance metadata
+            └── sub-01_ses-01_perf.json
 ```
 
-## Complete Example
+## The Same Analysis in One Call
 
-### Pipeline
+`DCEPipeline` does Steps 2 to 6 in one call. This block uses the data and the acquisition parameters of the steps above. It gives the same parameter maps.
 
 ```python
-from pathlib import Path
-
-import numpy as np
-
-import osipy
-from osipy.common.io import save_nifti
-from osipy.dce import DCEAcquisitionParams
-
-DATA_DIR = Path("/path/to/dce_dicom_dir")
-OUT = Path("osipy_output")
-
-series = osipy.discover_dicom(DATA_DIR)
-perf = osipy.load_dicom_series(
-    next(s for s in series if s.role_hint == "dynamic"),
-    modality=osipy.Modality.DCE,
-)
-vfa = osipy.load_dicom_series(
-    [s for s in series if s.role_hint == "vfa"],
-    modality=osipy.Modality.DCE,
+config = osipy.DCEPipelineConfig(acquisition_params=acq_params, fit_delay=True)
+pipeline_result = osipy.DCEPipeline(config).run(
+    dce_dataset,
+    time=time,
+    t1_data=vfa_data,
+    flip_angles=np.array(flip_angles),
+    tr=tr,
 )
 
-config = osipy.DCEPipelineConfig(
-    acquisition_params=DCEAcquisitionParams(
-        tr=perf.acquisition_params.tr,
-        te=perf.acquisition_params.te,
-        flip_angles=[perf.acquisition_params.flip_angle],
-        baseline_frames=5,
-        relaxivity=4.5,
-    ),
-)
-result = osipy.DCEPipeline(config).run(
-    perf,
-    time=perf.time_points,
-    t1_data=vfa,
-    flip_angles=vfa.acquisition_params.flip_angles,
-    tr=vfa.acquisition_params.tr,
-)
-
-OUT.mkdir(exist_ok=True)
-for name, pmap in result.fit_result.parameter_maps.items():
-    save_nifti(
-        pmap, OUT / f"{name.lower().replace('*', '_star')}.nii.gz", affine=perf.affine
-    )
-save_nifti(
-    result.fit_result.quality_mask.astype(np.uint8),
-    OUT / "quality_mask.nii.gz",
-    affine=perf.affine,
-)
+print(list(pipeline_result.fit_result.parameter_maps))  # ['Ktrans', 've', 'vp', 'delay']
 ```
 
-### Stepwise
-
-```python
-from pathlib import Path
-
-import numpy as np
-
-import osipy
-from osipy.common.io import save_nifti
-from osipy.dce import DCEAcquisitionParams
-from osipy.dce.concentration import signal_to_concentration
-from osipy.dce.t1_mapping import compute_t1_vfa
-
-DATA_DIR = Path("/path/to/dce_dicom_dir")
-OUT = Path("osipy_output_stepwise")
-
-# 1. Load dynamic + VFA series.
-series = osipy.discover_dicom(DATA_DIR)
-perf = osipy.load_dicom_series(
-    next(s for s in series if s.role_hint == "dynamic"),
-    modality=osipy.Modality.DCE,
-)
-vfa = osipy.load_dicom_series(
-    [s for s in series if s.role_hint == "vfa"],
-    modality=osipy.Modality.DCE,
-)
-
-# 2. VFA T1 mapping (linear SPGR solve).
-t1_result = compute_t1_vfa(
-    signal=vfa.data,
-    flip_angles=vfa.acquisition_params.flip_angles,
-    tr=vfa.acquisition_params.tr,
-    method="linear",
-)
-t1_map = t1_result.t1_map
-
-# 3. Signal → concentration (SPGR equation).
-acq = DCEAcquisitionParams(
-    tr=perf.acquisition_params.tr,
-    te=perf.acquisition_params.te,
-    flip_angles=[perf.acquisition_params.flip_angle],
-    baseline_frames=5,
-    relaxivity=4.5,
-)
-concentration = signal_to_concentration(
-    signal=perf.data,
-    t1_map=t1_map,
-    acquisition_params=acq,
-    method="spgr",
-)
-
-# 4. Population AIF: build the model, then sample it at the timepoints.
-aif_model = osipy.ParkerAIF()
-aif = aif_model(perf.time_points)
-
-# 5. Extended Tofts fit.
-fit_result = osipy.fit_model(
-    model_name="extended_tofts",
-    concentration=concentration,
-    aif=aif,
-    time=perf.time_points,
-)
-
-# 6. Save.
-OUT.mkdir(exist_ok=True)
-for name, pmap in fit_result.parameter_maps.items():
-    save_nifti(
-        pmap, OUT / f"{name.lower().replace('*', '_star')}.nii.gz", affine=perf.affine
-    )
-save_nifti(
-    fit_result.quality_mask.astype(np.uint8),
-    OUT / "quality_mask.nii.gz",
-    affine=perf.affine,
-)
-```
+To load DICOM data for the pipeline, see [How to Load Perfusion Data](../how-to/load-perfusion-data.md).
 
 ## Next Steps
 
@@ -497,8 +331,8 @@ save_nifti(
 
 ### Low R² Values
 
-- Check T1 map quality (typical R² > 0.9 for VFA fitting)
-- Verify AIF timing matches bolus arrival — try `fit_delay=True` to estimate arterial delay automatically
+- Check `t1_result.quality_mask` and the T1 range from Step 2
+- Verify AIF timing matches bolus arrival. Step 6 uses `fit_delay=True` to estimate the arterial delay
 - Consider simpler model (Standard Tofts)
 
 ### Unrealistic Ktrans Values
@@ -510,5 +344,5 @@ save_nifti(
 ### Memory Issues
 
 - Use masking to reduce voxel count
-- Process in chunks for very large datasets
+- Process in chunks for large datasets
 - Consider GPU acceleration for large-scale fitting

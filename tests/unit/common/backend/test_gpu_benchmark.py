@@ -61,85 +61,6 @@ def benchmark(
     return sum(times) / len(times)
 
 
-class TestConvolutionBenchmark:
-    """Benchmark GPU convolution performance."""
-
-    def test_batch_convolution_speedup(self) -> None:
-        """GPU batch convolution should be faster than CPU for large data."""
-        from osipy.common.convolution import convolve_aif
-
-        n_time = 100
-        n_voxels = 10000  # Large dataset
-
-        aif_np = np.exp(-0.1 * np.arange(n_time)).astype(np.float64)
-        irfs_np = np.random.rand(n_time, n_voxels).astype(np.float64) * 0.1
-
-        aif_gpu = cp.asarray(aif_np)
-        irfs_gpu = cp.asarray(irfs_np)
-
-        def cpu_compute() -> None:
-            convolve_aif(aif_np, irfs_np)
-
-        def gpu_compute() -> None:
-            convolve_aif(aif_gpu, irfs_gpu)
-            cp.cuda.Stream.null.synchronize()
-
-        cpu_time = benchmark(cpu_compute, n_iterations=3)
-        gpu_time = benchmark(gpu_compute, n_iterations=3)
-
-        speedup = cpu_time / gpu_time
-
-        # Log performance
-        print(f"\nBatch convolution ({n_voxels} voxels):")
-        print(f"  CPU time: {cpu_time * 1000:.2f} ms")
-        print(f"  GPU time: {gpu_time * 1000:.2f} ms")
-        print(f"  Speedup: {speedup:.1f}x")
-
-        # GPU should be faster for large datasets
-        assert gpu_time < cpu_time, (
-            f"GPU ({gpu_time:.3f}s) not faster than CPU ({cpu_time:.3f}s)"
-        )
-
-
-class TestBatchProcessorBenchmark:
-    """Benchmark GPU batch processing performance."""
-
-    def test_batch_processor_speedup(self) -> None:
-        """GPU batch processing should be faster than CPU."""
-        from osipy.common.backend.batch import BatchProcessor
-
-        n_samples = 100000
-        data = np.random.randn(n_samples, 50).astype(np.float64)
-
-        def heavy_compute(x: np.ndarray) -> np.ndarray:
-            xp = (
-                cp.get_array_module(x) if hasattr(x, "__cuda_array_interface__") else np
-            )
-            return xp.sin(x) * xp.exp(-(x**2) / 10) + xp.cos(x * 2)
-
-        cpu_processor = BatchProcessor(batch_size=10000, use_gpu=False)
-        gpu_processor = BatchProcessor(batch_size=10000, use_gpu=True)
-
-        def cpu_compute() -> None:
-            cpu_processor.map(data, heavy_compute)
-
-        def gpu_compute() -> None:
-            gpu_processor.map(data, heavy_compute)
-            cp.cuda.Stream.null.synchronize()
-
-        cpu_time = benchmark(cpu_compute, n_iterations=3)
-        gpu_time = benchmark(gpu_compute, n_iterations=3)
-
-        speedup = cpu_time / gpu_time
-
-        print(f"\nBatch processing ({n_samples} samples):")
-        print(f"  CPU time: {cpu_time * 1000:.2f} ms")
-        print(f"  GPU time: {gpu_time * 1000:.2f} ms")
-        print(f"  Speedup: {speedup:.1f}x")
-
-        assert gpu_time < cpu_time
-
-
 class TestFittingBenchmark:
     """Benchmark GPU fitting performance."""
 
@@ -154,9 +75,11 @@ class TestFittingBenchmark:
         from osipy.dce.models.binding import BoundDCEModel
         from osipy.dce.models.tofts import ToftsModel
 
-        # Create test data with >10000 voxels for meaningful GPU speedup
+        # The GPU cost of one fit is mostly fixed: kernel compilation on first
+        # use and per-call launch overhead. Use enough voxels that this fixed
+        # cost is small against the CPU time.
         np.random.seed(42)
-        n_voxels_side = 25  # 25^3 = 15625 voxels
+        n_voxels_side = 40  # 40^3 = 64000 voxels
         nx, ny, nz = n_voxels_side, n_voxels_side, n_voxels_side
         nt = 30
 
@@ -191,6 +114,10 @@ class TestFittingBenchmark:
         # GPU fitting
         gpu_fitter = LevenbergMarquardtFitter(max_iterations=50)
         bound_model_gpu = BoundDCEModel(model, t, aif)
+
+        # Warm-up on a small volume, so that kernel compilation is not timed
+        gpu_fitter.fit_image(bound_model_gpu, ct_4d[:4, :4, :4], mask=mask[:4, :4, :4])
+        cp.cuda.Stream.null.synchronize()
 
         start = time.perf_counter()
         gpu_fitter.fit_image(bound_model_gpu, ct_4d, mask=mask)
@@ -260,10 +187,7 @@ class TestASLQuantificationBenchmark:
 
     def test_cbf_quantification_speedup(self) -> None:
         """GPU CBF quantification should be faster than CPU for large volumes."""
-        from osipy.asl.quantification.cbf import (
-            ASLQuantificationParams,
-            _quantify_pcasl,
-        )
+        from osipy.asl import QUANTIFICATION_METHODS, ASLAcquisitionParams
 
         # Large brain volume for meaningful GPU speedup
         nx, ny, nz = 128, 128, 64
@@ -271,16 +195,17 @@ class TestASLQuantificationBenchmark:
 
         delta_m_np = np.random.rand(nx, ny, nz).astype(np.float64) * 100
         m0_np = np.full((nx, ny, nz), 1000.0, dtype=np.float64)
-        params = ASLQuantificationParams()
+        method = QUANTIFICATION_METHODS.create("single_pld")
+        acquisition = ASLAcquisitionParams()
 
         delta_m_gpu = cp.asarray(delta_m_np)
         m0_gpu = cp.asarray(m0_np)
 
         def cpu_compute() -> None:
-            _quantify_pcasl(delta_m_np, m0_np, params)
+            method.compute_cbf(delta_m_np, m0_np, acquisition)
 
         def gpu_compute() -> None:
-            _quantify_pcasl(delta_m_gpu, m0_gpu, params)
+            method.compute_cbf(delta_m_gpu, m0_gpu, acquisition)
             cp.cuda.Stream.null.synchronize()
 
         cpu_time = benchmark(cpu_compute, n_iterations=5)

@@ -5,17 +5,36 @@ including T1 mapping, signal-to-concentration conversion, and
 pharmacokinetic model fitting following the OSIPI CAPLEX lexicon.
 
 Available models:
-    - Tofts (OSIPI: M.IC1.004)
-    - Extended Tofts (OSIPI: M.IC1.005)
-    - Patlak (OSIPI: M.IC1.006)
-    - Two-Compartment Exchange Model (OSIPI: M.IC1.009)
 
-Key quantities:
-    - Ktrans: Volume transfer constant (OSIPI: Q.PH1.008), 1/min
-    - ve: Extravascular extracellular volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
-    - vp: Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
-    - Fp: Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL
-    - PS: Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL
+- Tofts (OSIPI: M.IC1.004)
+- Extended Tofts (OSIPI: M.IC1.005)
+- Patlak (OSIPI: M.IC1.006)
+- Two-Compartment Exchange Model (OSIPI: M.IC1.009)
+- Two-Compartment Uptake Model (OSIPI: M.IC1.007)
+
+Quantities:
+
+- Ktrans: Volume transfer constant (OSIPI: Q.PH1.008), 1/min
+- ve: Extravascular extracellular volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
+- vp: Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1]
+- Fp: Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL
+- PS: Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL
+
+DCE has three component types. Each one has a registry and a base class.
+Use ``REGISTRY.register`` to add a component, ``REGISTRY.create`` to make
+one, and ``REGISTRY.names`` to list the names:
+
+- Pharmacokinetic model: ``DCE_MODELS``, ``BasePerfusionModel``
+- T1 mapping method: ``T1_METHODS``, ``BaseT1Method``
+- Signal-to-concentration model: ``CONCENTRATION_MODELS``,
+  ``BaseConcentrationModel``
+
+The AIF component types (population AIF model, AIF detector, AIF source)
+are in ``osipy.common.aif``. The fitter registry is in
+``osipy.common.fitting``.
+
+``DCEAcquisitionParams`` (from ``osipy.common.types``) holds the values
+that the acquisition fixes (TR, flip angles, baseline frames, relaxivity).
 
 GPU Acceleration
 ----------------
@@ -30,7 +49,7 @@ compute_t1_map
 signal_to_concentration
     Convert signal intensity to indicator concentration (OSIPI: Q.IC1.001).
 fit_model
-    Fit any registered DCE model by name.
+    Fit a registered DCE model, selected by name or by config.
 
 References
 ----------
@@ -39,13 +58,11 @@ References
 .. [3] Tofts PS et al. J Magn Reson Imaging 1999;10(3):223-232.
 """
 
-# T1 mapping
 # Signal to concentration
 from osipy.dce.concentration import (
+    CONCENTRATION_MODELS,
+    BaseConcentrationModel,
     DCEAcquisitionParams,
-    get_concentration_model,
-    list_concentration_models,
-    register_concentration_model,
     signal_to_concentration,
 )
 
@@ -57,7 +74,7 @@ from osipy.dce.fitting import (
 
 # Pharmacokinetic models
 from osipy.dce.models import (
-    MODEL_REGISTRY,
+    DCE_MODELS,
     BasePerfusionModel,
     ExtendedToftsModel,
     ExtendedToftsParams,
@@ -68,53 +85,44 @@ from osipy.dce.models import (
     ToftsParams,
     TwoCompartmentModel,
     TwoCompartmentParams,
-    get_model,
-    list_models,
-    register_model,
+    TwoCompartmentUptakeModel,
+    TwoCompartmentUptakeParams,
 )
+
+# T1 mapping
 from osipy.dce.t1_mapping import (
-    compute_t1_look_locker,
+    T1_METHODS,
+    BaseT1Method,
+    LookLockerConfig,
+    T1MappingResult,
+    VFAConfig,
     compute_t1_map,
-    compute_t1_vfa,
-    get_t1_method,
-    list_t1_methods,
-    register_t1_method,
 )
 
 __all__ = [
-    # Model registry
-    "MODEL_REGISTRY",
-    # Models - base
+    "CONCENTRATION_MODELS",
+    "DCE_MODELS",
+    "T1_METHODS",
+    "BaseConcentrationModel",
     "BasePerfusionModel",
+    "BaseT1Method",
     "DCEAcquisitionParams",
-    # Fitting
     "DCEFitResult",
     "ExtendedToftsModel",
     "ExtendedToftsParams",
+    "LookLockerConfig",
     "ModelParameters",
     "PatlakModel",
     "PatlakParams",
-    # Models - implementations
+    "T1MappingResult",
     "ToftsModel",
     "ToftsParams",
     "TwoCompartmentModel",
     "TwoCompartmentParams",
-    "compute_t1_look_locker",
-    # T1 mapping
+    "TwoCompartmentUptakeModel",
+    "TwoCompartmentUptakeParams",
+    "VFAConfig",
     "compute_t1_map",
-    "compute_t1_vfa",
     "fit_model",
-    "get_concentration_model",
-    "get_model",
-    "get_t1_method",
-    "list_concentration_models",
-    "list_models",
-    "list_t1_methods",
-    # Concentration registry
-    "register_concentration_model",
-    "register_model",
-    # T1 registry
-    "register_t1_method",
-    # Signal to concentration
     "signal_to_concentration",
 ]

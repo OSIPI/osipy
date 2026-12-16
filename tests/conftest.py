@@ -423,6 +423,69 @@ def generate_synthetic_asl_data(
     }
 
 
+def generate_asl_single_pld_signal(
+    cbf: NDArray[np.floating],
+    m0: NDArray[np.floating],
+    pld: float = 1800.0,
+    labeling_duration: float = 1800.0,
+    t1_blood: float = 1650.0,
+    partition_coefficient: float = 0.9,
+    labeling_efficiency: float = 0.85,
+) -> NDArray[np.floating]:
+    """Noise-free pCASL/CASL difference signal for known CBF.
+
+    The signal is the single-PLD equation of Alsop et al. (MRM 2015)
+    solved for the difference magnetization. Times are in milliseconds.
+    """
+    return (
+        cbf
+        * 2.0
+        * labeling_efficiency
+        * (t1_blood / 1000.0)
+        * m0
+        * (1.0 - np.exp(-labeling_duration / t1_blood))
+        / (6000.0 * partition_coefficient * np.exp(pld / t1_blood))
+    )
+
+
+def generate_asl_multi_pld_signal(
+    plds: tuple[float, ...],
+    cbf: NDArray[np.floating],
+    att: NDArray[np.floating],
+    m0: NDArray[np.floating],
+    labeling_duration: float = 1800.0,
+    t1_blood: float = 1650.0,
+    t1_tissue: float = 1330.0,
+    partition_coefficient: float = 0.9,
+    labeling_efficiency: float = 0.85,
+) -> NDArray[np.floating]:
+    """Noise-free pCASL difference signal of the Buxton kinetic model.
+
+    The code is independent of ``osipy.asl``. Times (``plds``, ``att`` and
+    the other time arguments) are in milliseconds. The result has the shape
+    ``(*cbf.shape, len(plds))``.
+    """
+    f = cbf / 6000.0
+    tau = labeling_duration / 1000.0
+    t1b = t1_blood / 1000.0
+    att_s = att / 1000.0
+    t1_app = 1.0 / (1.0 / (t1_tissue / 1000.0) + f / partition_coefficient)
+    scale = 2.0 * m0 * f * t1_app * labeling_efficiency * np.exp(-att_s / t1b)
+    signal = np.zeros((*cbf.shape, len(plds)))
+    for i, pld_ms in enumerate(plds):
+        pld = pld_ms / 1000.0
+        during = scale * (1.0 - np.exp(-(pld - att_s) / t1_app))
+        after = (
+            scale
+            * np.exp(-(pld - tau - att_s) / t1_app)
+            * (1.0 - np.exp(-tau / t1_app))
+        )
+        signal[..., i] = np.where(
+            pld < att_s, 0.0, np.where(pld < att_s + tau, during, after)
+        )
+    return signal
+
+
 def generate_synthetic_ivim_data(
     shape: tuple[int, int, int] = (32, 32, 8),
     n_bvalues: int = 10,
@@ -519,6 +582,33 @@ def generate_synthetic_ivim_data(
         "b_values": b_values.astype(np.float32),
         "mask": mask,
     }
+
+
+def generate_ivim_model_signal(
+    b_values: NDArray[np.floating],
+    d: NDArray[np.floating],
+    f: NDArray[np.floating],
+    d_star: NDArray[np.floating] | None = None,
+    s0: float = 1.0,
+    b_threshold: float = 200.0,
+) -> NDArray[np.floating]:
+    """Noise-free IVIM signal for known parameter maps.
+
+    With ``d_star``, the signal is the bi-exponential model
+    ``S0 * ((1 - f) * exp(-b * D) + f * exp(-b * D*))``. Without ``d_star``,
+    the signal is the simplified model: the perfusion term is ``f`` for
+    b-values at or below ``b_threshold`` and 0 above it. The diffusion
+    coefficients are in mm^2/s and the b-values in s/mm^2. The last axis of
+    the result holds one value for each b-value.
+    """
+    b = np.asarray(b_values, dtype=float)
+    d = np.asarray(d, dtype=float)[..., np.newaxis]
+    f = np.asarray(f, dtype=float)[..., np.newaxis]
+    diffusion = (1.0 - f) * np.exp(-b * d)
+    if d_star is not None:
+        d_star = np.asarray(d_star, dtype=float)[..., np.newaxis]
+        return s0 * (diffusion + f * np.exp(-b * d_star))
+    return s0 * (diffusion + np.where(b > b_threshold, 0.0, f))
 
 
 # =============================================================================

@@ -1,19 +1,6 @@
 /* osipy Custom Styles */
 
-/* Color scheme variables */
-:root {
-  --md-primary-fg-color: #673ab7;
-  --md-primary-fg-color--light: #9575cd;
-  --md-primary-fg-color--dark: #512da8;
-  --md-accent-fg-color: #ffc107;
-}
-
-[data-md-color-scheme="slate"] {
-  --md-primary-fg-color: #9575cd;
-  --md-primary-fg-color--light: #b39ddb;
-  --md-primary-fg-color--dark: #7e57c2;
-  --md-accent-fg-color: #ffca28;
-}
+/* The colors come from the palette in mkdocs.yml (primary and accent). */
 
 /* Hero section styling */
 .md-typeset .hero {
@@ -282,6 +269,19 @@
   display: block;
   margin-left: auto;
   margin-right: auto;
+}
+
+/* The physics figures (docs/scripts/gen_physics_figures.py) are SVG files
+   with dark lines on a transparent background. The dark scheme inverts their
+   lightness and turns the hue back, thus one file is sufficient for the two
+   schemes. Put only such line figures in assets/figures as SVG. */
+[data-md-color-scheme="slate"] .md-typeset img[src*="assets/figures/"][src$=".svg"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* A caption can be as wide as its figure (Material limits it to 24rem). */
+.md-typeset figure figcaption {
+  max-width: 34rem;
 }
 
 /* Widen content area — Material default is 61rem.

@@ -4,7 +4,7 @@ This module provides a unified interface for running perfusion analysis
 pipelines with automatic modality detection.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -26,7 +26,8 @@ class PipelineResult:
     modality : Modality
         Analyzed modality.
     parameter_maps : dict[str, ParameterMap]
-        Output parameter maps.
+        Output parameter maps by OSIPI symbol: the ``parameter_maps`` of
+        the result of the modality pipeline.
     quality_mask : NDArray[np.bool_]
         Quality mask for valid results.
     metadata : dict[str, Any]
@@ -37,6 +38,20 @@ class PipelineResult:
     parameter_maps: dict[str, ParameterMap]
     quality_mask: "NDArray[np.bool_]"
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _pop_config_kwargs(
+    config_cls: type[Any], kwargs: dict[str, Any], skip: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Move the fields of a pipeline config from ``kwargs`` to a new dict.
+
+    A key in ``skip`` stays in ``kwargs``.
+    """
+    return {
+        f.name: kwargs.pop(f.name)
+        for f in fields(config_cls)
+        if f.name in kwargs and f.name not in skip
+    }
 
 
 def run_analysis(
@@ -66,6 +81,10 @@ def run_analysis(
 
     Examples
     --------
+    Here ``dce_data`` is the concentration ``(x, y, z, t)`` and
+    ``time_vector`` is ``(t,)`` in seconds. ``dwi_data`` is the signal
+    ``(x, y, z, n_b)`` and ``b_values`` is ``(n_b,)`` in s/mm^2.
+
     >>> import numpy as np
     >>> from osipy.pipeline import run_analysis
     >>> from osipy.common.types import Modality
@@ -76,6 +95,7 @@ def run_analysis(
     ...     modality=Modality.DCE,
     ...     time=time_vector,
     ...     model='extended_tofts',
+    ...     fitter='lm',
     ... )
     >>>
     >>> # Run IVIM analysis
@@ -83,9 +103,10 @@ def run_analysis(
     ...     dwi_data,
     ...     modality='ivim',
     ...     b_values=b_values,
+    ...     model='biexponential',
+    ...     fitting='segmented',
     ... )
     """
-    # Normalize modality
     if isinstance(modality, str):
         modality_map = {
             "dce": Modality.DCE,
@@ -93,7 +114,10 @@ def run_analysis(
             "asl": Modality.ASL,
             "ivim": Modality.IVIM,
         }
-        modality = modality_map.get(modality.lower(), Modality.DCE)
+        if modality.lower() not in modality_map:
+            msg = f"Unsupported modality: {modality!r}. Valid: {sorted(modality_map)}"
+            raise DataValidationError(msg)
+        modality = modality_map[modality.lower()]
 
     if modality == Modality.DCE:
         return _run_dce_analysis(data, **kwargs)
@@ -111,16 +135,26 @@ def run_analysis(
 def _run_dce_analysis(
     data: "NDArray[np.floating[Any]]", **kwargs: Any
 ) -> PipelineResult:
-    """Run DCE-MRI analysis."""
+    """Run DCE-MRI analysis.
+
+    The keyword arguments that are fields of ``DCEPipelineConfig``
+    (``acquisition_params``, ``t1_mapping``, ``concentration``, ``model``,
+    ``fitter``, ``fit_delay``, ``bounds_override``, ``initial_guess``) go to
+    the pipeline config. Each selection accepts a registry name or a config
+    instance. The keyword ``aif`` is the AIF source of the config when it is
+    a registry name or a config instance. An AIF object or array in ``aif``
+    goes to the pipeline run method, as do the other keyword arguments.
+    """
+    from osipy.common.config import MethodConfig
     from osipy.pipeline.dce_pipeline import DCEPipeline, DCEPipelineConfig
 
-    # Extract configuration options
-    model = kwargs.pop("model", "extended_tofts")
-    aif_source = kwargs.pop("aif_source", "population")
-
+    # ``aif`` is a config field (the AIF source) and a run argument (the AIF
+    # data). A name or a config selects the source.
+    aif_is_data = "aif" in kwargs and not isinstance(kwargs["aif"], (str, MethodConfig))
     config = DCEPipelineConfig(
-        model=model,
-        aif_source=aif_source,
+        **_pop_config_kwargs(
+            DCEPipelineConfig, kwargs, skip=("aif",) if aif_is_data else ()
+        )
     )
 
     pipeline = DCEPipeline(config)
@@ -128,7 +162,7 @@ def _run_dce_analysis(
 
     return PipelineResult(
         modality=Modality.DCE,
-        parameter_maps=result.fit_result.parameter_maps,
+        parameter_maps=result.parameter_maps,
         quality_mask=result.fit_result.quality_mask,
         metadata={
             "model": result.fit_result.model_name,
@@ -140,35 +174,28 @@ def _run_dce_analysis(
 def _run_dsc_analysis(
     data: "NDArray[np.floating[Any]]", **kwargs: Any
 ) -> PipelineResult:
-    """Run DSC-MRI analysis."""
+    """Run DSC-MRI analysis.
+
+    The keyword arguments ``acquisition_params``, ``leakage``,
+    ``deconvolution`` and ``hematocrit_ratio`` are the fields of
+    ``DSCPipelineConfig``. Each selection accepts a registry name or a
+    config instance. The other keyword arguments (``time``, ``aif_signal``,
+    ``aif_voxels``, ``mask``, ``progress_callback``) go to the pipeline run
+    method.
+    """
     from osipy.pipeline.dsc_pipeline import DSCPipeline, DSCPipelineConfig
 
-    te = kwargs.pop("te", 30.0)
-    apply_leakage = kwargs.pop("apply_leakage_correction", True)
-
-    config = DSCPipelineConfig(
-        te=te,
-        apply_leakage_correction=apply_leakage,
-    )
+    config = DSCPipelineConfig(**_pop_config_kwargs(DSCPipelineConfig, kwargs))
 
     pipeline = DSCPipeline(config)
     result = pipeline.run(data, **kwargs)
 
-    # Extract parameter maps
-    param_maps = {
-        "CBV": result.perfusion_maps.cbv,
-        "CBF": result.perfusion_maps.cbf,
-        "MTT": result.perfusion_maps.mtt,
-    }
-    if result.perfusion_maps.ttp is not None:
-        param_maps["TTP"] = result.perfusion_maps.ttp
-
     return PipelineResult(
         modality=Modality.DSC,
-        parameter_maps=param_maps,
+        parameter_maps=result.parameter_maps,
         quality_mask=result.perfusion_maps.quality_mask
         if result.perfusion_maps.quality_mask is not None
-        else np.ones(result.perfusion_maps.cbv.data.shape, dtype=bool),
+        else np.ones(result.perfusion_maps.cbv.values.shape, dtype=bool),
         metadata={},
     )
 
@@ -176,21 +203,19 @@ def _run_dsc_analysis(
 def _run_asl_analysis(
     data: "NDArray[np.floating[Any]]", **kwargs: Any
 ) -> PipelineResult:
-    """Run ASL analysis."""
-    from osipy.asl import LabelingScheme
+    """Run ASL analysis.
+
+    The keyword arguments ``acquisition_params``, ``m0``, ``difference``
+    and ``quantification`` are the fields of ``ASLPipelineConfig``. Each
+    selection accepts a registry name or a config instance. The other
+    keyword arguments go to the pipeline run method.
+    """
     from osipy.pipeline.asl_pipeline import ASLPipeline, ASLPipelineConfig
 
-    labeling = kwargs.pop("labeling_scheme", LabelingScheme.PCASL)
-    pld = kwargs.pop("pld", 1800.0)
-
-    config = ASLPipelineConfig(
-        labeling_scheme=labeling,
-        pld=pld,
-    )
+    config = ASLPipelineConfig(**_pop_config_kwargs(ASLPipelineConfig, kwargs))
 
     pipeline = ASLPipeline(config)
 
-    # Handle different input formats
     if "control_data" in kwargs:
         result = pipeline.run(data, **kwargs)
     else:
@@ -200,7 +225,7 @@ def _run_asl_analysis(
 
     return PipelineResult(
         modality=Modality.ASL,
-        parameter_maps={"CBF": result.cbf_result.cbf_map},
+        parameter_maps=result.parameter_maps,
         quality_mask=result.cbf_result.quality_mask,
         metadata={},
     )
@@ -209,20 +234,23 @@ def _run_asl_analysis(
 def _run_ivim_analysis(
     data: "NDArray[np.floating[Any]]", **kwargs: Any
 ) -> PipelineResult:
-    """Run IVIM analysis."""
+    """Run IVIM analysis.
+
+    The keyword arguments ``model``, ``fitting`` and ``normalize_signal``
+    are the fields of ``IVIMPipelineConfig``. Each selection accepts a
+    registry name or a config instance. The other keyword arguments
+    (``b_values``, ``mask``, ``progress_callback``) go to the pipeline run
+    method.
+    """
     from osipy.pipeline.ivim_pipeline import IVIMPipeline, IVIMPipelineConfig
 
-    config = IVIMPipelineConfig()
+    config = IVIMPipelineConfig(**_pop_config_kwargs(IVIMPipelineConfig, kwargs))
     pipeline = IVIMPipeline(config)
     result = pipeline.run(data, **kwargs)
 
     return PipelineResult(
         modality=Modality.IVIM,
-        parameter_maps={
-            "D": result.fit_result.d_map,
-            "D*": result.fit_result.d_star_map,
-            "f": result.fit_result.f_map,
-        },
+        parameter_maps=result.parameter_maps,
         quality_mask=result.fit_result.quality_mask,
         metadata=result.fit_result.fitting_stats,
     )

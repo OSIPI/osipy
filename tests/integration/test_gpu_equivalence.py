@@ -121,7 +121,7 @@ class TestDCET1MappingGPUEquivalence:
         """Test VFA T1 mapping produces equivalent results on GPU and CPU."""
         from osipy.common.dataset import PerfusionDataset
         from osipy.common.types import DCEAcquisitionParams, Modality
-        from osipy.dce.t1_mapping.vfa import compute_t1_vfa
+        from osipy.dce.t1_mapping import compute_t1_map
 
         # Create dataset with CPU data
         # Note: VFA data is 4D but each volume is at different flip angle, not time
@@ -143,7 +143,7 @@ class TestDCET1MappingGPUEquivalence:
         )
 
         # Compute on CPU
-        result_cpu = compute_t1_vfa(dataset_cpu, method="linear")
+        result_cpu = compute_t1_map(dataset_cpu, method="vfa")
         t1_cpu = result_cpu.t1_map.values
 
         # Create dataset with GPU data
@@ -161,7 +161,7 @@ class TestDCET1MappingGPUEquivalence:
         dataset_gpu._data = gpu_signal
 
         # Compute on GPU
-        result_gpu = compute_t1_vfa(dataset_gpu, method="linear")
+        result_gpu = compute_t1_map(dataset_gpu, method="vfa")
         t1_gpu = result_gpu.t1_map.values  # Should be NumPy from to_numpy in function
 
         # Compare results - should be very close
@@ -195,9 +195,7 @@ class TestDSCDeconvolutionGPUHandling:
 
         # Create tissue concentration via convolution
         dt = t[1] - t[0]
-        from osipy.common.convolution import convolve_aif
-
-        tissue = convolve_aif(aif, residue, dt=dt)
+        tissue = np.convolve(aif, residue)[:n_time] * dt
 
         # Create 4D data (small volume)
         nx, ny, nz = 4, 4, 2
@@ -216,7 +214,7 @@ class TestDSCDeconvolutionGPUHandling:
 
     def test_svd_deconvolution_accepts_gpu_arrays(self, dsc_data):
         """Test that SVD deconvolution accepts GPU arrays without error."""
-        from osipy.dsc.deconvolution import get_deconvolver
+        from osipy.dsc.deconvolution import DECONVOLUTION_METHODS
 
         # Convert to GPU arrays
         gpu_conc = to_gpu(dsc_data["concentration"])
@@ -224,7 +222,7 @@ class TestDSCDeconvolutionGPUHandling:
         gpu_time = to_gpu(dsc_data["time"])
 
         # Should not raise - GPU arrays handled internally
-        deconvolver = get_deconvolver("oSVD")
+        deconvolver = DECONVOLUTION_METHODS.create("oSVD")
         result = deconvolver.deconvolve(gpu_conc, gpu_aif, gpu_time)
 
         # Results should stay on GPU (xp pattern), convert to numpy for validation
@@ -234,11 +232,12 @@ class TestDSCDeconvolutionGPUHandling:
         assert isinstance(mtt_np, np.ndarray)
         assert cbf_np.shape == dsc_data["concentration"].shape[:-1]
 
-    def test_svd_gpu_cpu_results_equivalent(self, dsc_data):
-        """Test SVD deconvolution gives same results for GPU and CPU input."""
-        from osipy.dsc.deconvolution import get_deconvolver
+    @pytest.mark.parametrize("method", ["sSVD", "cSVD", "oSVD", "tikhonov"])
+    def test_svd_gpu_cpu_results_equivalent(self, dsc_data, method):
+        """Test each deconvolver gives same results for GPU and CPU input."""
+        from osipy.dsc.deconvolution import DECONVOLUTION_METHODS
 
-        deconvolver = get_deconvolver("cSVD")
+        deconvolver = DECONVOLUTION_METHODS.create(method)
 
         # CPU computation
         result_cpu = deconvolver.deconvolve(
@@ -271,6 +270,119 @@ class TestDSCDeconvolutionGPUHandling:
         )
 
 
+class TestDSCLeakageAndNormalizationGPUEquivalence:
+    """Leakage correction and normalization give the CPU result on cupy."""
+
+    @pytest.fixture
+    def leakage_data(self):
+        """Curves with a known leakage, as numpy arrays."""
+        rng = np.random.default_rng(11)
+        n_time = 60
+        time = np.arange(n_time) * 1.5
+        shifted = time - 15.0
+        aif = np.where(shifted > 0, shifted**3.0 * np.exp(-shifted / 1.5), 0.0)
+        aif = aif / aif.max() * 5.0
+        aif_integral = np.cumsum(aif) * 1.5
+        shape = (8, 8, 4)
+        k1 = rng.uniform(0.0, 0.3, shape)
+        k2 = rng.uniform(0.0, 0.05, shape)
+        delta_r2 = (
+            rng.uniform(0.5, 1.0, shape)[..., np.newaxis] * aif
+            + k1[..., np.newaxis] * aif
+            + k2[..., np.newaxis] * aif_integral
+            + rng.normal(0.0, 0.01, (*shape, n_time))
+        )
+        mask = np.ones(shape, dtype=bool)
+        mask[0] = False
+        return {"delta_r2": delta_r2, "aif": aif, "time": time, "mask": mask}
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {},
+            {"use_t1_correction": False},
+            {"use_t2_correction": False},
+            {"fitting_range": (8, 50)},
+        ],
+        ids=["default", "no_t1", "no_t2", "fitting_range"],
+    )
+    def test_bsw_gpu_cpu_results_equivalent(self, leakage_data, options):
+        import cupy as cp
+
+        from osipy.dsc import BSWConfig, correct_leakage
+
+        method = BSWConfig(**options)
+        d = leakage_data
+        cpu = correct_leakage(d["delta_r2"], d["aif"], d["time"], d["mask"], method)
+        gpu = correct_leakage(
+            to_gpu(d["delta_r2"]),
+            to_gpu(d["aif"]),
+            to_gpu(d["time"]),
+            to_gpu(d["mask"]),
+            method,
+        )
+
+        assert isinstance(gpu.corrected_delta_r2, cp.ndarray)
+        assert isinstance(gpu.k1, cp.ndarray)
+        for name in ("corrected_delta_r2", "k1", "k2", "reference_curve", "residual"):
+            assert_allclose(
+                to_numpy(getattr(gpu, name)),
+                getattr(cpu, name),
+                rtol=1e-9,
+                atol=1e-10,
+                err_msg=f"BSW {name} GPU/CPU results differ",
+            )
+
+    def test_bsw_reference_mask_on_gpu(self, leakage_data):
+        from osipy.dsc import correct_leakage
+
+        d = leakage_data
+        reference_mask = np.zeros(d["mask"].shape, dtype=bool)
+        reference_mask[1:3] = True
+        cpu = correct_leakage(
+            d["delta_r2"], d["aif"], d["time"], d["mask"], reference_mask=reference_mask
+        )
+        gpu = correct_leakage(
+            to_gpu(d["delta_r2"]),
+            to_gpu(d["aif"]),
+            to_gpu(d["time"]),
+            to_gpu(d["mask"]),
+            reference_mask=to_gpu(reference_mask),
+        )
+        assert_allclose(to_numpy(gpu.k2), cpu.k2, rtol=1e-9, atol=1e-10)
+
+    def test_no_leakage_correction_on_gpu(self, leakage_data):
+        import cupy as cp
+
+        from osipy.dsc import correct_leakage
+
+        d = leakage_data
+        gpu_delta_r2 = to_gpu(d["delta_r2"])
+        gpu = correct_leakage(
+            gpu_delta_r2, to_gpu(d["aif"]), to_gpu(d["time"]), method="none"
+        )
+
+        assert gpu.corrected_delta_r2 is gpu_delta_r2
+        assert isinstance(gpu.k1, cp.ndarray)
+        assert isinstance(gpu.k2, cp.ndarray)
+        assert gpu.k1.shape == d["mask"].shape
+        assert not bool(cp.any(gpu.k1)) and not bool(cp.any(gpu.k2))
+
+    @pytest.mark.parametrize("method", ["mean", "median", "robust_mean"])
+    def test_normalizer_gpu_cpu_results_equivalent(self, method):
+        from osipy.dsc import NORMALIZATION_METHODS
+
+        rng = np.random.default_rng(5)
+        values = rng.lognormal(mean=0.5, sigma=0.6, size=2000)
+        normalizer = NORMALIZATION_METHODS.create(method)
+
+        cpu = normalizer.reference_value(values)
+        gpu = normalizer.reference_value(to_gpu(values))
+
+        assert isinstance(gpu, float)
+        assert gpu == pytest.approx(cpu, rel=1e-12)
+
+
 class TestConvolutionGPUEquivalence:
     """Test convolution module GPU/CPU equivalence."""
 
@@ -300,6 +412,25 @@ class TestConvolutionGPUEquivalence:
             result_gpu_np,
             rtol=1e-10,
             err_msg="expconv GPU/CPU results differ",
+        )
+
+    def test_expconv_batch_gpu_cpu_equivalence(self):
+        """Test exponential convolution with an array of time constants."""
+        from osipy.common.convolution import expconv
+
+        t = np.linspace(0, 20, 200)
+        f = np.exp(-t / 3)
+        T = np.array([0.0, 0.5, 5.0, 1e15, np.inf])
+
+        result_cpu = expconv(f, T, t)
+        result_gpu = expconv(to_gpu(f), to_gpu(T), to_gpu(t))
+
+        assert_allclose(
+            result_cpu,
+            to_numpy(result_gpu),
+            rtol=1e-10,
+            atol=1e-300,
+            err_msg="expconv GPU/CPU results differ for an array of T",
         )
 
 
@@ -387,6 +518,260 @@ class TestFitToftsGPUHandling:
             ct_gpu_np,
             rtol=1e-6,
             err_msg="Extended Tofts model GPU/CPU predictions differ",
+        )
+
+
+class TestASLGPUEquivalence:
+    """Test GPU/CPU equivalence of the ASL M0 calibration and difference methods."""
+
+    @pytest.fixture
+    def asl_data(self):
+        """Interleaved control/label series, M0 image and mask."""
+        rng = np.random.default_rng(42)
+        shape = (8, 8, 4)
+        m0 = rng.uniform(800.0, 1200.0, shape)
+        delta_m = rng.uniform(5.0, 15.0, shape)
+        n_pairs = 5
+        series = np.empty((*shape, 2 * n_pairs))
+        for k in range(2 * n_pairs):
+            baseline = m0 + 0.3 * k**2 + rng.normal(0.0, 1.0, shape)
+            series[..., k] = baseline - (delta_m if k % 2 else 0.0)
+        mask = np.ones(shape, dtype=bool)
+        mask[:2] = False
+        return {
+            "series": series,
+            "context": ["control", "label"] * n_pairs,
+            "m0": m0,
+            "delta_m": delta_m,
+            "mask": mask,
+        }
+
+    @pytest.mark.parametrize("method", ["pairwise", "surround", "mean"])
+    def test_difference_method_gpu_cpu_equivalence(self, asl_data, method):
+        """Each registered difference method gives equal CPU and GPU results."""
+        from osipy.asl import compute_control_label_difference
+
+        result_cpu = compute_control_label_difference(
+            asl_data["series"], asl_data["context"], method, mask=asl_data["mask"]
+        )
+        result_gpu = compute_control_label_difference(
+            to_gpu(asl_data["series"]),
+            asl_data["context"],
+            method,
+            mask=to_gpu(asl_data["mask"]),
+        )
+
+        assert get_array_module(result_gpu).__name__ == "cupy"
+        assert_allclose(
+            result_cpu,
+            to_numpy(result_gpu),
+            rtol=1e-10,
+            err_msg=f"Difference method {method} GPU/CPU results differ",
+        )
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"method": "single"},
+            {"method": "voxelwise", "t1_tissue": 1600.0, "tr_m0": 2000.0},
+            {"method": "reference_region", "reference_region": "csf"},
+            {"method": "reference_region", "reference_region": "white_matter"},
+            {"method": "reference_region", "reference_region": "custom"},
+        ],
+        ids=["single", "voxelwise_short_tr", "ref_csf", "ref_wm", "ref_custom"],
+    )
+    def test_m0_calibration_gpu_cpu_equivalence(self, asl_data, config):
+        """Each registered M0 calibration gives equal CPU and GPU results."""
+        from osipy.asl import M0_CALIBRATIONS, apply_m0_calibration
+
+        options = dict(config)
+        method = M0_CALIBRATIONS.config_class(options.pop("method"))(**options)
+
+        calibrated_cpu, m0_cpu = apply_m0_calibration(
+            asl_data["delta_m"], asl_data["m0"], method, asl_data["mask"]
+        )
+        calibrated_gpu, m0_gpu = apply_m0_calibration(
+            to_gpu(asl_data["delta_m"]),
+            to_gpu(asl_data["m0"]),
+            method,
+            to_gpu(asl_data["mask"]),
+        )
+
+        assert get_array_module(calibrated_gpu).__name__ == "cupy"
+        assert_allclose(
+            calibrated_cpu,
+            to_numpy(calibrated_gpu),
+            rtol=1e-10,
+            err_msg="M0 calibration GPU/CPU calibrated data differ",
+        )
+        assert_allclose(
+            m0_cpu,
+            to_numpy(m0_gpu),
+            rtol=1e-10,
+            err_msg="M0 calibration GPU/CPU corrected M0 differ",
+        )
+
+
+class TestASLSinglePLDGPUEquivalence:
+    """Test GPU/CPU equivalence of the ASL single-PLD quantification."""
+
+    @pytest.mark.parametrize("scheme", ["pcasl", "casl", "pasl"])
+    @pytest.mark.parametrize("m0_kind", ["image", "scalar"])
+    def test_single_pld_gpu_cpu_equivalence(self, scheme, m0_kind):
+        """``quantify_cbf`` gives equal CPU and GPU results for each scheme."""
+        from osipy.asl import ASLAcquisitionParams, SinglePLDConfig, quantify_cbf
+
+        rng = np.random.default_rng(42)
+        shape = (8, 8, 4)
+        delta_m = rng.uniform(2.0, 12.0, shape)
+        m0_image = rng.uniform(800.0, 1200.0, shape)
+        mask = np.ones(shape, dtype=bool)
+        mask[:2] = False
+        acquisition = ASLAcquisitionParams(
+            labeling_type=scheme, pld=2000.0, labeling_duration=1500.0
+        )
+        method = SinglePLDConfig(t1_blood=1600.0, labeling_efficiency=0.8)
+
+        m0_cpu = m0_image if m0_kind == "image" else 1000.0
+        m0_gpu = to_gpu(m0_image) if m0_kind == "image" else 1000.0
+        result_cpu = quantify_cbf(delta_m, m0_cpu, acquisition, method, mask)
+        result_gpu = quantify_cbf(
+            to_gpu(delta_m), m0_gpu, acquisition, method, to_gpu(mask)
+        )
+
+        assert np.any(result_cpu.cbf_map.values > 0)
+        assert_allclose(
+            result_cpu.cbf_map.values,
+            to_numpy(result_gpu.cbf_map.values),
+            rtol=1e-10,
+            err_msg=f"Single-PLD CBF ({scheme}) GPU/CPU results differ",
+        )
+        np.testing.assert_array_equal(
+            result_cpu.quality_mask, to_numpy(result_gpu.quality_mask)
+        )
+
+
+class TestDCERegistryGPUEquivalence:
+    """Test GPU/CPU equivalence of the DCE and AIF components, built by config."""
+
+    @pytest.fixture
+    def dce_data(self):
+        """SPGR signal series, T1 map, VFA stack and time points."""
+        rng = np.random.default_rng(42)
+        shape = (8, 8, 4)
+        n_time = 30
+        tr, flip_deg, relaxivity = 5.0, 15.0, 4.5
+        t1 = rng.uniform(800.0, 1500.0, shape)
+        time = np.linspace(0.0, 290.0, n_time)
+        concentration = rng.uniform(0.2, 1.0, shape)[..., np.newaxis] * (
+            1.0 - np.exp(-time / 60.0)
+        )
+
+        def spgr(r1, angle_deg):
+            alpha = np.deg2rad(angle_deg)
+            e1 = np.exp(-(tr / 1000.0) * r1)
+            return 1000.0 * np.sin(alpha) * (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
+
+        r1_pre = 1000.0 / t1[..., np.newaxis]
+        flip_angles = np.array([2.0, 5.0, 10.0, 15.0, 20.0])
+        return {
+            "signal": spgr(r1_pre + relaxivity * concentration, flip_deg),
+            "vfa": spgr(r1_pre, flip_angles),
+            "flip_angles": flip_angles,
+            "t1": t1,
+            "time": time,
+            "tr": tr,
+            "flip_deg": flip_deg,
+            "relaxivity": relaxivity,
+        }
+
+    @pytest.mark.parametrize("name", ["spgr", "linear"])
+    def test_concentration_model_gpu_cpu_equivalence(self, dce_data, name):
+        """Each registered concentration model gives equal CPU and GPU results."""
+        from osipy.common.parameter_map import ParameterMap
+        from osipy.dce import (
+            CONCENTRATION_MODELS,
+            DCEAcquisitionParams,
+            signal_to_concentration,
+        )
+
+        method = CONCENTRATION_MODELS.to_config(name)
+        acquisition = DCEAcquisitionParams(
+            tr=dce_data["tr"],
+            flip_angles=[dce_data["flip_deg"]],
+            baseline_frames=1,
+            relaxivity=dce_data["relaxivity"],
+        )
+        t1_map = ParameterMap(
+            name="T1", symbol="T1", units="ms", values=dce_data["t1"], affine=np.eye(4)
+        )
+
+        result_cpu = signal_to_concentration(
+            dce_data["signal"], t1_map, acquisition, method
+        )
+        result_gpu = signal_to_concentration(
+            to_gpu(dce_data["signal"]), t1_map, acquisition, method
+        )
+
+        assert get_array_module(result_gpu).__name__ == "cupy"
+        assert np.any(result_cpu > 0)
+        assert_allclose(
+            result_cpu,
+            to_numpy(result_gpu),
+            rtol=1e-10,
+            atol=1e-12,
+            err_msg=f"Concentration model {name} GPU/CPU results differ",
+        )
+
+    def test_vfa_by_config_gpu_cpu_equivalence(self, dce_data):
+        """The VFA method, selected by config, gives equal CPU and GPU T1 maps."""
+        from osipy.dce import VFAConfig, compute_t1_map
+
+        method = VFAConfig(fit_method="linear")
+        kwargs = {
+            "flip_angles": dce_data["flip_angles"].tolist(),
+            "tr": dce_data["tr"],
+            "method": method,
+        }
+        result_cpu = compute_t1_map(signal=dce_data["vfa"], **kwargs)
+        result_gpu = compute_t1_map(signal=to_gpu(dce_data["vfa"]), **kwargs)
+
+        t1_cpu = result_cpu.t1_map.values
+        t1_gpu = to_numpy(result_gpu.t1_map.values)
+        assert np.all(np.isfinite(t1_cpu))
+        assert_allclose(
+            t1_cpu,
+            t1_gpu,
+            rtol=1e-5,
+            atol=1e-3,
+            err_msg="VFA T1 (by config) GPU/CPU results differ",
+        )
+        np.testing.assert_array_equal(
+            result_cpu.quality_mask, to_numpy(result_gpu.quality_mask)
+        )
+
+    @pytest.mark.parametrize("name", ["georgiou", "mcgrath", "parker", "weinmann"])
+    def test_population_aif_source_gpu_cpu_equivalence(self, dce_data, name):
+        """The population AIF source gives equal CPU and GPU curves."""
+        from osipy.common.aif import (
+            AIF_SOURCES,
+            POPULATION_AIFS,
+            PopulationAIFSourceConfig,
+        )
+
+        source = AIF_SOURCES.create(
+            PopulationAIFSourceConfig(model=POPULATION_AIFS.to_config(name))
+        )
+        aif_cpu = source.get_aif(dce_data["signal"], dce_data["time"])
+        aif_gpu = source.get_aif(to_gpu(dce_data["signal"]), to_gpu(dce_data["time"]))
+
+        assert get_array_module(aif_gpu.concentration).__name__ == "cupy"
+        assert_allclose(
+            aif_cpu.concentration,
+            to_numpy(aif_gpu.concentration),
+            rtol=1e-10,
+            atol=1e-12,
+            err_msg=f"Population AIF {name} GPU/CPU results differ",
         )
 
 

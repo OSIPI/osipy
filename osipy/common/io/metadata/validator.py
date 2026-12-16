@@ -15,7 +15,6 @@ from osipy.common.types import Modality
 logger = logging.getLogger(__name__)
 
 
-# Required parameters by modality
 REQUIRED_PARAMS: dict[Modality, list[str]] = {
     Modality.DCE: ["tr", "flip_angle"],
     Modality.DSC: ["tr", "te"],
@@ -23,7 +22,6 @@ REQUIRED_PARAMS: dict[Modality, list[str]] = {
     Modality.IVIM: ["b_values"],
 }
 
-# Recommended (but not required) parameters
 RECOMMENDED_PARAMS: dict[Modality, list[str]] = {
     Modality.DCE: ["te", "temporal_resolution", "baseline_frames", "relaxivity"],
     Modality.DSC: ["temporal_resolution", "baseline_frames"],
@@ -89,6 +87,7 @@ class ParameterValidator:
 
     Examples
     --------
+    >>> from osipy.common.io.metadata import ParameterValidator
     >>> from osipy.common.types import Modality
     >>> validator = ParameterValidator(Modality.ASL)
     >>> params = {"labeling_type": "PCASL", "post_labeling_delay": 1800.0}
@@ -97,7 +96,7 @@ class ParameterValidator:
     True
     """
 
-    def __init__(self, modality: Modality):
+    def __init__(self, modality: Modality) -> None:
         """Initialize validator for a modality.
 
         Parameters
@@ -133,19 +132,16 @@ class ParameterValidator:
         """
         result = ValidationResult()
 
-        # Check required parameters
         for param in self.required:
             if param not in params or params[param] is None:
                 result.missing_required.append(param)
                 result.is_valid = False
 
-        # Check recommended parameters
         if check_recommended:
             for param in self.recommended:
                 if param not in params or params[param] is None:
                     result.missing_recommended.append(param)
 
-        # Check value ranges
         if check_ranges:
             for param, value in params.items():
                 if value is not None and param in PARAM_RANGES:
@@ -162,7 +158,6 @@ class ParameterValidator:
                         # Non-numeric parameters are not range-checked
                         pass
 
-        # Modality-specific validation
         self._validate_modality_specific(params, result)
 
         return result
@@ -170,15 +165,7 @@ class ParameterValidator:
     def _validate_modality_specific(
         self, params: dict[str, Any], result: ValidationResult
     ) -> None:
-        """Perform modality-specific validation checks.
-
-        Parameters
-        ----------
-        params : dict[str, Any]
-            Parameter dictionary.
-        result : ValidationResult
-            Result object to update.
-        """
+        """Perform modality-specific validation checks; ``result`` is updated."""
         if self.modality == Modality.ASL:
             self._validate_asl_specific(params, result)
         elif self.modality == Modality.IVIM:
@@ -211,7 +198,6 @@ class ParameterValidator:
             and len(pld) > 1
             and "labeling_duration" not in params
         ):
-            # Multi-PLD acquisition
             result.warnings.append(
                 "Multi-PLD acquisition detected but labeling_duration not specified"
             )

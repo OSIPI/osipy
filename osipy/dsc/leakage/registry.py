@@ -1,39 +1,25 @@
-"""Leakage correction method registry."""
+"""Leakage correction method registry for osipy.
 
-import logging
+``LEAKAGE_METHODS`` is the ``Registry`` of all ``BaseLeakageCorrector``
+subclasses.
 
-from osipy.common.exceptions import DataValidationError
+Add a component with ``@LEAKAGE_METHODS.register("name")``. Make one with
+``LEAKAGE_METHODS.create("name")``. List the names with ``LEAKAGE_METHODS.names()``.
+"""
 
-logger = logging.getLogger(__name__)
+from __future__ import annotations
 
-LEAKAGE_REGISTRY: dict[str, type] = {}
+from osipy.common.registry import Registry
+from osipy.dsc.leakage.base import BaseLeakageCorrector
 
+LEAKAGE_METHODS: Registry[BaseLeakageCorrector] = Registry(
+    "leakage correction method", BaseLeakageCorrector
+)
+"""Registry of the leakage correction methods (``BaseLeakageCorrector`` subclasses).
 
-def register_leakage_corrector(name: str):
-    """Register a leakage correction method class."""
+``LEAKAGE_METHODS.names()`` gives the registered names.
+"""
 
-    def decorator(cls):
-        if name in LEAKAGE_REGISTRY:
-            logger.warning(
-                "Overwriting '%s' (%s) with %s",
-                name,
-                LEAKAGE_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        LEAKAGE_REGISTRY[name] = cls
-        return cls
-
-    return decorator
-
-
-def get_leakage_corrector(name: str):
-    """Get a leakage corrector instance by name."""
-    if name not in LEAKAGE_REGISTRY:
-        valid = ", ".join(sorted(LEAKAGE_REGISTRY.keys()))
-        raise DataValidationError(f"Unknown leakage corrector: {name}. Valid: {valid}")
-    return LEAKAGE_REGISTRY[name]()
-
-
-def list_leakage_correctors() -> list[str]:
-    """List registered leakage correction methods."""
-    return sorted(LEAKAGE_REGISTRY.keys())
+__all__ = [
+    "LEAKAGE_METHODS",
+]

@@ -4,70 +4,27 @@ osipy runs the same numerical code on CPU (NumPy) and GPU (CuPy) using the `xp =
 
 ## The Problem
 
-MRI perfusion analysis involves heavy numerical computation:
-
-- Thousands to millions of voxels
-- Iterative fitting algorithms
-- Matrix operations and convolutions
-
-GPUs can accelerate this, but the challenge is:
-
-- **NumPy** works on CPU, has vast ecosystem
-- **CuPy** works on GPU, mirrors NumPy's API
-- Maintaining two codebases is impractical
+MRI perfusion analysis runs iterative fits, matrix operations and convolutions on thousands to millions of voxels.
+A GPU can accelerate this computation.
+NumPy works on the CPU. CuPy works on the GPU and mirrors the NumPy API.
+It is not practical to maintain two codebases, one for each library.
 
 ## The Solution: xp Abstraction
 
 ### Core Idea
 
-Instead of writing:
-
-!!! example "CPU-only approach with numpy"
-
-    ```python
-    import numpy as np
-    result = np.exp(-data)  # CPU only
-    ```
-
-Or:
-
-!!! example "GPU-only approach with cupy"
-
-    ```python
-    import cupy as cp
-    result = cp.exp(-data)  # GPU only
-    ```
-
-The xp pattern offers a third option:
-
-!!! example "Backend-agnostic approach with xp"
-
-    ```python
-    from osipy.common.backend.array_module import get_array_module
-
-    def my_function(data):
-        xp = get_array_module(data)  # Returns numpy or cupy
-        result = xp.exp(-data)       # Works on both!
-        return result
-    ```
+Code that calls `np.exp` runs only on the CPU, and code that calls `cp.exp` runs only on the GPU.
+A function that follows the xp pattern gets the array module from its inputs, and uses that module for each array operation.
+The same function then runs on NumPy arrays and on CuPy arrays.
 
 ### How It Works
 
-`get_array_module()` inspects the input arrays:
+`get_array_module()` applies these rules in order:
 
-!!! example "How get_array_module detects the backend"
-
-    ```python
-    def get_array_module(*arrays):
-        """Return numpy or cupy depending on input array type."""
-        for arr in arrays:
-            if hasattr(arr, '__cuda_array_interface__'):
-                import cupy
-                return cupy
-        return numpy
-    ```
-
-If any input is a CuPy array (GPU), it returns CuPy. Otherwise, NumPy.
+1. If the backend is forced to the CPU, it returns NumPy. The environment variable `OSIPY_FORCE_CPU=1` and `GPUConfig(force_cpu=True)` force the CPU.
+2. If CuPy is not installed, it returns NumPy.
+3. If one or more of the inputs is a CuPy array (GPU), it returns CuPy. The position of the array in the arguments has no effect.
+4. In all other cases, it returns NumPy.
 
 ## The Pattern in Practice
 
@@ -75,280 +32,99 @@ If any input is a CuPy array (GPU), it returns CuPy. Otherwise, NumPy.
 
 Every numerical function in osipy follows this pattern:
 
-!!! example "Standard xp pattern for numerical functions"
+```python
+from osipy.common.backend.array_module import get_array_module
 
-    ```python
-    from osipy.common.backend.array_module import get_array_module
+def sum_squared_residuals(signal, time, amplitude, rate):
+    """Return the sum of squared residuals of an exponential curve."""
+    # First line: get the array module from the inputs.
+    xp = get_array_module(signal, time)
 
-    def fit_model(data, aif, time):
-        """Fit pharmacokinetic model.
+    # All array operations use xp.
+    predicted = amplitude * xp.exp(-rate * time)
+    return xp.sum((signal - predicted) ** 2, axis=-1)
+```
 
-        Works transparently on CPU (numpy) or GPU (cupy).
-        """
-        # FIRST LINE: Get the array module
-        xp = get_array_module(data, aif, time)
+A NumPy function has the same name in `xp`. Thus `np.exp()` becomes `xp.exp()`, and `np.linalg.*` becomes `xp.linalg.*`.
 
-        # ALL array operations use xp:
-        n_voxels = data.shape[0]
-        result = xp.zeros(n_voxels)
+### Replacements for SciPy
 
-        # Mathematical operations
-        exp_decay = xp.exp(-time / tau)
-        convolved = xp.convolve(aif, exp_decay)
+SciPy functions do not accept CuPy arrays, and SciPy is not a dependency of osipy. Use these replacements:
 
-        # Linear algebra
-        solution = xp.linalg.lstsq(A, b)
-
-        # Reductions
-        mean_val = xp.mean(result)
-
-        return result
-    ```
-
-### Common xp Replacements
-
-| NumPy | xp Equivalent |
-|-------|---------------|
-| `np.array()` | `xp.array()` |
-| `np.zeros()` | `xp.zeros()` |
-| `np.ones()` | `xp.ones()` |
-| `np.exp()` | `xp.exp()` |
-| `np.log()` | `xp.log()` |
-| `np.sqrt()` | `xp.sqrt()` |
-| `np.sum()` | `xp.sum()` |
-| `np.mean()` | `xp.mean()` |
-| `np.std()` | `xp.std()` |
-| `np.where()` | `xp.where()` |
-| `np.clip()` | `xp.clip()` |
-| `np.abs()` | `xp.abs()` |
-| `np.linalg.*` | `xp.linalg.*` |
-| `np.fft.*` | `xp.fft.*` |
-| `np.concatenate()` | `xp.concatenate()` |
-| `np.stack()` | `xp.stack()` |
-
-## When to Convert
-
-### Converting to CPU
-
-Some operations require CPU arrays:
-
-!!! example "Convert GPU arrays to CPU for I/O and plotting"
-
-    ```python
-    from osipy.common.backend import to_numpy
-
-    def save_result(data, filename):
-        """Save data to file (requires numpy)."""
-        data_cpu = to_numpy(data)  # Ensure numpy array
-        np.save(filename, data_cpu)
-
-    def plot_data(data):
-        """Matplotlib requires numpy."""
-        import matplotlib.pyplot as plt
-        plt.plot(to_numpy(data))
-    ```
-
-### Converting to GPU
-
-To move data to GPU:
-
-!!! example "Explicitly move data to GPU"
-
-    ```python
-    from osipy.common.backend import to_gpu
-
-    def process_on_gpu(data):
-        """Explicitly move to GPU."""
-        if is_gpu_available():
-            data_gpu = to_gpu(data)
-            ...
-    ```
+| Instead of | Use |
+|------------|-----|
+| `scipy.optimize` | `LevenbergMarquardtFitter` (`osipy/common/fitting/least_squares.py`) |
+| `scipy.linalg` | `xp.linalg.*` |
+| `scipy.ndimage` | xp-based filtering or FFT convolution |
+| `scipy.interpolate` | xp-based interpolation |
+| `scipy.integrate` | `xp.trapezoid()` |
 
 ## Exceptions to the Pattern
 
-### Type Hints
+Direct use of NumPy is correct in these cases:
 
-NumPy typing is OK (no runtime operations):
+- Type hints: `numpy.typing.NDArray` does no operation at run time.
+- Constants: `np.pi` and `np.inf` are numbers, not array operations. For example, `xp.sin(angle * np.pi / 180)` is correct.
+- File I/O and plots: nibabel, pydicom and matplotlib use NumPy arrays.
 
-!!! example "Type hints with numpy.typing"
+### When to Convert
 
-    ```python
-    from numpy.typing import NDArray
-    import numpy as np
+Convert at the boundaries of the numerical code. `to_gpu()` moves an array to the GPU after it is loaded, and `to_numpy()` moves a result to the CPU before it is saved or plotted.
+In this function, `process` is a function that follows the xp pattern:
 
-    def my_function(data: NDArray[np.float64]) -> NDArray[np.float64]:
-        xp = get_array_module(data)
-        # ...
-    ```
+```python
+import nibabel as nib
 
-### Mathematical Constants
+from osipy.common.backend import is_gpu_available, to_gpu, to_numpy
 
-Constants like `np.pi` are fine:
+def load_and_process(filename):
+    img = nib.load(filename)
+    data = img.get_fdata()  # NumPy array
 
-!!! example "Using numpy constants with xp pattern"
+    data_gpu = to_gpu(data) if is_gpu_available() else data
+    result = process(data_gpu)
 
-    ```python
-    def compute_phase(angle):
-        xp = get_array_module(angle)
-        # np.pi is a constant, not an operation
-        return xp.sin(angle * np.pi / 180)
-    ```
-
-### I/O Operations
-
-File I/O always uses numpy (via nibabel, pydicom):
-
-!!! example "Load, process on GPU, and save with nibabel"
-
-    ```python
-    import nibabel as nib
-
-    def load_and_process(filename):
-        # Load with nibabel (returns numpy)
-        img = nib.load(filename)
-        data = img.get_fdata()  # numpy array
-
-        # Convert to GPU if available
-        data_gpu = to_gpu(data) if is_gpu_available() else data
-
-        # Process with xp pattern
-        result = process(data_gpu)
-
-        # Convert back for saving
-        result_cpu = to_numpy(result)
-        nib.save(nib.Nifti1Image(result_cpu, img.affine), "output.nii.gz")
-    ```
+    result_cpu = to_numpy(result)
+    nib.save(nib.Nifti1Image(result_cpu, img.affine), "output.nii.gz")
+```
 
 ## Why This Matters
 
 ### Performance Impact
 
-GPU acceleration varies by operation:
-
-| Operation | CPU Time | GPU Time | Speedup |
-|-----------|----------|----------|---------|
-| 300k voxel fitting | 45s | 3s | 15x |
-| FFT convolution | 2.1s | 0.1s | 21x |
-| Matrix operations | 1.5s | 0.08s | 19x |
-
-*Benchmarks measured with specific dataset sizes and hardware. Actual speedups depend on data size, GPU model, and which code path is used. Only xp-compliant code paths benefit from GPU acceleration.*
+The speedup from a GPU depends on the size of the data, the GPU model and the code path. Only the code paths that follow the xp pattern can run on the GPU.
 
 ### Code Maintainability
 
-One codebase serves both:
-
-- **Researchers**: Can run on laptops (CPU)
-- **Production**: Can scale with GPUs
-- **No divergence**: Same algorithm, verified on both
+One codebase runs on the CPU of a laptop and on a GPU. The algorithm is the same on the two backends, and it is verified on the two.
 
 ## Common Mistakes
 
-### Forgetting xp for New Operations
+A direct NumPy call in a function that has `xp`. The call fails when the input is a CuPy array:
 
-!!! example "Wrong vs correct use of xp for new operations"
+```diff
+- result = np.maximum(data, 0)
++ result = xp.maximum(data, 0)
+```
 
-    ```python
-    # WRONG: Added np.maximum without xp
-    def clip_positive(data):
-        xp = get_array_module(data)
-        result = np.maximum(data, 0)  # BUG: uses np directly
-        return result
+A new array from NumPy in a function that has `xp`. The new array and the data are then on different backends:
 
-    # CORRECT:
-    def clip_positive(data):
-        xp = get_array_module(data)
-        result = xp.maximum(data, 0)  # Uses xp
-        return result
-    ```
+```diff
+- mask = np.zeros(data.shape, dtype=bool)
++ mask = xp.zeros(data.shape, dtype=bool)
+```
 
-### Mixing Array Types
+A SciPy function. SciPy does not accept CuPy arrays (see [Replacements for SciPy](#replacements-for-scipy)):
 
-!!! example "Wrong vs correct array creation in xp functions"
-
-    ```python
-    # WRONG: Creates numpy array in xp function
-    def bad_function(data):
-        xp = get_array_module(data)
-        mask = np.zeros(data.shape, dtype=bool)  # numpy on GPU data!
-        result = xp.where(mask, data, 0)  # Type mismatch
-        return result
-
-    # CORRECT:
-    def good_function(data):
-        xp = get_array_module(data)
-        mask = xp.zeros(data.shape, dtype=bool)  # Same backend
-        result = xp.where(mask, data, 0)
-        return result
-    ```
-
-### Using scipy
-
-!!! example "Wrong vs correct approach for optimization"
-
-    ```python
-    # WRONG: scipy doesn't work with CuPy
-    from scipy.optimize import minimize
-
-    def bad_fit(data):
-        xp = get_array_module(data)
-        result = minimize(objective, x0)  # scipy can't use GPU arrays
-
-    # CORRECT: Use osipy's Levenberg-Marquardt fitter
-    from osipy.common.fitting import LevenbergMarquardtFitter
-
-    def good_fit(data, bound_model, mask):
-        fitter = LevenbergMarquardtFitter()
-        result = fitter.fit_image(bound_model, data, mask)  # xp-compatible
-    ```
+```diff
+- result = scipy.optimize.minimize(objective, x0)
++ result = LevenbergMarquardtFitter().fit_image(bound_model, data, mask)
+```
 
 ## Testing xp Code
 
-### Test on Both Backends
-
-!!! example "Separate CPU and GPU tests"
-
-    ```python
-    import pytest
-    import numpy as np
-
-    def test_my_function_cpu():
-        data = np.array([1.0, 2.0, 3.0])
-        result = my_function(data)
-        assert isinstance(result, np.ndarray)
-
-    @pytest.mark.skipif(not GPU_AVAILABLE, reason="No GPU")
-    def test_my_function_gpu():
-        import cupy as cp
-        data = cp.array([1.0, 2.0, 3.0])
-        result = my_function(data)
-        assert isinstance(result, cp.ndarray)
-    ```
-
-### Parametrize for Both
-
-!!! example "Parametrized fixture for both backends"
-
-    ```python
-    @pytest.fixture(params=['numpy', 'cupy'])
-    def xp(request):
-        if request.param == 'cupy':
-            pytest.importorskip('cupy')
-            import cupy
-            return cupy
-        return numpy
-
-    def test_my_function(xp):
-        data = xp.array([1.0, 2.0, 3.0])
-        result = my_function(data)
-        # Works for both backends
-    ```
-
-## Design Principles
-
-1. **Input determines backend**: First array argument sets the context
-2. **All operations through xp**: No direct numpy/cupy calls in core code
-3. **Explicit conversion**: Use `to_numpy()`/`to_gpu()` at boundaries
-4. **Test both paths**: CI runs on CPU, GPU tests where available
+`tests/integration/test_gpu_equivalence.py` compares the CPU results and the GPU results. It is skipped when CuPy is not installed.
+Add a case to it when you add a numerical path. See [Tests for a component](../contributing.md#tests-for-a-component).
 
 ## See Also
 

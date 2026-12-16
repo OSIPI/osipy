@@ -33,10 +33,8 @@ from osipy.common.exceptions import DataValidationError
 
 logger = logging.getLogger(__name__)
 
-# Global backend configuration
 _global_config: GPUConfig | None = None
 
-# Cache for GPU availability check
 _gpu_available_cache: bool | None = None
 
 
@@ -55,9 +53,6 @@ class GPUConfig:
     default_batch_size : int, optional
         Default batch size for GPU batch processing. Larger values use more
         GPU memory but may be faster. Default is 10000.
-    memory_limit_fraction : float, optional
-        Fraction of GPU memory to use (0.0 to 1.0). Default is 0.9 (90%).
-        This helps prevent out-of-memory errors by leaving headroom.
     device_id : int, optional
         CUDA device ID to use. Default is 0 (first GPU).
     n_workers : int, optional
@@ -65,6 +60,9 @@ class GPUConfig:
         0 (default) = auto (``os.cpu_count()``); 1 = disable threading.
         Ignored when running on GPU. Can also be set via the
         ``OSIPY_NUM_THREADS`` environment variable.
+    gpu_dtype : str, optional
+        Floating-point type of the fit on the GPU: ``"float32"`` (default)
+        or ``"float64"``. A fit on the CPU always uses float64.
 
     Attributes
     ----------
@@ -72,31 +70,28 @@ class GPUConfig:
         Whether to force CPU-only execution.
     default_batch_size : int
         Default batch size for GPU operations.
-    memory_limit_fraction : float
-        Fraction of GPU memory to use.
     device_id : int
         CUDA device ID.
     n_workers : int
         Number of threads for CPU-parallel chunk processing.
+    gpu_dtype : str
+        Floating-point type of the fit on the GPU.
 
     Example
     -------
+    >>> from osipy.common.backend import GPUConfig, set_backend
     >>> config = GPUConfig(force_cpu=True)
     >>> set_backend(config)
     """
 
     force_cpu: bool = field(default=False)
     default_batch_size: int = field(default=10000)
-    memory_limit_fraction: float = field(default=0.9)
     device_id: int = field(default=0)
     n_workers: int = field(default=0)
     gpu_dtype: str = field(default="float32")
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
-        if not 0.0 < self.memory_limit_fraction <= 1.0:
-            msg = "memory_limit_fraction must be between 0 and 1"
-            raise DataValidationError(msg)
         if self.default_batch_size < 1:
             msg = "default_batch_size must be positive"
             raise DataValidationError(msg)
@@ -125,6 +120,7 @@ def is_gpu_available() -> bool:
     Notes
     -----
     GPU is considered available if:
+
     1. CuPy is installed and can be imported
     2. At least one CUDA device is detected
     3. The OSIPY_FORCE_CPU environment variable is not set to "1"
@@ -134,14 +130,11 @@ def is_gpu_available() -> bool:
 
     Example
     -------
-    >>> if is_gpu_available():
-    ...     print("GPU acceleration enabled")
-    ... else:
-    ...     print("Running on CPU only")
+    >>> from osipy.common.backend import is_gpu_available
+    >>> device = "GPU" if is_gpu_available() else "CPU"
     """
     global _gpu_available_cache
 
-    # Check environment variable for forced CPU mode
     if os.environ.get("OSIPY_FORCE_CPU", "0") == "1":
         return False
 
@@ -151,7 +144,6 @@ def is_gpu_available() -> bool:
     try:
         import cupy as cp
 
-        # Check if any CUDA device is available
         device_count = cp.cuda.runtime.getDeviceCount()
         if device_count > 0:
             # Try to allocate a small array to verify GPU is working
@@ -194,13 +186,13 @@ def get_backend() -> GPUConfig:
 
     Example
     -------
+    >>> from osipy.common.backend import get_backend
     >>> config = get_backend()
-    >>> print(f"Force CPU: {config.force_cpu}")
+    >>> force_cpu = config.force_cpu
     """
     global _global_config
 
     if _global_config is None:
-        # Check environment variables for defaults
         force_cpu = os.environ.get("OSIPY_FORCE_CPU", "0") == "1"
         n_workers_env = os.environ.get("OSIPY_NUM_THREADS")
         n_workers = int(n_workers_env) if n_workers_env is not None else 0
@@ -224,6 +216,7 @@ def set_backend(config: GPUConfig) -> None:
 
     Example
     -------
+    >>> from osipy.common.backend import GPUConfig, set_backend
     >>> # Force CPU-only execution
     >>> set_backend(GPUConfig(force_cpu=True))
     >>>
@@ -239,6 +232,36 @@ def set_backend(config: GPUConfig) -> None:
     )
 
 
+def use_gpu() -> bool:
+    """Return True if the computation runs on the GPU.
+
+    Returns
+    -------
+    bool
+        True if a GPU is available and the backend does not force the CPU.
+    """
+    return is_gpu_available() and not get_backend().force_cpu
+
+
+def working_dtype(xp: Any) -> Any:
+    """Return the floating-point type of a fit for the array module ``xp``.
+
+    Parameters
+    ----------
+    xp : module
+        Array module (numpy or cupy).
+
+    Returns
+    -------
+    dtype
+        ``xp.float32`` on the GPU if ``GPUConfig.gpu_dtype`` is
+        ``"float32"``, else ``xp.float64``.
+    """
+    if use_gpu() and get_backend().gpu_dtype == "float32":
+        return xp.float32
+    return xp.float64
+
+
 def get_gpu_memory_info() -> dict[str, Any]:
     """Get information about GPU memory usage.
 
@@ -246,6 +269,7 @@ def get_gpu_memory_info() -> dict[str, Any]:
     -------
     dict
         Dictionary containing:
+
         - 'available': bool - whether GPU is available
         - 'total_bytes': int - total GPU memory in bytes (0 if unavailable)
         - 'used_bytes': int - used GPU memory in bytes (0 if unavailable)
@@ -254,6 +278,7 @@ def get_gpu_memory_info() -> dict[str, Any]:
 
     Example
     -------
+    >>> from osipy.common.backend.config import get_gpu_memory_info
     >>> info = get_gpu_memory_info()
     >>> if info['available']:
     ...     print(f"GPU: {info['device_name']}")
@@ -283,7 +308,6 @@ def get_gpu_memory_info() -> dict[str, Any]:
             result["total_bytes"] = mem_info[1]
             result["used_bytes"] = mempool.used_bytes()
 
-            # Get device name
             props = cp.cuda.runtime.getDeviceProperties(config.device_id)
             result["device_name"] = (
                 props["name"].decode()
@@ -319,10 +343,9 @@ def get_gpu_batch_size() -> int:
 
 
 def _reset_gpu_cache() -> None:
-    """Reset the GPU availability cache (internal use only).
+    """Reset the GPU availability cache (for tests).
 
-    This forces a recheck of GPU availability on the next call to
-    `is_gpu_available()`. Useful for testing.
+    The next call to `is_gpu_available()` checks the GPU again.
     """
     global _gpu_available_cache
     _gpu_available_cache = None

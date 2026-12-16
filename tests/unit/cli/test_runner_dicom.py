@@ -153,9 +153,9 @@ class TestLoadDataDispatch:
                 return_value=MagicMock(),
             ) as mock_load,
         ):
-            _load_data(config, tmp_path, "DCE")
-
             from osipy.common.types import Modality
+
+            _load_data(config, tmp_path, Modality.DCE)
 
             mock_disc.assert_called_once_with(tmp_path)
             mock_load.assert_called_once()
@@ -178,7 +178,7 @@ class TestLoadDataDispatch:
         ) as mock_ln:
             from osipy.common.types import Modality
 
-            _load_data(config, nii, "DCE")
+            _load_data(config, nii, Modality.DCE)
             mock_ln.assert_called_once_with(nii, modality=Modality.DCE)
 
     def test_bids_requires_subject(self, tmp_path: Path) -> None:
@@ -186,13 +186,15 @@ class TestLoadDataDispatch:
 
         from osipy.cli.config import DataConfig, PipelineConfig
         from osipy.cli.runner import _load_data
+        from osipy.common.exceptions import DataValidationError
+        from osipy.common.types import Modality
 
         config = PipelineConfig(
             modality="asl",
             data=DataConfig(format="bids"),
         )
-        with pytest.raises(ValueError, match="subject"):
-            _load_data(config, tmp_path, "ASL")
+        with pytest.raises(DataValidationError, match="subject"):
+            _load_data(config, tmp_path, Modality.ASL)
 
 
 # ---------------------------------------------------------------------------
@@ -278,3 +280,65 @@ class TestDiscoverDceDicom:
         nii = tmp_path / "x.nii.gz"
         nii.write_bytes(b"x")
         assert _discover_dce_dicom(nii) is None
+
+
+# ---------------------------------------------------------------------------
+# Base directory of the relative ``data`` paths
+# ---------------------------------------------------------------------------
+
+
+class TestDataBaseDir:
+    """Relative ``data`` paths start at the data directory for each input."""
+
+    def test_directory_is_its_own_base(self, tmp_path: Path) -> None:
+        from osipy.cli.runner import _data_base_dir
+
+        assert _data_base_dir(tmp_path) == tmp_path
+
+    def test_file_uses_its_directory(self, tmp_path: Path) -> None:
+        from osipy.cli.runner import _data_base_dir
+
+        data_file = tmp_path / "dce.nii.gz"
+        data_file.write_bytes(b"fake")
+        assert _data_base_dir(data_file) == tmp_path
+
+    def test_dicom_runner_resolves_the_mask_in_the_data_directory(
+        self, tmp_path: Path
+    ) -> None:
+        import numpy as np
+        import pytest
+
+        from osipy.cli import runner
+        from osipy.cli.config import PipelineConfig
+
+        class _Stop(Exception):
+            pass
+
+        seen: dict[str, object] = {}
+
+        def fake_load_mask(mask_path: str | None, base_dir: Path) -> None:
+            seen["base_dir"] = base_dir
+            raise _Stop
+
+        dataset = MagicMock()
+        dataset.acquisition_params.tr = 5.0
+        dataset.acquisition_params.flip_angles = [2.0, 10.0]
+        dataset.data.shape = (2, 2, 1, 4)
+        dataset.time_points = np.arange(4, dtype=float)
+
+        config = PipelineConfig.model_validate(
+            {"modality": "dce", "pipeline": {}, "data": {"mask": "mask.nii.gz"}}
+        )
+        with (
+            patch("osipy.common.io.discovery.load_dicom_series", return_value=dataset),
+            patch.object(runner, "_load_mask", fake_load_mask),
+            pytest.raises(_Stop),
+        ):
+            runner._run_dce_from_dicom(
+                config,
+                config.get_modality_config(),
+                ([_stub(), _stub()], _stub()),
+                tmp_path,
+                tmp_path / "out",
+            )
+        assert seen["base_dir"] == tmp_path

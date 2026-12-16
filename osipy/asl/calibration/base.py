@@ -1,8 +1,20 @@
-"""Base class for M0 calibration methods."""
+"""Base class for M0 calibration methods.
+
+M0 (equilibrium magnetization) is in arbitrary units (a.u.) per the OSIPI
+ASL Lexicon.
+
+References
+----------
+.. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
+.. [2] Suzuki Y et al. MRM 2024;91(5):1743-1760. doi:10.1002/mrm.29815
+"""
+
+from __future__ import annotations
 
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any
 
+from osipy.common.backend.array_module import get_array_module
 from osipy.common.models.base import BaseComponent
 
 if TYPE_CHECKING:
@@ -11,15 +23,76 @@ if TYPE_CHECKING:
 
 
 class BaseM0Calibration(BaseComponent):
-    """Abstract base class for M0 calibration strategies."""
+    """Abstract base class for M0 calibration methods.
+
+    The constructor holds the options that all methods share. A subclass
+    implements ``calibrate()``.
+
+    Parameters
+    ----------
+    t1_tissue : float
+        T1 of the calibration tissue in milliseconds. It is used for the
+        correction of incomplete T1 recovery in the M0 image. The default
+        is near the gray matter T1 at 3 T, 1331 ms (Wansapura et al.,
+        J Magn Reson Imaging 1999;9(4):531-538).
+    tr_m0 : float
+        Repetition time of the M0 acquisition in milliseconds.
+    """
+
+    def __init__(
+        self,
+        t1_tissue: float = 1330.0,
+        tr_m0: float = 6000.0,
+    ) -> None:
+        self.t1_tissue = t1_tissue
+        self.tr_m0 = tr_m0
 
     @abstractmethod
     def calibrate(
         self,
-        asl_data: "NDArray[np.floating[Any]]",
-        m0_image: "NDArray[np.floating[Any]]",
-        params: Any,
-        mask: "NDArray[np.bool_] | None" = None,
-    ) -> tuple["NDArray[np.floating[Any]]", "NDArray[np.floating[Any]]"]:
-        """Apply M0 calibration. Returns (calibrated_data, m0_values)."""
+        asl_data: NDArray[np.floating[Any]],
+        m0_image: NDArray[np.floating[Any]],
+        mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]]:
+        """Apply the M0 calibration.
+
+        Parameters
+        ----------
+        asl_data : NDArray[np.floating]
+            ASL difference image (delta-M).
+        m0_image : NDArray[np.floating]
+            M0 calibration image (a.u.), same shape as ``asl_data``.
+        mask : NDArray[np.bool_] | None
+            Brain mask. If None, all voxels are used.
+
+        Returns
+        -------
+        calibrated : NDArray[np.floating]
+            Calibrated ASL data (delta-M divided by M0).
+        m0_corrected : NDArray[np.floating]
+            M0 image after the T1 recovery correction.
+        """
         ...
+
+    def correct_m0(
+        self, m0_image: NDArray[np.floating[Any]]
+    ) -> NDArray[np.floating[Any]]:
+        """Correct the M0 image for incomplete T1 recovery.
+
+        Parameters
+        ----------
+        m0_image : NDArray[np.floating]
+            Raw M0 image (a.u.).
+
+        Returns
+        -------
+        NDArray[np.floating]
+            Corrected M0 image.
+        """
+        xp = get_array_module(m0_image)
+
+        tr_s = self.tr_m0 / 1000.0
+        t1_s = self.t1_tissue / 1000.0
+        recovery_factor = 1.0 / (1.0 - xp.exp(-tr_s / t1_s))
+        m0_corrected: NDArray[np.floating[Any]] = m0_image * recovery_factor
+        return m0_corrected

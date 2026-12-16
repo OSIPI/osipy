@@ -5,6 +5,9 @@ addressing T1 and T2* effects from extravasation in tumors with
 blood-brain barrier breakdown. Estimates leakage coefficients K1
 (OSIPI: Q.LC1.001) and K2 (OSIPI: Q.LC1.002).
 
+Each method is a ``BaseLeakageCorrector`` subclass in the
+``LEAKAGE_METHODS`` registry.
+
 References
 ----------
 .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
@@ -14,30 +17,23 @@ References
        2024;91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
-from osipy.dsc.leakage.base import BaseLeakageCorrector
+from osipy.dsc.leakage.base import BaseLeakageCorrector, LeakageCorrectionResult
 from osipy.dsc.leakage.correction import (
-    BidirectionalCorrector,
+    BSWConfig,
     BSWCorrector,
-    LeakageCorrectionParams,
-    LeakageCorrectionResult,
+    NoLeakageCorrection,
     correct_leakage,
 )
 from osipy.dsc.leakage.registry import (
-    LEAKAGE_REGISTRY,
-    get_leakage_corrector,
-    list_leakage_correctors,
-    register_leakage_corrector,
+    LEAKAGE_METHODS,
 )
 
 __all__ = [
-    "LEAKAGE_REGISTRY",
+    "LEAKAGE_METHODS",
+    "BSWConfig",
     "BSWCorrector",
     "BaseLeakageCorrector",
-    "BidirectionalCorrector",
-    "LeakageCorrectionParams",
     "LeakageCorrectionResult",
+    "NoLeakageCorrection",
     "correct_leakage",
-    "get_leakage_corrector",
-    "list_leakage_correctors",
-    "register_leakage_corrector",
 ]

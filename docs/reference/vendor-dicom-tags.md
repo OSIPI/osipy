@@ -1,206 +1,119 @@
 # Vendor DICOM Tag Reference
 
-DICOM tags used by each MRI vendor for perfusion imaging parameters. These differences affect how osipy extracts metadata during data loading.
+This page lists the DICOM tags that osipy reads. osipy reads standard tags for the metadata and for the geometry. Of the vendor private tags, it reads only the Philips scale tags `(2005,100E)` and `(2005,100D)`, to scale pixel values.
 
-## Standard DICOM Tags (All Vendors)
+## Standard DICOM Tags That osipy Reads
 
-| Tag | Name | Description |
-|-----|------|-------------|
-| (0008,0070) | Manufacturer | Vendor identification |
-| (0008,1090) | ManufacturerModelName | Scanner model |
+`discover_dicom()` and `load_dicom_series()` read these tags:
+
+| Tag | Keyword | Use in osipy |
+|-----|---------|--------------|
+| (0020,000E) | SeriesInstanceUID | Identifies the series |
+| (0020,000D) | StudyInstanceUID | Keeps the series of different studies apart |
+| (0008,103E) | SeriesDescription | Series description. Groups the series that hold one time point each |
+| (0020,0011) | SeriesNumber | Recorded in the series information |
+| (0008,0060) | Modality | Series of a non-image modality are not loaded |
+| (0008,0070) | Manufacturer | Vendor. Selects the Philips pixel scaling |
+| (0008,0008) | ImageType | Phase images are not loaded |
 | (0018,0080) | RepetitionTime | TR in ms |
 | (0018,0081) | EchoTime | TE in ms |
 | (0018,1314) | FlipAngle | Flip angle in degrees |
-| (0018,9087) | DiffusionBValue | B-value for DWI |
-| (0020,0013) | InstanceNumber | Volume/slice number |
-| (0020,1041) | SliceLocation | Slice position |
+| (0018,0087) | MagneticFieldStrength | Field strength in T |
+| (0020,0100) | TemporalPositionIdentifier | Index of the time point |
+| (0020,0012) | AcquisitionNumber | Index of the time point, if TemporalPositionIdentifier is absent |
+| (0020,0013) | InstanceNumber | Index of the time point, if the two tags above are absent |
+| (0018,1060) | TriggerTime | Time of each volume, in ms |
+| (0008,0032) | AcquisitionTime | Time of each volume, if TriggerTime is not usable |
+| (0020,1041) | SliceLocation | Slice order |
+| (0028,0010), (0028,0011) | Rows, Columns | Matrix size |
+| (0028,0030) | PixelSpacing | Affine |
+| (0018,0050) | SliceThickness | Affine |
+| (0020,0037) | ImageOrientationPatient | Affine |
+| (0020,0032) | ImagePositionPatient | Affine |
+| (0028,1053), (0028,1052) | RescaleSlope, RescaleIntercept | Pixel scaling |
 
-## GE Medical Systems
+If TriggerTime and AcquisitionTime do not give one different time for each volume, osipy computes the time points as TR × number of slices and logs a warning.
 
-### Identification
-- **Manufacturer**: "GE MEDICAL SYSTEMS"
-- **Private Groups**: 0027, 0043, 0019
+osipy does not read these values from DICOM files:
 
-### DCE-MRI Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (0018,0080) | RepetitionTime | Standard TR |
-| (0018,0081) | EchoTime | Standard TE |
-| (0018,1314) | FlipAngle | Standard |
-| (0019,10a2) | NumberOfPhases | Number of dynamic timepoints |
+- ASL labeling type, post-labeling delay, labeling duration and control/label order
+- Diffusion b-values
+- The number of baseline frames
+- Values in vendor private tags or in the Siemens CSA header
 
-### DWI/IVIM Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (0043,1039) | B-value | GE private b-value array |
-| (0019,10bb) | DiffusionBValue | Alternative b-value location |
-| (0019,10bc) | DiffusionDirection | Gradient direction |
+## Enhanced Multi-Frame DICOM
 
-### ASL Tags
-GE ASL data is typically:
-- 3D spiral pCASL (product sequence)
-- Parameters in BIDS sidecar after conversion
-- `M0Type: "Included"` common (M0 in same timeseries)
+The DICOM loader of osipy reads series of single-frame files. It has no code for enhanced multi-frame files, which hold all slices and time points in one file. Convert such data to NIfTI with an external tool (for example dcm2niix). Then load the NIfTI file and its sidecar with `load_nifti()`.
 
-**Known Issues:**
-- B-values may not populate standard DiffusionBValue tag
-- Must check private tags for complete diffusion info
-- ASL parameters often require BIDS sidecar
+## Philips Pixel Scaling
 
-## Siemens
+Philips stores pixel values with two sets of scale values. The standard tags RescaleSlope (RS) and RescaleIntercept (RI) give the display value (DV). The private tags ScaleSlope (SS, `(2005,100E)`) and ScaleIntercept (SI, `(2005,100D)`) are necessary to get the floating-point value (FP) for quantitative analysis. Chenevert et al. (2014) give these relations for a stored pixel value PV:
 
-### Identification
-- **Manufacturer**: "SIEMENS"
-- **Private Groups**: 0019, 0021, 0029, 0051
+$$
+DV = PV \cdot RS + RI
+$$
 
-### CSA Headers
-Siemens stores extended metadata in CSA (Cine Supplementary Attributes) headers:
-- `(0029,1010)` CSA Image Header Info
-- `(0029,1020)` CSA Series Header Info
+$$
+FP = \frac{DV}{RS \cdot SS} = \frac{PV + RI / RS}{SS} = \frac{PV - SI}{SS}
+$$
 
-The osipy Siemens parser extracts:
+osipy applies the last form:
 
-!!! example "Extract metadata using Siemens parser"
+$$
+FP = \frac{PV - SI}{SS}
+$$
 
-    ```python
-    from osipy.common.io.vendors import SiemensParser
+osipy applies this formula when the Manufacturer contains "Philips" and the tag `(2005,100E)` holds a number that is not zero. If the tag `(2005,100D)` is absent, SI is 0. In all other cases, osipy applies the standard DICOM formula:
 
-    parser = SiemensParser()
-    metadata = parser.extract_metadata(ds)
-    # Accesses CSA headers for extended parameters
-    ```
+$$
+value = PV \cdot RS + RI
+$$
 
-### DCE-MRI Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (0018,0080) | RepetitionTime | Standard TR |
-| (0018,0081) | EchoTime | Standard TE |
-| (0018,1314) | FlipAngle | Standard |
-| (0051,100c) | NumberOfImages | May indicate timepoints |
-| CSA Header | MrPhoenixProtocol | Detailed sequence parameters |
+GE and Siemens images in the study of Chenevert et al. did not use the rescale tags.
 
-### DWI/IVIM Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (0019,100c) | DiffusionBValue | Siemens private b-value |
-| (0019,100d) | DiffusionDirection | Gradient direction (x) |
-| (0019,100e) | DiffusionDirection | Gradient direction (y) |
-| (0019,100f) | DiffusionDirection | Gradient direction (z) |
-| CSA Header | B_value | B-value from CSA |
+## Missing Values
 
-### ASL Tags
-Siemens ASL sequences include:
-- **WIP pCASL**: 3D GRASE readout
-- **PASL/FAIR**: Bremen sequence (multi-PLD)
-- **2D EPI**: Research sequences
+If osipy does not read a value from the DICOM files, give the value by one of these methods:
 
-| Parameter | Source | Notes |
-|-----------|--------|-------|
-| ArterialSpinLabelingType | BIDS sidecar | PASL, PCASL |
-| PostLabelingDelay | BIDS sidecar | May be array for multi-PLD |
-| BolusCutOffFlag | BIDS sidecar | Q2TIPS for PASL |
-| BolusCutOffDelayTime | BIDS sidecar | Q2TIPS timing |
-| BolusCutOffTechnique | BIDS sidecar | "Q2TIPS" |
-
-**Known Issues:**
-- Multi-PLD data has array of PLDs (not single value)
-- CSA header parsing may fail on some sequences
-- Research sequences may have non-standard parameters
-
-## Philips
-
-### Identification
-- **Manufacturer**: "Philips Medical Systems" or "Philips"
-- **Private Groups**: 2001, 2005
-
-### Enhanced DICOM
-Philips commonly uses Enhanced Multi-frame DICOM:
-- Single file contains all slices/timepoints
-- Nested sequences for per-frame metadata
-- Use dcm2niix for reliable conversion
-
-### DCE-MRI Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (0018,0080) | RepetitionTime | Standard TR |
-| (0018,0081) | EchoTime | Standard TE |
-| (0018,1314) | FlipAngle | Standard |
-| (2005,1030) | PrivateRepetitionTime | May differ from standard |
-| (2001,1023) | NumberOfDynamics | Number of timepoints |
-
-### DWI/IVIM Tags
-| Tag | Name | Notes |
-|-----|------|-------|
-| (2001,1003) | DiffusionBValue | Philips private b-value |
-| (2001,1004) | DiffusionDirection | Gradient direction |
-| (0018,9087) | DiffusionBValue | May also be populated |
-
-### ASL Tags
-Philips ASL typically uses 2D EPI pCASL:
-
-| Parameter | Source | Notes |
-|-----------|--------|-------|
-| ArterialSpinLabelingType | BIDS sidecar | Usually "PCASL" |
-| PostLabelingDelay | BIDS sidecar | Single value typically |
-| LabelingDuration | BIDS sidecar | Required for quantification |
-| BackgroundSuppression | BIDS sidecar | Usually true |
-
-**Known Issues:**
-- DICOM headers often lack complete ASL parameters
-- Control/label order not specified in headers
-- Must document settings at acquisition time
-- LabelingDuration may be missing
-
-## Parameter Extraction Priority
-
-The osipy metadata mapper uses this priority:
-
-```text
-1. BIDS sidecar JSON
-   └─ Highest confidence, standardized format
-
-2. Vendor private tags
-   └─ Parsed by vendor-specific parser
-
-3. Standard DICOM tags
-   └─ (0018,xxxx) series
-
-4. User-provided values
-   └─ Via function parameters
-
-5. Modality defaults
-   └─ Reasonable assumptions per modality
-```
+- Convert the data to NIfTI and put the value in the BIDS sidecar. See [How to Load Perfusion Data](../how-to/load-perfusion-data.md#metadata-priority).
+- Give the value in the `acquisition_params` argument of `load_nifti()`.
+- For the CLI, set the value in the `acquisition` section or the `data` section of the YAML file. See the [YAML Configuration Reference](cli-config.md).
 
 ## Verification Checklist
 
-When loading multi-vendor data, verify:
+Before you analyze data from a new scanner or protocol, make sure that these items are correct.
 
-### DCE
-- [ ] TR is in expected range (typically 2-10 ms for fast DCE)
-- [ ] Flip angle(s) recorded
-- [ ] Number of timepoints matches expectation
-- [ ] Temporal resolution calculated correctly
+DCE:
 
-### DSC
-- [ ] TE is appropriate (typically 25-50 ms for gradient echo)
-- [ ] TR is in expected range (typically 1-2 s)
-- [ ] Number of baseline volumes known
+- TR is in the range that you expect (typically 2-10 ms for fast DCE)
+- The flip angle or flip angles are present
+- The number of time points is correct
+- The time points agree with the temporal resolution of the protocol
 
-### ASL
-- [ ] Labeling type identified (PCASL, PASL, CASL)
-- [ ] PLD specified (or array for multi-PLD)
-- [ ] Labeling duration specified (for pCASL/CASL)
-- [ ] Control/label order known (from aslcontext.tsv)
-- [ ] M0 type identified (Separate, Included, Absent)
+DSC:
 
-### IVIM
-- [ ] B-values extracted correctly
-- [ ] B=0 acquisition present
-- [ ] Sufficient b-values for IVIM (≥4, ideally 6+)
-- [ ] Low b-values present (<200 s/mm²)
+- TE is applicable (typically 25-50 ms for gradient echo)
+- TR is in the range that you expect (typically 1-2 s)
+- The number of baseline volumes is known
 
-## Testing with Real Data
+ASL:
+
+- The labeling type is known (PCASL, PASL, CASL)
+- The PLD is given
+- The labeling duration is given (pCASL and CASL)
+- The control/label order is known (from `aslcontext.tsv`)
+- The M0 type is known (Separate, Included, Absent)
+
+IVIM:
+
+- The b-values are correct and in the order of the volumes
+- A b = 0 acquisition is present
+- There are sufficient b-values (4 or more, ideally 6 or more)
+- Low b-values are present (below 200 s/mm²)
+
+## References
+
+1. Chenevert TL et al. "Errors in Quantitative Image Analysis due to Platform-Dependent Image Scaling." *Transl Oncol* 2014;7(1):65-71. [doi:10.1593/tlo.13811](https://doi.org/10.1593/tlo.13811) (PMC3998685)
 
 ## See Also
 

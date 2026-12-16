@@ -55,7 +55,7 @@ class PerfusionDataset:
     >>> import numpy as np
     >>> from osipy.common.dataset import PerfusionDataset
     >>> from osipy.common.types import Modality, DCEAcquisitionParams
-    >>> data = np.random.rand(64, 64, 20, 30)
+    >>> data = np.random.rand(8, 8, 4, 30)
     >>> affine = np.eye(4)
     >>> time = np.linspace(0, 300, 30)
     >>> params = DCEAcquisitionParams(tr=5.0, te=2.0, flip_angles=[2, 5, 10, 15])
@@ -82,24 +82,15 @@ class PerfusionDataset:
         self._validate()
 
     def _validate(self) -> None:
-        """Validate data dimensions and consistency.
-
-        Raises
-        ------
-        ValueError
-            If validation fails.
-        """
-        # Check data dimensions
+        """Validate data dimensions; raise ``DataValidationError`` on failure."""
         if self.data.ndim not in (3, 4):
             msg = f"Data must be 3D or 4D, got {self.data.ndim}D"
             raise DataValidationError(msg)
 
-        # Check affine shape
         if self.affine.shape != (4, 4):
             msg = f"Affine must be 4x4, got {self.affine.shape}"
             raise DataValidationError(msg)
 
-        # Check time_points consistency for 4D data
         if self.data.ndim == 4:
             if self.time_points is None:
                 msg = "4D data requires time_points array"
@@ -111,7 +102,6 @@ class PerfusionDataset:
                 )
                 raise DataValidationError(msg)
 
-        # Check quality_mask shape if provided
         if self.quality_mask is not None:
             spatial_shape = self.data.shape[:3]
             if self.quality_mask.shape != spatial_shape:

@@ -11,16 +11,12 @@ from osipy.common.visualization.curves import (
     plot_time_course,
 )
 from osipy.common.visualization.maps import (
-    create_montage,
-    plot_parameter_comparison,
     plot_parameter_map,
 )
 
 __all__ = [
-    "create_montage",
     "plot_aif",
     "plot_multi_curves",
-    "plot_parameter_comparison",
     # Map visualization
     "plot_parameter_map",
     "plot_residue_function",

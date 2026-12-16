@@ -5,21 +5,53 @@ signal models together with their fixed independent variables (flip
 angles / TR, inversion times), producing ``FittableModel`` instances
 that the shared ``LevenbergMarquardtFitter`` can use.
 
-Both provide analytical Jacobians for efficient convergence.
+Both provide analytical Jacobians.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from osipy.common.backend.array_module import get_array_module
 from osipy.common.models.fittable import BaseBoundModel
+from osipy.dce.t1_mapping.models import T1_CLIP_MS
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
     from osipy.dce.t1_mapping.models import LookLockerSignalModel, SPGRSignalModel
+
+
+class _SPGRTerms(NamedTuple):
+    """Terms of the SPGR signal equation, shared by the signal and the Jacobian.
+
+    ``t1`` has the shape ``(n_voxels,)``. The flip angle terms have the
+    shape ``(n_fa, 1)``. The other terms have the shape ``(1, n_voxels)``
+    or ``(n_fa, n_voxels)``.
+    """
+
+    t1: Any
+    m0: Any
+    e1: Any
+    sin_fa: Any
+    cos_fa: Any
+    one_minus_e1: Any
+    denom: Any
+
+
+class _LookLockerTerms(NamedTuple):
+    """Terms of the Look-Locker signal equation, shared by the signal and the Jacobian.
+
+    ``full_params`` has the shape ``(n_all, n_voxels)``, ``ti`` the shape
+    ``(n_ti, 1)``, ``t1_star`` the shape ``(n_voxels,)`` and ``exp_term``
+    the shape ``(n_ti, n_voxels)``.
+    """
+
+    full_params: Any
+    ti: Any
+    t1_star: Any
+    exp_term: Any
 
 
 class BoundSPGRModel(BaseBoundModel):
@@ -51,12 +83,11 @@ class BoundSPGRModel(BaseBoundModel):
         xp = get_array_module(flip_angles_rad)
         self._flip_angles_rad = xp.asarray(flip_angles_rad)
         self._tr = tr
-        # Precompute trig values
         self._sin_fa = xp.sin(self._flip_angles_rad)
         self._cos_fa = xp.cos(self._flip_angles_rad)
 
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer flip angle arrays to the target device."""
         super().ensure_device(xp)
         self._flip_angles_rad = xp.asarray(self._flip_angles_rad)
         self._sin_fa = xp.asarray(self._sin_fa)
@@ -81,34 +112,8 @@ class BoundSPGRModel(BaseBoundModel):
         NDArray
             Predicted signal, shape ``(n_fa, n_voxels)``.
         """
-        full_params = self._expand_params(free_params_batch, xp)
-
-        # Extract parameters: full_params shape (n_all, n_voxels)
-        all_params = self._model.parameters
-        t1_idx = all_params.index("T1")
-        m0_idx = all_params.index("M0")
-
-        t1 = full_params[t1_idx, :]  # (n_voxels,)
-        m0 = full_params[m0_idx, :]  # (n_voxels,)
-
-        # Clamp T1 to avoid numerical issues
-        t1_safe = xp.clip(t1, 1.0, 50000.0)
-
-        # E1 = exp(-TR / T1): (n_voxels,)
-        e1 = xp.exp(-self._tr / t1_safe)
-
-        # S = M0 * sin(a) * (1 - E1) / (1 - E1 * cos(a))
-        # Broadcasting: (1, n_voxels) and (n_fa, 1)
-        sin_fa = self._sin_fa[:, xp.newaxis]  # (n_fa, 1)
-        cos_fa = self._cos_fa[:, xp.newaxis]  # (n_fa, 1)
-        e1_row = e1[xp.newaxis, :]  # (1, n_voxels)
-        m0_row = m0[xp.newaxis, :]  # (1, n_voxels)
-
-        one_minus_e1 = 1.0 - e1_row
-        denom = 1.0 - e1_row * cos_fa
-        denom = xp.where(xp.abs(denom) < 1e-10, 1e-10, denom)
-
-        return m0_row * sin_fa * one_minus_e1 / denom
+        terms = self._spgr_terms(free_params_batch, xp)
+        return terms.m0 * terms.sin_fa * terms.one_minus_e1 / terms.denom
 
     def get_initial_guess_batch(
         self,
@@ -143,14 +148,7 @@ class BoundSPGRModel(BaseBoundModel):
         full_guess[t1_idx, :] = 1000.0
         full_guess[m0_idx, :] = 2.0 * xp.max(observed_batch, axis=0)
 
-        if not self._fixed:
-            return full_guess
-
-        # Filter to free params only
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
-        return free_guess
+        return self._select_free(full_guess, xp)
 
     def compute_jacobian_batch(
         self,
@@ -174,28 +172,10 @@ class BoundSPGRModel(BaseBoundModel):
         NDArray
             Jacobian, shape ``(n_free, n_fa, n_voxels)``.
         """
-        full_params = self._expand_params(params_batch, xp)
-        all_params = self._model.parameters
-        t1_idx = all_params.index("T1")
-        m0_idx = all_params.index("M0")
-
-        t1 = full_params[t1_idx, :]  # (n_voxels,)
-        m0 = full_params[m0_idx, :]  # (n_voxels,)
-        t1_safe = xp.clip(t1, 1.0, 50000.0)
-
-        e1 = xp.exp(-self._tr / t1_safe)  # (n_voxels,)
-
-        sin_fa = self._sin_fa[:, xp.newaxis]  # (n_fa, 1)
-        cos_fa = self._cos_fa[:, xp.newaxis]  # (n_fa, 1)
-        e1_row = e1[xp.newaxis, :]  # (1, n_voxels)
-        m0_row = m0[xp.newaxis, :]  # (1, n_voxels)
-
-        one_minus_e1 = 1.0 - e1_row
-        denom = 1.0 - e1_row * cos_fa
-        denom = xp.where(xp.abs(denom) < 1e-10, 1e-10, denom)
+        terms = self._spgr_terms(params_batch, xp)
 
         # dS/dM0 = sin(a) * (1 - E1) / (1 - E1 * cos(a))
-        dS_dM0 = sin_fa * one_minus_e1 / denom  # (n_fa, n_voxels)
+        dS_dM0 = terms.sin_fa * terms.one_minus_e1 / terms.denom  # (n_fa, n_voxels)
 
         # dS/dT1 = M0 * sin(a) * dE1/dT1 * d/dE1[(1-E1)/(1-E1*cos)]
         # dE1/dT1 = E1 * TR / T1^2
@@ -205,14 +185,14 @@ class BoundSPGRModel(BaseBoundModel):
         #   = (-1 + cos) / v^2  (simplified: cos - 1 terms cancel)
         # Full: dS/dT1 = M0 * sin(a) * E1 * TR / T1^2 * (cos - 1) / v^2
         #              = -M0 * sin(a) * E1 * TR / T1^2 * (1 - cos) / v^2
-        t1_sq = t1_safe**2
-        one_minus_cos = 1.0 - cos_fa  # (n_fa, 1)
-        denom_sq = denom**2
+        t1_sq = terms.t1**2
+        one_minus_cos = 1.0 - terms.cos_fa  # (n_fa, 1)
+        denom_sq = terms.denom**2
 
         dS_dT1 = (
-            -m0_row
-            * sin_fa
-            * e1_row
+            -terms.m0
+            * terms.sin_fa
+            * terms.e1
             * self._tr
             / t1_sq[xp.newaxis, :]
             * one_minus_cos
@@ -225,6 +205,43 @@ class BoundSPGRModel(BaseBoundModel):
             "M0": dS_dM0,
         }
         return xp.stack([all_cols[p] for p in self._free_params])
+
+    def _spgr_terms(
+        self, free_params_batch: NDArray[np.floating[Any]], xp: Any
+    ) -> _SPGRTerms:
+        """Compute the terms of the SPGR equation for a batch of voxels.
+
+        ``free_params_batch`` has the shape ``(n_free, n_voxels)``. The result
+        holds T1 (clipped), M0, E1, sin and cos of the flip angles, 1 - E1 and
+        the denominator 1 - E1 * cos(a).
+        """
+        full_params = self._expand_params(free_params_batch, xp)
+
+        # Extract parameters: full_params shape (n_all, n_voxels)
+        all_params = self._model.parameters
+        t1_idx = all_params.index("T1")
+        m0_idx = all_params.index("M0")
+
+        t1 = full_params[t1_idx, :]  # (n_voxels,)
+        m0 = full_params[m0_idx, :]  # (n_voxels,)
+
+        # Clamp T1 to avoid numerical issues
+        t1_safe = xp.clip(t1, *T1_CLIP_MS)
+
+        # E1 = exp(-TR / T1): (n_voxels,)
+        e1 = xp.exp(-self._tr / t1_safe)
+
+        # S = M0 * sin(a) * (1 - E1) / (1 - E1 * cos(a))
+        # Broadcasting: (1, n_voxels) and (n_fa, 1)
+        sin_fa = self._sin_fa[:, xp.newaxis]  # (n_fa, 1)
+        cos_fa = self._cos_fa[:, xp.newaxis]  # (n_fa, 1)
+        e1_row = e1[xp.newaxis, :]  # (1, n_voxels)
+        m0_row = m0[xp.newaxis, :]  # (1, n_voxels)
+
+        one_minus_e1 = 1.0 - e1_row
+        denom = 1.0 - e1_row * cos_fa
+        denom = xp.where(xp.abs(denom) < 1e-10, 1e-10, denom)
+        return _SPGRTerms(t1_safe, m0_row, e1_row, sin_fa, cos_fa, one_minus_e1, denom)
 
 
 class BoundLookLockerModel(BaseBoundModel):
@@ -253,8 +270,8 @@ class BoundLookLockerModel(BaseBoundModel):
         xp = get_array_module(ti_times)
         self._ti_times = xp.asarray(ti_times)
 
+    @override
     def ensure_device(self, xp: Any) -> None:
-        """Transfer TI times array to the target device."""
         super().ensure_device(xp)
         self._ti_times = xp.asarray(self._ti_times)
 
@@ -279,23 +296,12 @@ class BoundLookLockerModel(BaseBoundModel):
         NDArray
             Predicted signal, shape ``(n_ti, n_voxels)``.
         """
-        full_params = self._expand_params(free_params_batch, xp)
+        terms = self._ll_terms(free_params_batch, xp)
         all_params = self._model.parameters
-        t1s_idx = all_params.index("T1_star")
-        a_idx = all_params.index("A")
-        b_idx = all_params.index("B")
+        a = terms.full_params[all_params.index("A"), :]  # (n_voxels,)
+        b = terms.full_params[all_params.index("B"), :]  # (n_voxels,)
 
-        t1_star = full_params[t1s_idx, :]  # (n_voxels,)
-        a = full_params[a_idx, :]  # (n_voxels,)
-        b = full_params[b_idx, :]  # (n_voxels,)
-
-        t1_star_safe = xp.clip(t1_star, 1.0, 50000.0)
-
-        # Broadcasting: (n_ti, 1) and (1, n_voxels)
-        ti = self._ti_times[:, xp.newaxis]  # (n_ti, 1)
-        exp_term = xp.exp(-ti / t1_star_safe[xp.newaxis, :])
-
-        return a[xp.newaxis, :] - b[xp.newaxis, :] * exp_term
+        return a[xp.newaxis, :] - b[xp.newaxis, :] * terms.exp_term
 
     def get_initial_guess_batch(
         self,
@@ -340,14 +346,7 @@ class BoundLookLockerModel(BaseBoundModel):
         b_init = a_init - xp.min(observed_batch, axis=0)
         full_guess[b_idx, :] = xp.maximum(b_init, 1.0)
 
-        if not self._fixed:
-            return full_guess
-
-        # Filter to free params only
-        free_guess = xp.zeros((self._n_free, n_voxels), dtype=full_guess.dtype)
-        for free_idx, all_idx in enumerate(self._free_indices):
-            free_guess[free_idx, :] = full_guess[all_idx, :]
-        return free_guess
+        return self._select_free(full_guess, xp)
 
     def compute_jacobian_batch(
         self,
@@ -371,18 +370,8 @@ class BoundLookLockerModel(BaseBoundModel):
         NDArray
             Jacobian, shape ``(n_free, n_ti, n_voxels)``.
         """
-        full_params = self._expand_params(params_batch, xp)
-        all_params = self._model.parameters
-        t1s_idx = all_params.index("T1_star")
-        b_idx = all_params.index("B")
-
-        t1_star = full_params[t1s_idx, :]  # (n_voxels,)
-        b = full_params[b_idx, :]  # (n_voxels,)
-
-        t1_star_safe = xp.clip(t1_star, 1.0, 50000.0)
-
-        ti = self._ti_times[:, xp.newaxis]  # (n_ti, 1)
-        exp_term = xp.exp(-ti / t1_star_safe[xp.newaxis, :])  # (n_ti, n_voxels)
+        terms = self._ll_terms(params_batch, xp)
+        b = terms.full_params[self._model.parameters.index("B"), :]  # (n_voxels,)
 
         # dS/dA = 1
         n_ti = self._ti_times.shape[0]
@@ -390,11 +379,13 @@ class BoundLookLockerModel(BaseBoundModel):
         dS_dA = xp.ones((n_ti, n_voxels), dtype=params_batch.dtype)
 
         # dS/dB = -exp(-TI / T1*)
-        dS_dB = -exp_term
+        dS_dB = -terms.exp_term
 
         # dS/dT1* = -B * TI / T1*^2 * exp(-TI / T1*)
-        t1_star_sq = t1_star_safe**2
-        dS_dT1star = -b[xp.newaxis, :] * ti / t1_star_sq[xp.newaxis, :] * exp_term
+        t1_star_sq = terms.t1_star**2
+        dS_dT1star = (
+            -b[xp.newaxis, :] * terms.ti / t1_star_sq[xp.newaxis, :] * terms.exp_term
+        )
 
         # Build Jacobian: select only free parameter columns
         all_cols = {
@@ -403,3 +394,22 @@ class BoundLookLockerModel(BaseBoundModel):
             "B": dS_dB,
         }
         return xp.stack([all_cols[p] for p in self._free_params])
+
+    def _ll_terms(
+        self, free_params_batch: NDArray[np.floating[Any]], xp: Any
+    ) -> _LookLockerTerms:
+        """Compute the terms of the Look-Locker equation for a batch of voxels.
+
+        ``free_params_batch`` has the shape ``(n_free, n_voxels)``. The result
+        holds all parameter values, the inversion times as a column, T1*
+        (clipped) and exp(-TI / T1*).
+        """
+        full_params = self._expand_params(free_params_batch, xp)
+        t1_star = full_params[self._model.parameters.index("T1_star"), :]
+
+        t1_star_safe = xp.clip(t1_star, *T1_CLIP_MS)
+
+        # Broadcasting: (n_ti, 1) and (1, n_voxels)
+        ti = self._ti_times[:, xp.newaxis]  # (n_ti, 1)
+        exp_term = xp.exp(-ti / t1_star_safe[xp.newaxis, :])
+        return _LookLockerTerms(full_params, ti, t1_star_safe, exp_term)

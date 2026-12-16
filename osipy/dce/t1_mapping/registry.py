@@ -1,35 +1,22 @@
-"""T1 method registry."""
+"""T1 mapping method registry for osipy.
 
-import logging
-from collections.abc import Callable
+``T1_METHODS`` is the ``Registry`` of all ``BaseT1Method`` subclasses.
 
-from osipy.common.exceptions import DataValidationError
+Add a component with ``@T1_METHODS.register("name")``. Make one with
+``T1_METHODS.create("name")``. List the names with ``T1_METHODS.names()``.
+"""
 
-logger = logging.getLogger(__name__)
+from __future__ import annotations
 
-_T1_METHOD_REGISTRY: dict[str, Callable] = {}
+from osipy.common.registry import Registry
+from osipy.dce.t1_mapping.base import BaseT1Method
 
+T1_METHODS: Registry[BaseT1Method] = Registry("T1 mapping method", BaseT1Method)
+"""Registry of the T1 mapping methods (``BaseT1Method`` subclasses).
 
-def register_t1_method(name: str):
-    """Decorator to register a T1 mapping method."""
+``T1_METHODS.names()`` gives the registered names.
+"""
 
-    def decorator(func: Callable) -> Callable:
-        if name in _T1_METHOD_REGISTRY:
-            logger.warning("Overwriting T1 method '%s'", name)
-        _T1_METHOD_REGISTRY[name] = func
-        return func
-
-    return decorator
-
-
-def get_t1_method(name: str) -> Callable:
-    """Get a T1 mapping method by name."""
-    if name not in _T1_METHOD_REGISTRY:
-        valid = ", ".join(sorted(_T1_METHOD_REGISTRY.keys()))
-        raise DataValidationError(f"Unknown T1 method: {name}. Valid: {valid}")
-    return _T1_METHOD_REGISTRY[name]
-
-
-def list_t1_methods() -> list[str]:
-    """List registered T1 mapping methods."""
-    return sorted(_T1_METHOD_REGISTRY.keys())
+__all__ = [
+    "T1_METHODS",
+]

@@ -1,20 +1,16 @@
 """Unit tests for IVIM module."""
 
-from unittest.mock import MagicMock
-
 import numpy as np
 import pytest
 
 from osipy.ivim import (
-    FittingMethod,
     IVIMBiexponentialModel,
-    IVIMFitParams,
     IVIMFitResult,
     IVIMParams,
     IVIMSimplifiedModel,
+    SegmentedFittingConfig,
     fit_ivim,
 )
-from osipy.ivim.fitting import estimators
 
 
 def generate_ivim_signal(
@@ -116,8 +112,8 @@ class TestFitIVIM:
         signal = np.broadcast_to(signal_1d, (4, 4, len(b_values))).copy()
         signal += np.random.randn(*signal.shape) * 10
 
-        params = IVIMFitParams(method=FittingMethod.SEGMENTED, b_threshold=200)
-        result = fit_ivim(signal, b_values, params=params)
+        fitting = SegmentedFittingConfig(b_threshold=200)
+        result = fit_ivim(signal, b_values, fitting=fitting)
 
         assert isinstance(result, IVIMFitResult)
         # Shape now 3D due to our fix
@@ -134,8 +130,7 @@ class TestFitIVIM:
         )
         signal = signal_1d.reshape(1, 1, -1)
 
-        params = IVIMFitParams(method=FittingMethod.FULL)
-        result = fit_ivim(signal, b_values, params=params)
+        result = fit_ivim(signal, b_values, fitting="full")
 
         # Shape now 3D due to our fix
         assert result.d_map.values.shape[:2] == (1, 1)
@@ -174,22 +169,6 @@ class TestFitIVIM:
         if result.quality_mask[0, 0, 0]:
             assert result.r_squared[0, 0] > 0.9
 
-    def test_parameters_reach_fitters(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Test that max_iterations and tolerance are passed to the LM fitter."""
-        # wraps= records the constructor call but still builds a real fitter
-        spy = MagicMock(wraps=estimators.LevenbergMarquardtFitter)
-        monkeypatch.setattr(estimators, "LevenbergMarquardtFitter", spy)
-
-        b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])
-        signal = generate_ivim_signal(b_values).reshape(1, 1, -1)
-        mask = np.ones((1, 1), dtype=bool)
-        # Non-default values, so a fitter built with defaults fails the test
-        params = IVIMFitParams(max_iterations=7, tolerance=1e-3)
-
-        estimators._fit_ivim_vectorized(signal, b_values, mask, params, use_gpu=False)
-
-        spy.assert_called_once_with(max_iterations=7, tolerance=1e-3)
-
 
 class TestIVIMParams:
     """Tests for IVIMParams dataclass."""
@@ -207,23 +186,3 @@ class TestIVIMParams:
         params = IVIMParams(s0=500, d=0.8e-3, d_star=15e-3, f=0.2)
         assert params.s0 == 500
         assert params.d == 0.8e-3
-
-
-class TestIVIMFitParams:
-    """Tests for fitting parameters."""
-
-    def test_default_values(self) -> None:
-        """Test default fitting parameters."""
-        params = IVIMFitParams()
-        assert params.method == FittingMethod.SEGMENTED
-        assert params.b_threshold == 200.0
-
-    def test_custom_values(self) -> None:
-        """Test custom fitting parameters."""
-        params = IVIMFitParams(
-            method=FittingMethod.FULL,
-            b_threshold=150.0,
-            max_iterations=1000,
-        )
-        assert params.method == FittingMethod.FULL
-        assert params.b_threshold == 150.0

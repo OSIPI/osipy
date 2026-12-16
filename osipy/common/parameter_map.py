@@ -66,7 +66,7 @@ class ParameterMap:
     --------
     >>> import numpy as np
     >>> from osipy.common.parameter_map import ParameterMap
-    >>> values = np.random.rand(64, 64, 20) * 0.5  # Ktrans values
+    >>> values = np.random.rand(8, 8, 4) * 0.5  # Ktrans values
     >>> affine = np.eye(4)
     >>> quality_mask = values > 0.01  # Exclude very low values
     >>> ktrans_map = ParameterMap(
@@ -115,24 +115,15 @@ class ParameterMap:
         self._validate()
 
     def _validate(self) -> None:
-        """Validate parameter map dimensions and consistency.
-
-        Raises
-        ------
-        ValueError
-            If validation fails.
-        """
-        # Check values dimensions
+        """Validate map dimensions; raise ``DataValidationError`` on failure."""
         if self.values.ndim != 3:
             msg = f"Values must be 3D, got {self.values.ndim}D"
             raise DataValidationError(msg)
 
-        # Check affine shape
         if self.affine.shape != (4, 4):
             msg = f"Affine must be 4x4, got {self.affine.shape}"
             raise DataValidationError(msg)
 
-        # Initialize quality_mask if empty
         if self.quality_mask.size == 0:
             object.__setattr__(
                 self,
@@ -140,7 +131,6 @@ class ParameterMap:
                 np.ones(self.values.shape, dtype=bool),
             )
 
-        # Check quality_mask shape
         if self.quality_mask.shape != self.values.shape:
             msg = (
                 f"quality_mask shape {self.quality_mask.shape} must match "
@@ -148,7 +138,6 @@ class ParameterMap:
             )
             raise DataValidationError(msg)
 
-        # Check uncertainty shape if provided
         if self.uncertainty is not None and self.uncertainty.shape != self.values.shape:
             msg = (
                 f"uncertainty shape {self.uncertainty.shape} must match "
@@ -254,8 +243,8 @@ class ParameterMap:
         >>> from osipy.common.parameter_map import ParameterMap
         >>> # Create uniform T1 map with assumed value
         >>> t1_map = ParameterMap.from_uniform(
-        ...     value=1400.0,  # Breast tissue at 3T
-        ...     shape=(320, 320, 128),
+        ...     value=1400.0,  # example T1
+        ...     shape=(8, 8, 4),
         ...     affine=np.eye(4),
         ...     name="T1",
         ...     units="ms",
@@ -288,13 +277,8 @@ def create_uniform_t1_map(
     Parameters
     ----------
     t1_ms : float
-        Assumed T1 value in milliseconds. Typical values at 3T:
-        - Breast tissue: ~1400 ms
-        - Breast cancer: ~1200-1500 ms
-        - Brain white matter: ~800 ms
-        - Brain gray matter: ~1200 ms
-        - Blood: ~1600 ms
-        - Muscle: ~1400 ms
+        Assumed T1 value in milliseconds. ``DCEAcquisitionParams.t1_assumed``
+        lists typical values at 3T with their sources.
     shape : tuple[int, int, int]
         Shape of the 3D T1 map (x, y, z), matching DCE signal dimensions.
     affine : NDArray[np.floating]
@@ -309,13 +293,16 @@ def create_uniform_t1_map(
     --------
     >>> import numpy as np
     >>> from osipy.common.parameter_map import create_uniform_t1_map
-    >>> # Assume T1 = 1400 ms for breast tissue at 3T
+    >>> # Assume an example T1 of 1400 ms
     >>> t1_map = create_uniform_t1_map(
     ...     t1_ms=1400.0,
-    ...     shape=(320, 320, 128),
+    ...     shape=(8, 8, 4),
     ...     affine=np.eye(4),
     ... )
-    >>> # Use with signal_to_concentration
+
+    Use the map with ``signal_to_concentration``. Here ``dce_data`` is the
+    signal ``(8, 8, 4, t)`` and ``params`` is a ``DCEAcquisitionParams``.
+
     >>> from osipy.dce import signal_to_concentration
     >>> concentration = signal_to_concentration(
     ...     signal=dce_data,
@@ -327,6 +314,7 @@ def create_uniform_t1_map(
     -----
     Using an assumed uniform T1 value introduces quantification bias
     because T1 varies across tissues. This is acceptable when:
+
     - T1 mapping data is unavailable (common in clinical datasets)
     - Relative comparisons are more important than absolute values
     - The tissue of interest has relatively uniform T1

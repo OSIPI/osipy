@@ -1,10 +1,10 @@
 """Population-based arterial input functions.
 
 This module implements standard population AIFs for DCE-MRI analysis,
-providing consistent reference functions when individual AIF measurement
-is not possible.
+for use when individual AIF measurement is not possible.
 
 OSIPI CAPLEX model codes:
+
 - Parker AIF: M.IC2.001
 - Georgiou AIF: M.IC2.002
 
@@ -18,42 +18,38 @@ References
 .. [2] Georgiou L et al. (2019). A functional form for a representative
    individual arterial input function measured from a population using high
    temporal resolution DCE MRI. Magn Reson Med 81(3):1955-1963.
-.. [3] Fritz-Hansen T et al. (1998). Capillary transfer constant of Gd-DTPA
-   in the myocardium at rest and during vasodilation assessed by MRI.
-   Magn Reson Med 40(6):922-929. doi:10.1002/mrm.1910400619
-.. [4] Weinmann HJ et al. (1984). Pharmacokinetics of GdDTPA/dimeglumine after
+   doi:10.1002/mrm.27524
+.. [3] Tofts PS, Kermode AG (1991). Measurement of the blood-brain barrier
+   permeability and leakage space using dynamic MR imaging. 1. Fundamental
+   concepts. Magn Reson Med 17(2):357-367. doi:10.1002/mrm.1910170208
+.. [4] Tofts PS (1997). Modeling tracer kinetics in dynamic Gd-DTPA MR
+   imaging. J Magn Reson Imaging 7(1):91-101. doi:10.1002/jmri.1880070113
+.. [5] Weinmann HJ et al. (1984). Pharmacokinetics of GdDTPA/dimeglumine after
    intravenous injection into healthy volunteers. Physiological Chemistry
-   and Physics and Medical NMR 16(2):167-172.
-.. [5] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-.. [6] Dickie BR et al. A community-endorsed open-source lexicon for contrast
+   and Physics and Medical NMR 16(2):167-172. Source of the plasma data
+   that [3] fitted.
+.. [6] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
+.. [7] Dickie BR et al. A community-endorsed open-source lexicon for contrast
    agent-based perfusion MRI: A consensus guidelines report from the ISMRM Open
    Science Initiative for Perfusion Imaging (OSIPI). MRM 2024;91(5):1761-1773.
    doi:10.1002/mrm.29840
 """
 
+import math
 from dataclasses import dataclass
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from osipy.common.aif.base import ArterialInputFunction, BaseAIF
+from osipy.common.aif.registry import POPULATION_AIFS
 from osipy.common.backend.array_module import get_array_module
-from osipy.common.exceptions import AIFError
+from osipy.common.checks import check_positive, is_finite_number
+from osipy.common.exceptions import DataValidationError
 from osipy.common.types import AIFType
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
-
-
-class PopulationAIFType(Enum):
-    """Enumeration of available population AIF models."""
-
-    PARKER = "parker"
-    GEORGIOU = "georgiou"
-    FRITZ_HANSEN = "fritz_hansen"
-    WEINMANN = "weinmann"
-    MCGRATH = "mcgrath"
 
 
 @dataclass
@@ -61,9 +57,15 @@ class ParkerAIFParams:
     """Parameters for the Parker population AIF.
 
     The Parker AIF is described by:
+
         Cb(t) = A1/(σ1√(2π)) * exp(-(t-T1)²/(2σ1²))
               + A2/(σ2√(2π)) * exp(-(t-T2)²/(2σ2²))
               + α * exp(-β*t) / (1 + exp(-s(t-τ)))
+
+    The field names follow Eq. 1 of Parker et al. (2006): ``a1``, ``a2``
+    are A1, A2; ``t1``, ``t2`` are T1, T2, the centers of the Gaussians
+    (not relaxation times); ``sigma1``, ``sigma2``, ``alpha``, ``beta``,
+    ``s`` and ``tau`` are σ1, σ2, α, β, s and τ.
 
     Default values are from Parker et al. (2006).
     """
@@ -85,23 +87,28 @@ class ParkerAIFParams:
     tau: float = 0.483  # min
 
 
+@POPULATION_AIFS.register("parker")
 class ParkerAIF(BaseAIF):
     """Parker population AIF (OSIPI M.IC2.001).
 
-    The Parker AIF is a widely-used population-averaged arterial input
+    The Parker AIF is a population-averaged arterial input
     function derived from measurements in a cohort of cancer patients.
     It consists of two Gaussian components (bolus arrival and recirculation)
     and a modified exponential tail.
 
-    **Derivation context (Parker 2006, PMID 17036301):** the canonical
+    Derivation context (Parker 2006, PMID 17036301): the canonical
     parameters were fit from 23 abdominal cancer patients at 1.5T
     receiving gadodiamide, across 113 visits. Use with caution outside
-    that regime — 3T, brain / head-and-neck studies, or different
+    that regime. 3T, brain / head-and-neck studies, or different
     contrast agents (e.g. gadobutrol, protein-binding agents) may
-    require a different population AIF (consider ``GeorgiouAIF``,
-    OSIPI M.IC2.002) or a subject-specific measured AIF.
+    require a different population AIF or a subject-specific measured AIF.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
+
+    Parameters
+    ----------
+    params : ParkerAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
 
     References
     ----------
@@ -110,69 +117,15 @@ class ParkerAIF(BaseAIF):
     .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
-    def __init__(self, params: ParkerAIFParams | None = None) -> None:
-        """Initialize Parker AIF.
-
-        Parameters
-        ----------
-        params : ParkerAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or ParkerAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Parker Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters.
-
-        Returns
-        -------
-        dict[str, float]
-            Parameter names and values.
-        """
-        p = self.params
-        return {
-            "a1": p.a1,
-            "t1": p.t1,
-            "sigma1": p.sigma1,
-            "a2": p.a2,
-            "t2": p.t2,
-            "sigma2": p.sigma2,
-            "alpha": p.alpha,
-            "beta": p.beta,
-            "s": p.s,
-            "tau": p.tau,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = ParkerAIFParams
+    params: ParkerAIFParams
+    name = "Parker Population AIF"
+    reference = "Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -191,14 +144,12 @@ class ParkerAIF(BaseAIF):
 
         p = self.params
 
-        # First Gaussian (bolus peak)
         gaussian1 = (
             p.a1
             / (p.sigma1 * xp.sqrt(2 * np.pi))
             * xp.exp(-((t_min - p.t1) ** 2) / (2 * p.sigma1**2))
         )
 
-        # Second Gaussian (recirculation)
         gaussian2 = (
             p.a2
             / (p.sigma2 * xp.sqrt(2 * np.pi))
@@ -222,352 +173,219 @@ class ParkerAIF(BaseAIF):
 
 @dataclass
 class GeorgiouAIFParams:
-    """Parameters for the Georgiou population AIF.
+    """Parameters of the Georgiou AIF.
 
-    The Georgiou AIF extends the Parker model with improved individual
-    variability handling.
+    The model is Eq. 1 of Georgiou et al. (2019), with the time ``t`` in
+    minutes from the arrival of the contrast agent:
 
-    Default values are from Georgiou et al. (2019).
+        C(t) = [A1 exp(-m1 t) + A2 exp(-m2 t) + A3 exp(-m3 t)]
+               * sum_{j >= 0} g((j + 1) alpha + j, beta, t - j tau)
+
+        g(a, b, x) = x^a exp(-x / b) / (b^(a + 1) Gamma(a + 1)) for x >= 0,
+        and 0 for x < 0
+
+    The field names follow the paper: ``a1``, ``a2``, ``a3`` are A1, A2, A3;
+    ``m1``, ``m2``, ``m3`` are the rate constants of the exponential terms;
+    ``alpha`` and ``beta`` are the exponent and the time scale of the gamma
+    variate functions; ``tau`` is the recirculation time.
+
+    The default values are Table 3 of Georgiou et al. (2019).
     """
 
-    # First Gaussian
-    a1: float = 0.37  # mmol·min
-    m1: float = 0.11  # min
-    sigma1: float = 0.055  # min
+    # Exponential terms
+    a1: float = 0.37  # mM
+    m1: float = 0.11  # 1/min
+    a2: float = 0.33  # mM
+    m2: float = 1.17  # 1/min
+    a3: float = 10.06  # mM
+    m3: float = 16.02  # 1/min
 
-    # Second Gaussian
-    a2: float = 0.33  # mmol·min
-    m2: float = 0.28  # min
-    sigma2: float = 0.095  # min
+    # Gamma variate functions
+    alpha: float = 5.26  # dimensionless
+    beta: float = 0.032  # min
 
-    # Exponential decay
-    alpha: float = 5.0  # mmol
-    beta: float = 0.05  # min⁻¹
+    # Recirculation time
+    tau: float = 0.129  # min
 
 
+@POPULATION_AIFS.register("georgiou")
 class GeorgiouAIF(BaseAIF):
-    """Georgiou population AIF (OSIPI M.IC2.002).
+    """Georgiou AIF (OSIPI M.IC2.002).
 
-    The Georgiou AIF provides a simplified functional form for
-    individual AIF representation, useful for population-based
-    corrections.
+    The functional form of Georgiou et al. (2019), Eq. 1: a sum of 3
+    exponential terms, multiplied by a sum of gamma variate functions that
+    repeat with the recirculation time (the model of Horsfield). The paper
+    measured the AIF of 39 patients. The default parameters are those of
+    one individual AIF, the AIF with the first pass nearest to the average
+    AIF of the group.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    The paper measured the curve in the descending aorta at 1.5 T, with one
+    volume each 2 s, after 0.1 mmol/kg of Gd-DOTA at 3 mL/s.
+
+    The result is the concentration in whole blood. The paper writes the
+    form as ``Cp(t)``, but Fig. 5 shows the curve of Table 3 as "whole blood
+    concentration", and its caption gives the hematocrit of the patient,
+    0.35. For the plasma concentration, divide the result by (1 - 0.35).
+
+    The time 0 is the arrival of the contrast agent. The concentration is 0
+    before that time.
+
+    GPU/CPU agnostic: operates on same device as input time array.
+
+    Parameters
+    ----------
+    params : GeorgiouAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
+    Raises
+    ------
+    DataValidationError
+        If ``alpha``, ``beta`` or ``tau`` is not a finite number above 0, or
+        a time point is not finite.
 
     References
     ----------
-    .. [1] Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963.
+    .. [1] Georgiou L et al. (2019). A functional form for a representative
+       individual arterial input function measured from a population using
+       high temporal resolution DCE MRI. Magn Reson Med 81(3):1955-1963.
+       doi:10.1002/mrm.27524
     .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
+    params_class = GeorgiouAIFParams
+    params: GeorgiouAIFParams
+    name = "Georgiou Population AIF"
+    reference = "Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963."
+
     def __init__(self, params: GeorgiouAIFParams | None = None) -> None:
-        """Initialize Georgiou AIF.
-
-        Parameters
-        ----------
-        params : GeorgiouAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or GeorgiouAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Georgiou Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Georgiou L et al. (2019). Magn Reson Med 81(3):1955-1963."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "sigma1": p.sigma1,
-            "a2": p.a2,
-            "m2": p.m2,
-            "sigma2": p.sigma2,
-            "alpha": p.alpha,
-            "beta": p.beta,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+        super().__init__(params)
+        self._check_params()
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
         t : NDArray[np.floating]
-            Time points in seconds.
+            Time points in seconds from the arrival of the contrast agent.
 
         Returns
         -------
         ArterialInputFunction
-            Generated AIF with concentration values.
+            Generated AIF with concentration values in mM.
         """
         xp = get_array_module(t)
-
-        # Convert to minutes
-        t_min = t / 60.0
-
+        # The parameters can change after the constructor
+        self._check_params()
         p = self.params
+        if not bool(xp.all(xp.isfinite(t))):
+            msg = "The time points of the Georgiou AIF must be finite"
+            raise DataValidationError(msg)
 
-        # First Gaussian
-        gaussian1 = (
-            p.a1
-            / (p.sigma1 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.m1) ** 2) / (2 * p.sigma1**2))
+        t_min = t / 60.0
+        t_pos = xp.maximum(t_min, 0.0)
+        decay = (
+            p.a1 * xp.exp(-p.m1 * t_pos)
+            + p.a2 * xp.exp(-p.m2 * t_pos)
+            + p.a3 * xp.exp(-p.m3 * t_pos)
         )
 
-        # Second Gaussian
-        gaussian2 = (
-            p.a2
-            / (p.sigma2 * xp.sqrt(2 * np.pi))
-            * xp.exp(-((t_min - p.m2) ** 2) / (2 * p.sigma2**2))
-        )
-
-        # Exponential decay (only for t > 0)
-        exponential = xp.where(t_min > 0, p.alpha * xp.exp(-p.beta * t_min), 0.0)
-
-        cb = gaussian1 + gaussian2 + exponential
+        # Term j is 0 before j * tau, thus the last time point gives the
+        # number of terms. Each term is calculated from its logarithm,
+        # because x^a and Gamma(a + 1) overflow for a large j.
+        t_last = float(xp.max(t_min)) if t_min.size else 0.0
+        n_terms = math.floor(t_last / p.tau) + 1 if t_last > 0 else 0
+        log_beta = math.log(p.beta)
+        recirculation = xp.zeros_like(t_min)
+        for j in range(n_terms):
+            exponent = (j + 1) * p.alpha + j
+            x = t_min - j * p.tau
+            started = x > 0
+            x_safe = xp.where(started, x, 1.0)
+            log_term = (
+                exponent * xp.log(x_safe)
+                - x_safe / p.beta
+                - (exponent + 1.0) * log_beta
+                - math.lgamma(exponent + 1.0)
+            )
+            recirculation = recirculation + xp.where(started, xp.exp(log_term), 0.0)
 
         return ArterialInputFunction(
             time=t,
-            concentration=cb,
+            concentration=decay * recirculation,
             aif_type=AIFType.POPULATION,
             population_model="Georgiou",
         )
 
-
-@dataclass
-class FritzHansenAIFParams:
-    """Parameters for the Fritz-Hansen population AIF.
-
-    The Fritz-Hansen AIF uses a bi-exponential model commonly used
-    for cardiac perfusion studies.
-
-    Default values are from Fritz-Hansen et al. (1996).
-    """
-
-    # First exponential (fast component)
-    a1: float = 3.99  # mmol
-    m1: float = 0.144  # min⁻¹
-
-    # Second exponential (slow component)
-    a2: float = 4.78  # mmol
-    m2: float = 0.0111  # min⁻¹
-
-
-class FritzHansenAIF(BaseAIF):
-    """Fritz-Hansen population AIF.
-
-    The Fritz-Hansen AIF is a bi-exponential model originally developed
-    for cardiac MRI studies. It provides a simpler representation
-    suitable for myocardial perfusion analysis.
-
-    GPU/CPU agnostic - operates on same device as input time array.
-
-    References
-    ----------
-    Fritz-Hansen T, Rostrup E, Larsson HB, Søndergaard L, Ring P, Henriksen O
-    (1996). Measurement of the arterial concentration of Gd-DTPA using MRI: a
-    step toward quantitative perfusion imaging. Magn Reson Med 36(2):225-231.
-    doi:10.1002/mrm.1910360209
-    """
-
-    def __init__(self, params: FritzHansenAIFParams | None = None) -> None:
-        """Initialize Fritz-Hansen AIF.
-
-        Parameters
-        ----------
-        params : FritzHansenAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or FritzHansenAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Fritz-Hansen Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Fritz-Hansen T et al. (1996). Magn Reson Med 36(2):225-231."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "a2": p.a2,
-            "m2": p.m2,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
-
-    def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
-        """Generate AIF at specified time points.
-
-        GPU/CPU agnostic - operates on same device as input.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        ArterialInputFunction
-            Generated AIF with concentration values.
-        """
-        xp = get_array_module(t)
-
-        # Convert to minutes
-        t_min = t / 60.0
-
-        p = self.params
-
-        # Bi-exponential decay
-        cb = p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min)
-
-        # Ensure non-negative values
-        cb = xp.maximum(cb, 0.0)
-
-        return ArterialInputFunction(
-            time=t,
-            concentration=cb,
-            aif_type=AIFType.POPULATION,
-            population_model="Fritz-Hansen",
-        )
+    def _check_params(self) -> None:
+        """Raise ``DataValidationError`` for a parameter without a valid curve."""
+        for field in ("alpha", "beta", "tau"):
+            check_positive(f"{field} of the Georgiou AIF", getattr(self.params, field))
 
 
 @dataclass
 class WeinmannAIFParams:
     """Parameters for the Weinmann population AIF.
 
-    The Weinmann AIF uses a bi-exponential model for Gd-DTPA clearance.
+    The model is the bi-exponential plasma curve of Tofts and Kermode
+    (1991), Eq. [1]: ``dose * (a1 * exp(-m1 * t) + a2 * exp(-m2 * t))``.
 
-    Default values are from Weinmann et al. (1984).
+    The defaults of ``a1``, ``m1``, ``a2`` and ``m2`` are the values that
+    Tofts and Kermode fitted to the plasma data of Weinmann et al. (1984),
+    which were measured at a dose of 0.25 mmol/kg. The default of ``dose``,
+    0.1 mmol/kg, is the dose that Tofts and Kermode (1991) used.
     """
 
     # First exponential (fast component - distribution phase)
-    a1: float = 3.99  # mmol·kg/L
+    a1: float = 3.99  # kg/L
     m1: float = 0.144  # min⁻¹
 
     # Second exponential (slow component - elimination phase)
-    a2: float = 4.78  # mmol·kg/L
+    a2: float = 4.78  # kg/L
     m2: float = 0.0111  # min⁻¹
 
     # Dose factor (mmol/kg)
-    dose: float = 0.1  # typical clinical dose
+    dose: float = 0.1  # dose of Tofts and Kermode (1991)
 
 
+@POPULATION_AIFS.register("weinmann")
 class WeinmannAIF(BaseAIF):
     """Weinmann population AIF.
 
-    The Weinmann AIF is a bi-exponential model describing the
-    pharmacokinetics of Gd-DTPA after intravenous injection.
-    It is one of the earliest population AIFs and is still widely
-    used as a reference.
+    The Weinmann AIF is the bi-exponential plasma concentration curve
+    that Tofts and Kermode (1991) fitted to the Gd-DTPA plasma data of
+    Weinmann et al. (1984). The concentration is in mM for a dose in
+    mmol/kg.
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    GPU/CPU agnostic: operates on same device as input time array.
+
+    Parameters
+    ----------
+    params : WeinmannAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
 
     References
     ----------
-    Weinmann HJ et al. (1984). Physiological Chemistry and Physics
-    and Medical NMR 16(2):167-172.
+    .. [1] Tofts PS, Kermode AG. Magn Reson Med 1991;17(2):357-367.
+           doi:10.1002/mrm.1910170208. Eq. [1] and the fitted values.
+    .. [2] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
+           doi:10.1002/jmri.1880070113. Eq. 11 has the same values.
+    .. [3] Weinmann HJ et al. (1984). Physiological Chemistry and Physics
+           and Medical NMR 16(2):167-172. Source of the plasma data
+           that [1] fitted.
     """
 
-    def __init__(self, params: WeinmannAIFParams | None = None) -> None:
-        """Initialize Weinmann AIF.
-
-        Parameters
-        ----------
-        params : WeinmannAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or WeinmannAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "Weinmann Population AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Weinmann HJ et al. (1984). Physiol Chem Phys Med NMR 16(2):167-172."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters."""
-        p = self.params
-        return {
-            "a1": p.a1,
-            "m1": p.m1,
-            "a2": p.a2,
-            "m2": p.m2,
-            "dose": p.dose,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+    params_class = WeinmannAIFParams
+    params: WeinmannAIFParams
+    name = "Weinmann Population AIF"
+    reference = "Tofts PS, Kermode AG. Magn Reson Med 1991;17(2):357-367."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
@@ -581,15 +399,12 @@ class WeinmannAIF(BaseAIF):
         """
         xp = get_array_module(t)
 
-        # Convert to minutes
         t_min = t / 60.0
 
         p = self.params
 
-        # Bi-exponential decay scaled by dose
         cb = p.dose * (p.a1 * xp.exp(-p.m1 * t_min) + p.a2 * xp.exp(-p.m2 * t_min))
 
-        # Ensure non-negative values
         cb = xp.maximum(cb, 0.0)
 
         return ArterialInputFunction(
@@ -602,268 +417,112 @@ class WeinmannAIF(BaseAIF):
 
 @dataclass
 class McGrathAIFParams:
-    """Parameters for the McGrath preclinical population AIF.
+    """Parameters of the McGrath preclinical population AIF.
 
-    The McGrath AIF is modeled as a gamma-variate plus exponential washout:
-        Cp(t) = A * (t/tau)^alpha * exp(-(t - tau)/tau) * H(t)
-              + B * exp(-beta * t) * H(t)
+    The model is Model B of McGrath et al. (2009), Eq. 5, with the time
+    ``t`` in seconds from the arrival of the contrast agent:
 
-    Default values are from McGrath DM et al. (2009), Table 1, Model B.
-    Designed for small animal (rodent) DCE-MRI studies.
+        Cp(t) = (A1 + A2) t / t0                                for t <= t0
+        Cp(t) = A1 exp(-K1 (t - t0)) + A2 exp(-K2 (t - t0))     for t >= t0
+
+    ``a1``, ``a2`` are A1, A2; ``k1``, ``k2`` are K1, K2; ``t0`` is the
+    rise time. With ``t0 = 0`` the model is Model A of the paper (Eq. 4),
+    which has its maximum at t = 0.
+
+    The default values are Table 1 of McGrath et al. (2009), Model B, the
+    fit to the average AIF of the group of rats. The table gives the unit
+    of A1 and A2 as "mmol".
     """
 
-    # Gamma-variate component
-    a_gv: float = 4.0  # amplitude (mM)
-    alpha: float = 2.0  # shape parameter (dimensionless)
-    tau: float = 0.15  # peak time (min)
-
-    # Exponential washout component
-    a_exp: float = 0.5  # exponential amplitude (mM)
-    beta: float = 0.1  # washout rate (min^-1)
+    a1: float = 3.4  # mM
+    k1: float = 0.045  # 1/s
+    a2: float = 1.81  # mM
+    k2: float = 0.0015  # 1/s
+    t0: float = 7.0  # s
 
 
+@POPULATION_AIFS.register("mcgrath")
 class McGrathAIF(BaseAIF):
     """McGrath preclinical population AIF.
 
-    A population AIF for small animal (rodent) DCE-MRI studies,
-    modeled as a gamma-variate plus exponential washout.
+    Model B of McGrath et al. (2009), Eq. 5, for DCE-MRI of rats: a linear
+    increase during the rise time ``t0``, then a decrease that is the sum
+    of 2 exponential terms. The paper measured the AIF in the left
+    ventricle of the heart at 4.7 T, after 0.045 mmol Gd/kg of Magnevist,
+    and gives the model for the plasma concentration ``Cp`` (hematocrit
+    0.44).
 
-    GPU/CPU agnostic - operates on same device as input time array.
+    The time 0 is the arrival of the contrast agent. The concentration is 0
+    before that time. The paper also fits a delay from the injection to
+    the arrival for each data set. This class has no delay parameter.
+
+    GPU/CPU agnostic: operates on same device as input time array.
+
+    Parameters
+    ----------
+    params : McGrathAIFParams | None
+        Model parameters. If None, the model uses the published defaults.
+
+    Raises
+    ------
+    DataValidationError
+        If ``t0`` is negative or not finite.
 
     References
     ----------
-    .. [1] McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184.
+    .. [1] McGrath DM, Bradley DP, Tessier JL, Lacey T, Taylor CJ, Parker
+       GJM (2009). Comparison of model-based arterial input functions for
+       dynamic contrast-enhanced MRI in tumor bearing rats. Magn Reson Med
+       61(5):1173-1184. doi:10.1002/mrm.21959
     """
 
+    params_class = McGrathAIFParams
+    params: McGrathAIFParams
+    name = "McGrath Preclinical AIF"
+    reference = "McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184."
+
     def __init__(self, params: McGrathAIFParams | None = None) -> None:
-        """Initialize McGrath AIF.
-
-        Parameters
-        ----------
-        params : McGrathAIFParams, optional
-            Model parameters. Uses published defaults if not provided.
-        """
-        self.params = params or McGrathAIFParams()
-
-    @property
-    def name(self) -> str:
-        """Return AIF model name."""
-        return "McGrath Preclinical AIF"
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "McGrath DM et al. (2009). Magn Reson Med 61(5):1173-1184."
-
-    def get_parameters(self) -> dict[str, float]:
-        """Return current AIF model parameters.
-
-        Returns
-        -------
-        dict[str, float]
-            Parameter names and values.
-        """
-        p = self.params
-        return {
-            "a_gv": p.a_gv,
-            "alpha": p.alpha,
-            "tau": p.tau,
-            "a_exp": p.a_exp,
-            "beta": p.beta,
-        }
-
-    def get_concentration(
-        self, t: "NDArray[np.floating[Any]]"
-    ) -> "NDArray[np.floating[Any]]":
-        """Get AIF concentration values at specified time points.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        NDArray[np.floating]
-            AIF concentration values (mM).
-        """
-        return self(t).concentration
+        super().__init__(params)
+        self._check_params()
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.
 
-        GPU/CPU agnostic - operates on same device as input.
+        GPU/CPU agnostic: operates on same device as input.
 
         Parameters
         ----------
         t : NDArray[np.floating]
-            Time points in seconds.
+            Time points in seconds from the arrival of the contrast agent.
 
         Returns
         -------
         ArterialInputFunction
-            Generated AIF with concentration values.
+            Generated AIF with concentration values in mM.
         """
         xp = get_array_module(t)
-
-        # Convert to minutes (McGrath AIF uses minutes internally)
-        t_min = t / 60.0
-
+        # The parameters can change after the constructor
+        self._check_params()
         p = self.params
 
-        # Gamma-variate: A * (t/tau)^alpha * exp(-(t - tau)/tau) for t > 0
-        # Avoid division by zero and negative values
-        safe_t = xp.maximum(t_min, 0.0)
-
-        gamma_variate = xp.where(
-            t_min > 0,
-            p.a_gv * (safe_t / p.tau) ** p.alpha * xp.exp(-(safe_t - p.tau) / p.tau),
-            0.0,
-        )
-
-        # Exponential washout
-        exponential = xp.where(
-            t_min > 0,
-            p.a_exp * xp.exp(-p.beta * safe_t),
-            0.0,
-        )
-
-        cb = gamma_variate + exponential
-        cb = xp.maximum(cb, 0.0)
+        after = xp.maximum(t - p.t0, 0.0)
+        decay = p.a1 * xp.exp(-p.k1 * after) + p.a2 * xp.exp(-p.k2 * after)
+        if p.t0 > 0:
+            rise = (p.a1 + p.a2) * xp.clip(t / p.t0, 0.0, 1.0)
+            cp = xp.where(t < p.t0, rise, decay)
+        else:
+            cp = xp.where(t < 0, 0.0, decay)
 
         return ArterialInputFunction(
             time=t,
-            concentration=cb,
+            concentration=cp,
             aif_type=AIFType.POPULATION,
             population_model="McGrath",
         )
 
-
-import logging
-
-_logger = logging.getLogger(__name__)
-
-# Module-level AIF registry for dynamic lookup and extension
-AIF_REGISTRY: dict[str, type[BaseAIF]] = {
-    "parker": ParkerAIF,
-    "georgiou": GeorgiouAIF,
-    "fritz_hansen": FritzHansenAIF,
-    "fritz-hansen": FritzHansenAIF,
-    "weinmann": WeinmannAIF,
-    "mcgrath": McGrathAIF,
-}
-
-
-def register_aif(name: str):
-    """Decorator to register a population AIF model.
-
-    Registers a ``BaseAIF`` subclass in ``AIF_REGISTRY`` so it can be
-    looked up by name via ``get_population_aif()``.
-
-    Parameters
-    ----------
-    name : str
-        Registry key for the AIF (e.g. ``'my_aif'``).
-
-    Returns
-    -------
-    Callable
-        Class decorator.
-
-    Examples
-    --------
-    >>> from osipy.common.aif.population import register_aif
-    >>> from osipy.common.aif.base import BaseAIF
-    >>> @register_aif("custom")
-    ... class CustomAIF(BaseAIF):
-    ...     # implement abstract methods ...
-    ...     pass
-    """
-
-    def decorator(cls: type[BaseAIF]) -> type[BaseAIF]:
-        if name in AIF_REGISTRY:
-            _logger.warning(
-                "Overwriting existing AIF '%s' (%s) with %s",
-                name,
-                AIF_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        AIF_REGISTRY[name] = cls
-        return cls
-
-    return decorator
-
-
-# Factory function for population AIFs
-def get_population_aif(aif_type: str | PopulationAIFType) -> BaseAIF:
-    """Get a population AIF model instance.
-
-    Parameters
-    ----------
-    aif_type : str or PopulationAIFType
-        Type of population AIF: 'parker', 'georgiou', 'fritz_hansen', 'weinmann',
-        or any name added via ``register_aif()``.
-
-    Returns
-    -------
-    BaseAIF
-        AIF model instance.
-
-    Raises
-    ------
-    AIFError
-        If AIF type is not recognized.
-    """
-    if isinstance(aif_type, PopulationAIFType):
-        aif_type = aif_type.value
-
-    if isinstance(aif_type, str):
-        aif_type = aif_type.lower()
-
-    if aif_type not in AIF_REGISTRY:
-        valid = sorted({k for k in AIF_REGISTRY if "-" not in k})
-        msg = f"Unknown AIF type: {aif_type}. Valid types: {valid}"
-        raise AIFError(msg)
-
-    return AIF_REGISTRY[aif_type]()
-
-
-def list_aifs() -> list[str]:
-    """Return names of all registered AIF models.
-
-    Returns only canonical names, filtering out aliases (e.g. hyphenated
-    variants like ``'fritz-hansen'``).
-
-    Returns
-    -------
-    list[str]
-        Sorted list of registered AIF names.
-    """
-    return sorted(k for k in AIF_REGISTRY if "-" not in k)
-
-
-def parker_aif_curve(
-    t: "NDArray[np.floating[Any]]",
-    params: ParkerAIFParams | None = None,
-) -> "NDArray[np.floating[Any]]":
-    """Compute Parker AIF concentration values directly.
-
-    Convenience function that returns just the concentration array
-    without wrapping in an ArterialInputFunction object.
-
-    GPU/CPU agnostic - operates on same device as input.
-
-    Parameters
-    ----------
-    t : NDArray[np.floating]
-        Time points in seconds.
-    params : ParkerAIFParams, optional
-        Model parameters. Uses published defaults if not provided.
-
-    Returns
-    -------
-    NDArray[np.floating]
-        AIF concentration values (mM).
-    """
-    aif = ParkerAIF(params)
-    return aif.get_concentration(t)
+    def _check_params(self) -> None:
+        """Raise ``DataValidationError`` if ``t0`` is negative or not finite."""
+        t0 = self.params.t0
+        if not (is_finite_number(t0) and t0 >= 0):
+            msg = f"t0 of the McGrath AIF must be a finite number, 0 or above: {t0!r}"
+            raise DataValidationError(msg)

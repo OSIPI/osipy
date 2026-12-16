@@ -8,12 +8,20 @@ import pytest
 
 from osipy.common.aif import ParkerAIF
 from osipy.common.exceptions import FittingError
+from osipy.common.fitting import LevenbergMarquardtFitter
 from osipy.common.parameter_map import ParameterMap
 from osipy.dce.fitting import (
     DCEFitResult,
     fit_model,
 )
-from osipy.dce.models import ToftsModel, ToftsParams
+from osipy.dce.models import (
+    PatlakModel,
+    PatlakParams,
+    ToftsModel,
+    ToftsParams,
+    TwoCompartmentModel,
+    TwoCompartmentParams,
+)
 
 
 def generate_synthetic_dce_data(
@@ -89,6 +97,44 @@ class TestFitModelBasic:
             fit_model("tofts", concentration, aif, time)
 
 
+class _NoRSquaredFitter(LevenbergMarquardtFitter):
+    """LM fitter that drops the r_squared map from its result."""
+
+    def fit_image(self, *args, **kwargs):
+        maps = super().fit_image(*args, **kwargs)
+        maps.pop("r_squared")
+        return maps
+
+
+class TestFitModelOutputs:
+    """Tests for the result that fit_model builds from the fitter output."""
+
+    def test_missing_r_squared_raises(self) -> None:
+        """A fitter result without an r_squared map raises FittingError."""
+        time = np.linspace(0, 300, 30)
+        concentration, aif = generate_synthetic_dce_data((2, 2, 1), time)
+
+        with pytest.raises(FittingError, match="r_squared"):
+            fit_model("tofts", concentration, aif, time, fitter=_NoRSquaredFitter())
+
+    def test_fitting_stats(self) -> None:
+        """fitting_stats summarizes each parameter in the quality mask."""
+        time = np.linspace(0, 300, 30)
+        concentration, aif = generate_synthetic_dce_data((3, 2, 1), time)
+
+        result = fit_model("tofts", concentration, aif, time)
+
+        stats = result.fitting_stats
+        assert stats["n_voxels_total"] == 6
+        assert stats["n_voxels_fitted"] == int(result.quality_mask.sum())
+        ktrans = result.parameter_maps["Ktrans"].values[result.quality_mask]
+        assert stats["Ktrans_mean"] == float(np.mean(ktrans))
+        assert stats["Ktrans_max"] == float(np.max(ktrans))
+        assert stats["ve_median"] == float(
+            np.median(result.parameter_maps["ve"].values[result.quality_mask])
+        )
+
+
 class TestDCEFitResult:
     """Tests for DCEFitResult dataclass."""
 
@@ -118,70 +164,27 @@ class TestDCEFitResult:
         assert np.array_equal(result.quality_mask, quality_mask)
         assert result.model_name == "Test Model"
         assert result.r_squared_map is None
-        assert result.residual_map is None
         assert result.fitting_stats == {}
 
 
-class TestToftsIntegration:
-    """Integration tests for Tofts model fitting."""
+@pytest.mark.parametrize(
+    ("model", "params"),
+    [
+        (ToftsModel(), ToftsParams(Ktrans=0.2, ve=0.3)),
+        (PatlakModel(), PatlakParams(Ktrans=0.1, vp=0.02)),
+        (TwoCompartmentModel(), TwoCompartmentParams(Fp=40.0, PS=4.0, ve=0.2, vp=0.02)),
+    ],
+    ids=["tofts", "patlak", "2cxm"],
+)
+def test_model_direct_use(model, params) -> None:
+    """Test using a model directly with the Parker AIF."""
+    t = np.linspace(0, 300, 60)
+    aif = ParkerAIF()(t).concentration
+    ct = model.predict(t, aif, params)
 
-    def test_tofts_model_direct_use(self) -> None:
-        """Test using ToftsModel directly."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)
-
-        # Generate Parker AIF
-        parker = ParkerAIF()
-        aif_result = parker(t)
-        aif = aif_result.concentration
-
-        # Predict with known parameters
-        params = ToftsParams(ktrans=0.2, ve=0.3)
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-        assert ct[0] < ct[30]  # Should increase over time
-
-
-class TestPatlakIntegration:
-    """Integration tests for Patlak model."""
-
-    def test_patlak_model_basic(self) -> None:
-        """Test Patlak model characteristics."""
-        from osipy.dce.models import PatlakModel, PatlakParams
-
-        model = PatlakModel()
-        t = np.linspace(0, 300, 60)
-
-        parker = ParkerAIF()
-        aif = parker(t).concentration
-
-        params = PatlakParams(ktrans=0.1, vp=0.02)
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-
-
-class TestTwoCompartmentIntegration:
-    """Integration tests for 2CXM."""
-
-    def test_2cxm_model_basic(self) -> None:
-        """Test 2CXM model characteristics."""
-        from osipy.dce.models import TwoCompartmentModel, TwoCompartmentParams
-
-        model = TwoCompartmentModel()
-        t = np.linspace(0, 300, 60)
-
-        parker = ParkerAIF()
-        aif = parker(t).concentration
-
-        params = TwoCompartmentParams(fp=40.0, ps=4.0, ve=0.2, vp=0.02)
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
+    assert ct.shape == t.shape
+    assert np.all(np.isfinite(ct))
+    assert ct[0] < ct[30]  # Should increase over time
 
 
 class TestDelayFitting:
@@ -223,7 +226,7 @@ class TestDelayFitting:
 
         # Generate concentration with the shifted AIF
         model = ToftsModel()
-        true_params = ToftsParams(ktrans=0.2, ve=0.3)
+        true_params = ToftsParams(Ktrans=0.2, ve=0.3)
         ct_single = model.predict(time, shifted_aif, true_params)
 
         # Broadcast to 4x4x1 spatial volume

@@ -1,26 +1,48 @@
-"""IVIM model fitting module.
+"""IVIM fitting methods.
 
-This module provides fitting algorithms for IVIM parameter estimation.
+This module provides the algorithms that estimate the IVIM parameters.
+
+``IVIM_FITTING_METHODS`` is the registry of the fitting methods
+(``segmented``, ``full``, ``bayesian``). Use
+``IVIM_FITTING_METHODS.register`` to add a method, ``IVIM_FITTING_METHODS.create`` to make
+one, and ``IVIM_FITTING_METHODS.names`` to list the names. ``fit_ivim`` builds a
+signal model and a fitting method from their registries and runs the fit.
 """
 
+from osipy.ivim.fitting.base import (
+    BaseIVIMFittingMethod,
+    apply_ivim_quality_and_swap,
+    check_parameter_names,
+    prepare_fit_data,
+)
+from osipy.ivim.fitting.bayesian_ivim import (
+    BayesianFittingConfig,
+    BayesianIVIMFitting,
+)
 from osipy.ivim.fitting.estimators import (
-    FittingMethod,
-    IVIMFitParams,
+    FullFittingConfig,
+    FullIVIMFitting,
     IVIMFitResult,
+    SegmentedFittingConfig,
+    SegmentedIVIMFitting,
     fit_ivim,
 )
 from osipy.ivim.fitting.registry import (
-    get_ivim_fitter,
-    list_ivim_fitters,
-    register_ivim_fitter,
+    IVIM_FITTING_METHODS,
 )
 
 __all__ = [
-    "FittingMethod",
-    "IVIMFitParams",
+    "IVIM_FITTING_METHODS",
+    "BaseIVIMFittingMethod",
+    "BayesianFittingConfig",
+    "BayesianIVIMFitting",
+    "FullFittingConfig",
+    "FullIVIMFitting",
     "IVIMFitResult",
+    "SegmentedFittingConfig",
+    "SegmentedIVIMFitting",
+    "apply_ivim_quality_and_swap",
+    "check_parameter_names",
     "fit_ivim",
-    "get_ivim_fitter",
-    "list_ivim_fitters",
-    "register_ivim_fitter",
+    "prepare_fit_data",
 ]

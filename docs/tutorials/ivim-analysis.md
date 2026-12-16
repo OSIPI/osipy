@@ -5,17 +5,15 @@ Separate diffusion and perfusion components from multi-b-value DWI data using bi
 ## Prerequisites
 
 - Completed [Getting Started](getting-started.md) tutorial
-- Multi-b-value DWI data (minimum 4 b-values, ideally 8+)
+- A 4D multi-b-value DWI NIfTI file, or the synthetic file of Step 1
 - Understanding of basic diffusion MRI concepts
-
-**Using the CLI?** Generate a config with `osipy --dump-defaults ivim > config.yaml`, edit it, then run `osipy config.yaml data.nii.gz`. The fitting strategy (`fitting.method`: segmented, full, or bayesian) and the signal model (`model.model`: biexponential or simplified) are selectable config blocks; the Bayesian strategy exposes `prior_scale`/`noise_std`/`compute_uncertainty`, and `bounds`/`initial_guess` overrides live under `fitting`. See [How to Run Pipeline from YAML](../how-to/run-pipeline-cli.md). The tutorial below covers the Python API for step-by-step control.
 
 ## Background
 
 IVIM analysis separates two signal decay components in DWI:
 
-1. **Tissue diffusion (D)**: True water diffusion in tissue (~0.7-1.5 × 10⁻³ mm²/s)
-2. **Pseudo-diffusion (D*)**: Fast signal decay from blood microcirculation (~5-20 × 10⁻³ mm²/s)
+1. Tissue diffusion (D): true water diffusion in tissue
+2. Pseudo-diffusion (D*): fast signal decay from blood microcirculation
 
 The bi-exponential signal model is:
 
@@ -35,431 +33,171 @@ For theory details, see [Understanding IVIM](../explanation/ivim-theory.md).
 
 ## Step 1: Load Multi-b-value Data
 
-!!! example "Load multi-b-value DWI data"
+You need one 4D NIfTI file with the diffusion-weighted signal: shape `(x, y, z, n_b)`, arbitrary signal units, one volume for each b-value. You also need the b-values in s/mm², in the order of the volumes. The first volume must be the b = 0 image, because Step 2 makes the mask from it.
+
+??? example "Make example data"
+
+    This script writes `dwi_multi_b.nii.gz` into the current directory: shape `(12, 12, 4, 8)`, b-values 0 to 800 s/mm². The signal follows the bi-exponential model with D near 1.0 × 10⁻³ mm²/s, D* near 20 × 10⁻³ mm²/s and f near 0.1.
 
     ```python
     import numpy as np
-    import osipy
+    from osipy.common.io import save_nifti
 
-    # Load 4D DWI data (returns PerfusionDataset)
-    dwi_dataset = osipy.load_nifti("dwi_multi_b.nii.gz")
+    rng = np.random.default_rng(3)
+    shape = (12, 12, 4, 1)
+    b = np.array([0, 10, 20, 50, 100, 200, 400, 800])  # s/mm²
 
-    # Define b-values (must match acquisition order)
-    b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])  # s/mm²
+    s0_true = 1000.0 * (0.8 + 0.4 * rng.random(shape))
+    d_true = 1.0e-3 * (0.8 + 0.4 * rng.random(shape))       # mm²/s
+    d_star_true = 20.0e-3 * (0.8 + 0.4 * rng.random(shape))  # mm²/s
+    f_true = 0.1 * (0.8 + 0.4 * rng.random(shape))
 
-    print(f"DWI data shape: {dwi_dataset.shape}")
-    print(f"Number of b-values: {len(b_values)}")
-    print(f"B-values: {b_values}")
-
-    # Verify dimensions match
-    assert dwi_dataset.shape[-1] == len(b_values), "B-value count must match last dimension"
+    dwi = s0_true * (f_true * np.exp(-b * d_star_true) + (1 - f_true) * np.exp(-b * d_true))
+    dwi += rng.normal(0, 5.0, dwi.shape)
+    save_nifti(dwi, "dwi_multi_b.nii.gz", affine=np.eye(4))
     ```
+
+```python
+import numpy as np
+import osipy
+
+dwi_dataset = osipy.load_nifti("dwi_multi_b.nii.gz")
+b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])  # s/mm², in the order of the volumes
+assert dwi_dataset.shape[-1] == len(b_values)
+```
 
 !!! info "B-value Recommendations"
 
     For reliable IVIM fitting:
 
-    - **Minimum**: 4 b-values (but results may be unstable)
-    - **Recommended**: 8+ b-values
-    - **Low b-values** (0-100): Capture perfusion effects
-    - **High b-values** (200-800): Capture diffusion
+    - Minimum: 4 b-values (but results may be unstable)
+    - Recommended: 8+ b-values
+    - Low b-values (0-100): capture perfusion effects
+    - High b-values (200-800): capture diffusion
 
     Example optimal sampling: 0, 10, 20, 40, 80, 110, 140, 200, 400, 800 s/mm²
 
-## Step 2: Create a Brain/Tissue Mask
+## Step 2: Make a Tissue Mask
 
-!!! example "Create a tissue mask"
+A threshold on the b = 0 image is a stand-in for a tissue mask. Use your own mask if you have one.
 
-    ```python
-    # Use b=0 image for masking (access .data for raw array)
-    b0_image = dwi_dataset.data[..., 0]
-
-    # Simple threshold mask
-    threshold = np.percentile(b0_image[b0_image > 0], 5)
-    mask = b0_image > threshold
-
-    # Optional: exclude very bright (CSF) voxels
-    csf_threshold = np.percentile(b0_image[mask], 98)
-    mask = mask & (b0_image < csf_threshold)
-
-    print(f"Tissue voxels: {mask.sum()} / {mask.size}")
-    ```
+```python
+b0_image = dwi_dataset.data[..., 0]
+mask = b0_image > np.percentile(b0_image[b0_image > 0], 5)
+```
 
 ## Step 3: Examine Signal Decay
 
-!!! example "Plot signal decay to verify IVIM behavior"
+Before the fit, plot the signal of one voxel against the b-value on a log scale. A straight line shows diffusion only. A curve at the low b-values shows the perfusion component, which the IVIM model needs.
 
-    ```python
-    import matplotlib.pyplot as plt
+```python
+import matplotlib.pyplot as plt
 
-    # Select a sample voxel with good signal
-    sample_indices = np.where(mask)
-    center_idx = len(sample_indices[0]) // 2
-    x, y, z = sample_indices[0][center_idx], sample_indices[1][center_idx], sample_indices[2][center_idx]
-
-    # Extract signal at all b-values
-    signal = dwi_dataset.data[x, y, z, :]
-
-    # Normalize to b=0
-    s0 = signal[0]
-    signal_norm = signal / s0
-
-    # Plot
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-
-    # Linear scale
-    axes[0].plot(b_values, signal_norm, 'ko-', markersize=8)
-    axes[0].set_xlabel('b-value (s/mm²)')
-    axes[0].set_ylabel('S/S₀')
-    axes[0].set_title('Signal Decay (Linear)')
-    axes[0].grid(True, alpha=0.3)
-
-    # Log scale - should show bi-exponential behavior
-    axes[1].semilogy(b_values, signal_norm, 'ko-', markersize=8)
-    axes[1].set_xlabel('b-value (s/mm²)')
-    axes[1].set_ylabel('S/S₀ (log scale)')
-    axes[1].set_title('Signal Decay (Log) - Look for curvature at low b')
-    axes[1].grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig('ivim_signal_decay.png', dpi=150)
-    plt.show()
-    ```
-
-!!! tip "Interpreting the Log Plot"
-
-    In the log plot:
-
-    - **Linear decay** (straight line): Pure diffusion, no IVIM effect
-    - **Curved at low b-values**: IVIM effect present (perfusion component)
-
-    The curvature at low b-values indicates the perfusion fraction.
+x, y, z = np.argwhere(mask)[mask.sum() // 2]
+plt.semilogy(b_values, dwi_dataset.data[x, y, z] / dwi_dataset.data[x, y, z, 0], "ko-")
+plt.xlabel("b-value (s/mm²)")
+plt.ylabel("S/S₀")
+plt.show()
+```
 
 ## Step 4: Fit the IVIM Model
 
-!!! example "Fit the IVIM bi-exponential model"
+`fit_ivim` takes the signal array and returns an `IVIMFitResult` object. Each map is a `ParameterMap` with the array in `.values`.
 
-    ```python
-    from osipy.ivim import FittingMethod
+```python
+result = osipy.fit_ivim(
+    signal=dwi_dataset.data,
+    b_values=b_values,
+    mask=mask,
+    model="biexponential",  # the default; or "simplified"
+    fitting="segmented",  # the default; or "full", "bayesian"
+)
+D = result.d_map.values  # mm²/s
+D_star = result.d_star_map.values  # mm²/s
+f = result.f_map.values
 
-    # Fit IVIM bi-exponential model (takes raw signal array, not PerfusionDataset)
-    result = osipy.fit_ivim(
-        signal=dwi_dataset.data,
-        b_values=b_values,
-        mask=mask,
-        method=FittingMethod.SEGMENTED,  # SEGMENTED or FULL
-    )
+valid = result.quality_mask
+print(f"D {D[valid].mean() * 1e3:.3f}, D* {D_star[valid].mean() * 1e3:.1f} × 10⁻³ mm²/s, f {f[valid].mean():.3f}")
+```
 
-    # result is an IVIMFitResult object with ParameterMap attributes
-    # Access .values on each ParameterMap to get the numpy arrays
-    D = result.d_map.values           # Tissue diffusion
-    D_star = result.d_star_map.values # Pseudo-diffusion
-    f = result.f_map.values           # Perfusion fraction
-    s0 = result.s0_map.values         # Signal at b=0
-    r_squared = result.r_squared
-    quality_mask = result.quality_mask
+```text
+D 0.998, D* 20.4 × 10⁻³ mm²/s, f 0.101
+```
 
-    # Statistics on valid voxels
-    valid = quality_mask > 0
-    print(f"\nIVIM Results (valid voxels: {valid.sum()}):")
-    print(f"  D:     {D[valid].mean()*1e3:.3f} ± {D[valid].std()*1e3:.3f} × 10⁻³ mm²/s")
-    print(f"  D*:    {D_star[valid].mean()*1e3:.1f} ± {D_star[valid].std()*1e3:.1f} × 10⁻³ mm²/s")
-    print(f"  f:     {f[valid].mean():.3f} ± {f[valid].std():.3f}")
-    print(f"  R²:    {r_squared[valid].mean():.4f}")
-    ```
+The true values of the example data are near 1.0, 20 and 0.1. `quality_mask` holds the fitted voxels with values in range, for example a D* that is larger than D. If a fit gives a D that is larger than D*, osipy exchanges the two values and removes the voxel from the quality mask.
 
 ### Fitting Methods
 
 | Method | Description | Best For |
 |--------|-------------|----------|
-| `segmented` | Two-step: D from high b, then D*/f | Noisy data, faster |
-| `full` | Simultaneous 4-parameter fit | High SNR data |
+| `segmented` | Initial estimates in two segments (D and f from high b, D* from low b), then a fit of all parameters | Noisy data |
+| `full` | Initial estimates from all b-values, then a fit of all parameters | High SNR data |
+| `bayesian` | Least-squares fit, then a MAP fit with priors from the first fit | Noisy data |
 
-!!! example "Compare segmented and full fitting methods"
+To select a method, give `fitting="full"` or `fitting="bayesian"` to `fit_ivim`. `BayesianIVIMFitting.fit()` also returns the uncertainty maps `{param}_std`.
 
-    ```python
-    # Compare fitting methods
-    result_full = osipy.fit_ivim(
-        signal=dwi_dataset.data,
-        b_values=b_values,
-        mask=mask,
-        method=FittingMethod.FULL,
-    )
+## Step 5: Set Parameter Bounds (Optional)
 
-    print(f"\nMethod Comparison (R²):")
-    print(f"  Segmented: {result.r_squared[valid].mean():.4f}")
-    print(f"  Full:      {result_full.r_squared[valid].mean():.4f}")
-    ```
+The fit keeps each parameter between two bounds. The defaults come from the model:
 
-## Step 5: Understanding Parameter Constraints
+| Parameter | Lower bound | Upper bound |
+|-----------|-------------|-------------|
+| `S0` | 0 | none |
+| `D` | 0.1 × 10⁻³ mm²/s | 5.0 × 10⁻³ mm²/s |
+| `D*` | 2 × 10⁻³ mm²/s | 100 × 10⁻³ mm²/s |
+| `f` | 0 | 0.7 |
 
-!!! example "Customize parameter constraints"
+To change bounds, give a config with `bounds` in mm²/s. The keys are the parameter names of the model: `"S0"`, `"D"`, `"D*"` and `"f"`. A different key is an error. A parameter without a key keeps its default bounds.
 
-    IVIM fitting uses physiologically motivated constraints:
+```python
+from osipy.ivim import SegmentedFittingConfig
 
-    ```python
-    from osipy.ivim import IVIMFitParams
+custom_result = osipy.fit_ivim(
+    signal=dwi_dataset.data,
+    b_values=b_values,
+    mask=mask,
+    fitting=SegmentedFittingConfig(bounds={"D*": (0.01, 0.05)}),  # mm²/s
+)
+custom_d_star = custom_result.d_star_map.values[valid] * 1e3
+print(f"D* range: {custom_d_star.min():.1f} to {custom_d_star.max():.1f} × 10⁻³ mm²/s")
+```
 
-    # Default parameter bounds (can be customized)
-    # D:     [0.1, 5.0] × 10⁻³ mm²/s
-    # D*:    [2.0, 100.0] × 10⁻³ mm²/s
-    # f:     [0.0, 0.7]
-    # S0:    [0, ∞]
-
-    # Critical constraint: D* > D (always enforced)
-    # This ensures D* represents faster pseudo-diffusion
-
-    # Custom bounds for specific applications
-    custom_params = IVIMFitParams(
-        method=FittingMethod.SEGMENTED,
-        bounds={
-            "D": (0.0005, 0.003),    # Tighter D range
-            "D_star": (0.01, 0.05),  # Tighter D* range
-            "f": (0.0, 0.5),         # Lower max f
-        },
-    )
-
-    custom_result = osipy.fit_ivim(
-        signal=dwi_dataset.data,
-        b_values=b_values,
-        mask=mask,
-        params=custom_params,
-    )
-    ```
-
-!!! warning "The D* > D Constraint"
-
-    osipy enforces D* > D to maintain physical meaning:
-
-    - D* (pseudo-diffusion from blood flow) should be faster than D
-    - Violations typically indicate fitting failure
-    - These voxels are excluded from the quality mask
+For the example data, the output is `D* range: 10.0 to 41.8 × 10⁻³ mm²/s`. With the default bounds, the smallest D* is 9.4 × 10⁻³ mm²/s.
 
 ## Step 6: Visualize Parameter Maps
 
-!!! example "Plot IVIM parameter maps"
+```python
+fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+maps = {"D (×10⁻³ mm²/s)": D * 1e3, "D* (×10⁻³ mm²/s)": D_star * 1e3, "f": f}
+for ax, (title, values) in zip(axes, maps.items()):
+    fig.colorbar(ax.imshow(values[:, :, dwi_dataset.shape[2] // 2]), ax=ax)
+    ax.set_title(title)
+plt.show()
+```
 
-    ```python
-    # Select representative slice
-    slice_idx = dwi_dataset.shape[2] // 2
+For more plots, see [How to Visualize Parameter Maps](../how-to/visualize-parameter-maps.md).
 
-    fig, axes = plt.subplots(2, 3, figsize=(14, 9))
+## Step 7: Export Results
 
-    # Row 1: IVIM parameters
-    im0 = axes[0, 0].imshow(D[:, :, slice_idx] * 1e3, cmap='viridis', vmin=0, vmax=2)
-    axes[0, 0].set_title('D (×10⁻³ mm²/s)')
-    plt.colorbar(im0, ax=axes[0, 0])
+```python
+osipy.export_bids(
+    parameter_maps={"D": result.d_map, "D_star": result.d_star_map, "f": result.f_map},
+    output_dir="derivatives/osipy",
+    subject_id="01",
+    session_id="01",
+)
+```
 
-    im1 = axes[0, 1].imshow(D_star[:, :, slice_idx] * 1e3, cmap='plasma', vmin=0, vmax=50)
-    axes[0, 1].set_title('D* (×10⁻³ mm²/s)')
-    plt.colorbar(im1, ax=axes[0, 1])
+The call writes `derivatives/osipy/sub-01/ses-01/perf/sub-01_ses-01_<name>.nii.gz` for each map, one sidecar `sub-01_ses-01_perf.json`, and `derivatives/osipy/dataset_description.json`.
 
-    im2 = axes[0, 2].imshow(f[:, :, slice_idx], cmap='hot', vmin=0, vmax=0.3)
-    axes[0, 2].set_title('f (perfusion fraction)')
-    plt.colorbar(im2, ax=axes[0, 2])
+## Run the Same Analysis from the Command Line
 
-    # Row 2: Quality metrics
-    im3 = axes[1, 0].imshow(r_squared[:, :, slice_idx], cmap='gray', vmin=0.5, vmax=1)
-    axes[1, 0].set_title('R²')
-    plt.colorbar(im3, ax=axes[1, 0])
+`osipy --dump-defaults ivim > config.yaml` writes a config template, and `osipy config.yaml dwi_multi_b.nii.gz` runs it. A NIfTI file needs one change before the run: remove the `#` from the `data.b_values` line and give your b-values, or set `data.b_values_file`. The b-values in the template are the b-values of the example data. Without this change, the CLI stops with an error.
 
-    im4 = axes[1, 1].imshow(quality_mask[:, :, slice_idx], cmap='binary')
-    axes[1, 1].set_title('Quality Mask')
-    plt.colorbar(im4, ax=axes[1, 1])
-
-    im5 = axes[1, 2].imshow(b0_image[:, :, slice_idx], cmap='gray')
-    axes[1, 2].set_title('b=0 Reference')
-    plt.colorbar(im5, ax=axes[1, 2])
-
-    for ax in axes.flat:
-        ax.axis('off')
-
-    plt.tight_layout()
-    plt.savefig('ivim_parameter_maps.png', dpi=300, bbox_inches='tight')
-    plt.show()
-    ```
-
-### Fitted vs Measured Signal
-
-!!! example "Compare fitted model to measured data"
-
-    ```python
-    # Compare fitted model to measured data for sample voxels
-    fig, axes = plt.subplots(2, 3, figsize=(12, 7))
-    axes = axes.flatten()
-
-    # Select 6 random valid voxels
-    valid_indices = np.where(valid)
-    np.random.seed(42)
-    sample_idx = np.random.choice(len(valid_indices[0]), 6, replace=False)
-
-    b_dense = np.linspace(0, b_values.max(), 100)
-
-    for i, idx in enumerate(sample_idx):
-        x, y, z = valid_indices[0][idx], valid_indices[1][idx], valid_indices[2][idx]
-
-        # Measured signal
-        signal_measured = dwi_dataset.data[x, y, z, :]
-        s0_voxel = s0[x, y, z]
-        signal_norm = signal_measured / s0_voxel
-
-        # Fitted model
-        D_voxel = D[x, y, z]
-        D_star_voxel = D_star[x, y, z]
-        f_voxel = f[x, y, z]
-
-        signal_fit = f_voxel * np.exp(-b_dense * D_star_voxel) + (1 - f_voxel) * np.exp(-b_dense * D_voxel)
-
-        # Plot
-        axes[i].semilogy(b_values, signal_norm, 'ko', markersize=8, label='Measured')
-        axes[i].semilogy(b_dense, signal_fit, 'r-', linewidth=2, label='Fitted')
-        axes[i].set_xlabel('b-value (s/mm²)')
-        axes[i].set_ylabel('S/S₀')
-        axes[i].set_title(f'Voxel ({x},{y},{z})\nD={D_voxel*1e3:.2f}, D*={D_star_voxel*1e3:.1f}, f={f_voxel:.2f}')
-        axes[i].legend(fontsize=8)
-        axes[i].grid(True, alpha=0.3)
-        axes[i].set_ylim(0.1, 1.1)
-
-    plt.tight_layout()
-    plt.savefig('ivim_fitting_quality.png', dpi=150)
-    plt.show()
-    ```
-
-## Step 7: Parameter Histograms
-
-!!! example "Plot parameter distributions"
-
-    ```python
-    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
-
-    # D histogram
-    axes[0].hist(D[valid] * 1e3, bins=50, color='steelblue', edgecolor='white')
-    axes[0].axvline(D[valid].mean() * 1e3, color='red', linestyle='--')
-    axes[0].set_xlabel('D (×10⁻³ mm²/s)')
-    axes[0].set_ylabel('Voxel Count')
-    axes[0].set_title(f'Diffusion Coefficient\nMean: {D[valid].mean()*1e3:.3f}')
-
-    # D* histogram
-    axes[1].hist(D_star[valid] * 1e3, bins=50, color='purple', edgecolor='white', range=(0, 100))
-    axes[1].axvline(D_star[valid].mean() * 1e3, color='red', linestyle='--')
-    axes[1].set_xlabel('D* (×10⁻³ mm²/s)')
-    axes[1].set_ylabel('Voxel Count')
-    axes[1].set_title(f'Pseudo-diffusion\nMean: {D_star[valid].mean()*1e3:.1f}')
-
-    # f histogram
-    axes[2].hist(f[valid], bins=50, color='orange', edgecolor='white')
-    axes[2].axvline(f[valid].mean(), color='red', linestyle='--')
-    axes[2].set_xlabel('f (fraction)')
-    axes[2].set_ylabel('Voxel Count')
-    axes[2].set_title(f'Perfusion Fraction\nMean: {f[valid].mean():.3f}')
-
-    plt.tight_layout()
-    plt.savefig('ivim_histograms.png', dpi=150)
-    plt.show()
-    ```
-
-## Step 8: Export Results
-
-Save results in BIDS format:
-
-!!! warning "Experimental Feature"
-
-    BIDS derivative export is partially implemented and may not produce fully compliant output for all use cases.
-
-!!! example "Export to BIDS derivatives"
-
-    ```python
-    # Export to BIDS derivatives
-    # export_bids expects dict[str, ParameterMap] as first argument
-    osipy.export_bids(
-        parameter_maps={
-            "D": result.d_map,
-            "D_star": result.d_star_map,
-            "f": result.f_map,
-            "S0": result.s0_map,
-        },
-        output_dir="derivatives/osipy",
-        subject_id="01",
-        session_id="01",
-        metadata={
-            "b_values": b_values.tolist(),
-            "fitting_method": "segmented",
-        },
-    )
-
-    print("Results exported to derivatives/osipy/")
-    ```
-
-## Complete Example
-
-!!! example "Complete IVIM analysis workflow"
-
-    ```python
-    import numpy as np
-    import osipy
-    from osipy.ivim import FittingMethod
-
-    # 1. Load data (returns PerfusionDataset)
-    dwi_dataset = osipy.load_nifti("dwi_multi_b.nii.gz")
-    b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])
-
-    # 2. Create mask (use .data for raw array)
-    b0_image = dwi_dataset.data[..., 0]
-    mask = b0_image > np.percentile(b0_image[b0_image > 0], 5)
-
-    # 3. Fit IVIM model
-    result = osipy.fit_ivim(
-        signal=dwi_dataset.data,
-        b_values=b_values,
-        mask=mask,
-        method=FittingMethod.SEGMENTED,
-    )
-
-    # 4. Extract and report results (IVIMFitResult has ParameterMap attributes)
-    D = result.d_map.values
-    D_star = result.d_star_map.values
-    f = result.f_map.values
-    valid = result.quality_mask > 0
-
-    print(f"D mean: {D[valid].mean()*1e3:.3f} × 10⁻³ mm²/s")
-    print(f"D* mean: {D_star[valid].mean()*1e3:.1f} × 10⁻³ mm²/s")
-    print(f"f mean: {f[valid].mean():.3f}")
-
-    # 5. Export (expects dict[str, ParameterMap])
-    osipy.export_bids(
-        {"D": result.d_map, "D_star": result.d_star_map, "f": result.f_map},
-        "derivatives/osipy", "01", "01",
-    )
-    ```
+For the example data, the log then shows a mean D of 0.001 mm²/s, a mean D* of 0.02034 mm²/s and a mean f of 0.1008. The CLI uses all voxels unless you set `data.mask`. For the other options, see [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md).
 
 ## Next Steps
 
 - [Understanding IVIM](../explanation/ivim-theory.md) for deeper theory
-- [How to Handle Fitting Failures](../how-to/handle-fitting-failures.md) for troubleshooting
+- [How to Export Results in BIDS Format](../how-to/export-bids.md) for the export options
 - [DCE-MRI Tutorial](dce-analysis.md) for contrast-based perfusion
-
-## Troubleshooting
-
-### High D* Values (>100 × 10⁻³)
-
-- May indicate fitting instability
-- Check if low b-values (0-100) show clear curvature
-- Consider using tighter D* bounds
-
-### Negative or Zero f Values
-
-- Check signal quality at low b-values
-- Verify b=0 image has adequate SNR
-- May indicate absence of perfusion effect
-
-### Poor R² (<0.9)
-
-- Expected for noisy data or low perfusion
-- Consider averaging multiple acquisitions
-- Verify b-values are correctly specified
-
-### D* ≈ D (Constraint Violations)
-
-- Indicates weak or absent perfusion signal
-- May occur in white matter (low f)
-- These voxels are typically excluded from analysis

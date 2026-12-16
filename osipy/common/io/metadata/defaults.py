@@ -5,15 +5,31 @@ cannot be extracted from DICOM or BIDS sources.
 
 References
 ----------
-OSIPI White Papers for recommended parameter ranges
-Alsop DC et al. (2015). Recommended implementation of ASL. MRM.
+Alsop DC et al. (2015). Recommended implementation of arterial
+spin-labeled perfusion MRI for clinical applications: A consensus of
+the ISMRM Perfusion Study Group and the European Consortium for ASL
+in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
 """
 
 from typing import Any
 
 from osipy.common.types import Modality
 
-# Default DCE parameters
+# DICOM keyword (also the BIDS sidecar key) of each standard acquisition
+# parameter, mapped to the osipy parameter name.
+DICOM_TO_PARAM: dict[str, str] = {
+    "RepetitionTime": "tr",
+    "EchoTime": "te",
+    "InversionTime": "ti",
+    "FlipAngle": "flip_angle",
+    "MagneticFieldStrength": "field_strength",
+}
+
+# MetadataMapper applies a value from these tables only to a parameter that is
+# in REQUIRED_PARAMS (validator.py) and is missing from the sidecar. For the
+# other parameters, MetadataMapper._create_params uses its own fallback values,
+# which can differ from the values here.
+
 DEFAULT_DCE_PARAMS: dict[str, Any] = {
     "tr": 5.0,  # ms - typical for fast 3D GRE
     "te": 2.0,  # ms
@@ -23,7 +39,6 @@ DEFAULT_DCE_PARAMS: dict[str, Any] = {
     "relaxivity": 4.5,  # mM^-1 s^-1 at 3T for Gd agents
 }
 
-# Default DSC parameters
 DEFAULT_DSC_PARAMS: dict[str, Any] = {
     "tr": 1500.0,  # ms - typical for EPI
     "te": 30.0,  # ms - T2* weighted
@@ -31,25 +46,25 @@ DEFAULT_DSC_PARAMS: dict[str, Any] = {
     "baseline_frames": 10,
 }
 
-# Default ASL parameters (based on ISMRM consensus recommendations)
+# Default ASL parameters. The labeling type, the delays and the background
+# suppression follow Alsop et al. (2015). TR and TE are values of osipy
+# with no literature source.
 DEFAULT_ASL_PARAMS: dict[str, Any] = {
-    "tr": 4500.0,  # ms - typical for pCASL
-    "te": 12.0,  # ms
-    "labeling_type": "PCASL",  # Most common modern implementation
-    "post_labeling_delay": 1800.0,  # ms - recommended for adult brain
-    "labeling_duration": 1800.0,  # ms - recommended for pCASL
+    "tr": 4500.0,  # ms, osipy value
+    "te": 12.0,  # ms, osipy value
+    "labeling_type": "PCASL",  # recommended (Alsop 2015)
+    "post_labeling_delay": 1800.0,  # ms, healthy adults under 70 (Table 1)
+    "labeling_duration": 1800.0,  # ms, PCASL (Table 1)
     "background_suppression": True,
-    "bs_efficiency": 0.95,  # Typical efficiency
+    "bs_efficiency": 0.95,  # one inversion pulse (Alsop 2015, p. 109)
 }
 
-# Default IVIM parameters
 DEFAULT_IVIM_PARAMS: dict[str, Any] = {
     "tr": 3000.0,  # ms
     "te": 70.0,  # ms - diffusion weighted
     "b_values": [0, 10, 20, 40, 80, 110, 140, 170, 200, 300, 400, 500, 600, 700, 800],
 }
 
-# Mapping of modality to default parameters
 _MODALITY_DEFAULTS: dict[Modality, dict[str, Any]] = {
     Modality.DCE: DEFAULT_DCE_PARAMS,
     Modality.DSC: DEFAULT_DSC_PARAMS,
@@ -73,6 +88,7 @@ def get_default_params(modality: Modality) -> dict[str, Any]:
 
     Examples
     --------
+    >>> from osipy.common.io.metadata import get_default_params
     >>> from osipy.common.types import Modality
     >>> defaults = get_default_params(Modality.ASL)
     >>> print(defaults["post_labeling_delay"])
@@ -98,6 +114,7 @@ def get_default_value(modality: Modality, param_name: str) -> Any:
 
     Examples
     --------
+    >>> from osipy.common.io.metadata.defaults import get_default_value
     >>> from osipy.common.types import Modality
     >>> pld = get_default_value(Modality.ASL, "post_labeling_delay")
     >>> print(pld)
@@ -125,7 +142,6 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-# Valid ranges for parameter validation
 PARAM_RANGES: dict[str, tuple[float, float]] = {
     "tr": (1.0, 20000.0),  # 1ms to 20s
     "te": (0.1, 500.0),  # 0.1ms to 500ms

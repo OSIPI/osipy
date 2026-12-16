@@ -1,17 +1,35 @@
-"""Unit tests for DSC SVD deconvolution."""
+"""Unit tests for the DSC deconvolution methods and their registry."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
+from osipy.common.backend.config import GPUConfig, get_backend, set_backend
+from osipy.common.config import MethodConfig
+from osipy.common.exceptions import DataValidationError
+from osipy.common.registry import Registry
+from osipy.common.validation.comparison import DEFAULT_TOLERANCES
+from osipy.dsc import compute_perfusion_maps
 from osipy.dsc.deconvolution import (
+    DECONVOLUTION_METHODS,
+    BaseDeconvolver,
+    BoundDSCModel,
+    CSVDConfig,
+    CSVDFitter,
     DeconvolutionResult,
-    SVDDeconvolutionParams,
-    get_deconvolver,
+    OSVDConfig,
+    OSVDFitter,
+    SSVDConfig,
+    SSVDFitter,
+    TikhonovConfig,
+    TikhonovFitter,
 )
-from osipy.dsc.deconvolution.svd import (
-    deconvolve_cSVD,
-    deconvolve_oSVD,
-)
+
+ALL_METHODS = ["cSVD", "oSVD", "sSVD", "tikhonov"]
 
 
 def generate_synthetic_dsc_data(
@@ -64,87 +82,316 @@ def generate_synthetic_dsc_data(
     return concentration, aif, time
 
 
-class TestDeconvolveOSVD:
-    """Tests for oscillation-index SVD deconvolution."""
+class TestDeconvolverRegistry:
+    """Tests for the ``DECONVOLUTION_METHODS`` registry."""
 
-    def test_basic_deconvolution(self) -> None:
-        """Test basic oSVD deconvolution."""
+    def test_registry_holds_the_four_methods(self) -> None:
+        assert isinstance(DECONVOLUTION_METHODS, Registry)
+        assert DECONVOLUTION_METHODS.base is BaseDeconvolver
+        assert DECONVOLUTION_METHODS.names() == ALL_METHODS
+
+    @pytest.mark.parametrize(
+        ("name", "cls"),
+        [
+            ("sSVD", SSVDFitter),
+            ("cSVD", CSVDFitter),
+            ("oSVD", OSVDFitter),
+            ("tikhonov", TikhonovFitter),
+        ],
+    )
+    def test_get_deconvolver_returns_the_class(self, name: str, cls: type) -> None:
+        deconvolver = DECONVOLUTION_METHODS.create(name)
+        assert type(deconvolver) is cls
+        assert isinstance(deconvolver, BaseDeconvolver)
+        assert deconvolver.name
+        assert deconvolver.reference
+
+    def test_unknown_name_raises(self) -> None:
+        with pytest.raises(DataValidationError, match="Unknown deconvolution method"):
+            DECONVOLUTION_METHODS.create("no_such_method")
+
+    def test_the_shared_fitters_are_not_deconvolvers(self) -> None:
+        """``lm`` is a fitter for parametric models, not a deconvolver."""
+        with pytest.raises(DataValidationError, match="Unknown deconvolution method"):
+            DECONVOLUTION_METHODS.create("lm")
+
+    def test_matrix_type_is_declared_on_the_class(self) -> None:
+        """The convolution matrix comes from the class, not from its name."""
+        _, aif, time = generate_synthetic_dsc_data()
+        assert SSVDFitter.matrix_type == "toeplitz"
+        for name in ("cSVD", "oSVD", "tikhonov"):
+            assert (
+                DECONVOLUTION_METHODS.component_class(name).matrix_type == "circulant"
+            )
+
+        toeplitz = SSVDFitter().bind(aif, time)
+        expected = BoundDSCModel(toeplitz._model, aif, time, matrix_type="toeplitz")
+        np.testing.assert_array_equal(toeplitz._S, expected._S)
+
+    def test_register_a_new_method(self) -> None:
+        """A method registered at run time is selectable by name and config."""
+
+        class _HalfConfig(MethodConfig):
+            method: Literal["test_half_threshold"] = "test_half_threshold"
+            scale: float = 0.5
+
+        try:
+
+            @DECONVOLUTION_METHODS.register("test_half_threshold", config=_HalfConfig)
+            class _HalfThreshold(CSVDFitter):
+                def __init__(self, scale: float = 0.5) -> None:
+                    super().__init__(threshold=0.2 * scale)
+
+            built = DECONVOLUTION_METHODS.create(_HalfConfig(scale=0.25))
+            assert isinstance(built, _HalfThreshold)
+            assert built.threshold == pytest.approx(0.05)
+
+            concentration, aif, time = generate_synthetic_dsc_data()
+            maps = compute_perfusion_maps(
+                concentration.reshape(1, 1, 1, -1),
+                aif,
+                time,
+                deconvolution="test_half_threshold",
+            )
+            assert maps.cbf.values[0, 0, 0] > 0
+        finally:
+            DECONVOLUTION_METHODS._classes.pop("test_half_threshold", None)
+            DECONVOLUTION_METHODS._configs.pop("test_half_threshold", None)
+
+
+class TestDeconvolverConfigs:
+    """Each config validates and builds the method with its options applied."""
+
+    @pytest.mark.parametrize(
+        ("config", "cls", "options"),
+        [
+            (SSVDConfig(threshold=0.1), SSVDFitter, {"threshold": 0.1}),
+            (CSVDConfig(threshold=0.15), CSVDFitter, {"threshold": 0.15}),
+            (
+                OSVDConfig(oscillation_index=0.1, default_threshold=0.05),
+                OSVDFitter,
+                {"oscillation_index": 0.1, "default_threshold": 0.05},
+            ),
+            (TikhonovConfig(lambda_=0.5), TikhonovFitter, {"lambda_": 0.5}),
+        ],
+    )
+    def test_build_applies_the_options(
+        self, config: MethodConfig, cls: type, options: dict[str, float]
+    ) -> None:
+        deconvolver = DECONVOLUTION_METHODS.create(config)
+        assert type(deconvolver) is cls
+        for key, value in options.items():
+            assert getattr(deconvolver, key) == value
+
+    def test_config_classes_come_from_the_registry(self) -> None:
+        assert DECONVOLUTION_METHODS.config_class("sSVD") is SSVDConfig
+        assert DECONVOLUTION_METHODS.config_class("cSVD") is CSVDConfig
+        assert DECONVOLUTION_METHODS.config_class("oSVD") is OSVDConfig
+        assert DECONVOLUTION_METHODS.config_class("tikhonov") is TikhonovConfig
+        assert list(OSVDConfig.model_fields) == [
+            "method",
+            "oscillation_index",
+            "default_threshold",
+        ]
+
+    @pytest.mark.parametrize(
+        ("config_cls", "kwargs"),
+        [
+            (SSVDConfig, {"threshold": 0.0}),
+            (SSVDConfig, {"threshold": 1.0}),
+            (CSVDConfig, {"threshold": -0.1}),
+            (OSVDConfig, {"oscillation_index": 0.0}),
+            (OSVDConfig, {"default_threshold": 1.5}),
+            (TikhonovConfig, {"lambda_": 0.0}),
+            (TikhonovConfig, {"lambda_": float("inf")}),
+            (TikhonovConfig, {"lambda_": float("nan")}),
+            (OSVDConfig, {"oscillation_index": float("inf")}),
+            (OSVDConfig, {"oscillation_index": float("nan")}),
+            (OSVDConfig, {"default_threshold": float("nan")}),
+            (SSVDConfig, {"threshold": float("nan")}),
+            (CSVDConfig, {"threshold": float("nan")}),
+            (SSVDConfig, {"treshold": 0.1}),
+        ],
+    )
+    def test_config_rejects_bad_values(
+        self, config_cls: type[MethodConfig], kwargs: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValidationError):
+            config_cls(**kwargs)
+
+    @pytest.mark.parametrize(
+        ("name", "kwargs"),
+        [
+            ("sSVD", {"threshold": 0.0}),
+            ("cSVD", {"threshold": 1.0}),
+            ("oSVD", {"oscillation_index": -1.0}),
+            ("oSVD", {"default_threshold": float("nan")}),
+            ("tikhonov", {"lambda_": 0.0}),
+            ("tikhonov", {"lambda_": float("inf")}),
+            ("oSVD", {"oscillation_index": float("inf")}),
+            ("sSVD", {"threshold": float("nan")}),
+            ("tikhonov", {"lambda_": "0.1"}),
+        ],
+    )
+    def test_constructor_rejects_bad_values(
+        self, name: str, kwargs: dict[str, Any]
+    ) -> None:
+        with pytest.raises(DataValidationError):
+            DECONVOLUTION_METHODS.component_class(name)(**kwargs)
+
+
+class TestDeconvolve:
+    """Tests for ``BaseDeconvolver.deconvolve``, which keeps the residue."""
+
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_result_shapes(self, name: str) -> None:
         concentration, aif, time = generate_synthetic_dsc_data()
-
-        # Reshape to 2D (single voxel)
         conc_2d = concentration.reshape(1, 1, -1)
 
-        result = deconvolve_oSVD(conc_2d, aif, time)
+        result = DECONVOLUTION_METHODS.create(name).deconvolve(conc_2d, aif, time)
 
         assert isinstance(result, DeconvolutionResult)
         assert result.residue_function.shape == conc_2d.shape
         assert result.cbf.shape == (1, 1)
         assert result.mtt.shape == (1, 1)
+        assert result.delay.shape == (1, 1)
+        assert np.all(result.residue_function >= 0)
 
-    def test_cbf_estimation(self) -> None:
-        """Test that CBF is reasonably estimated."""
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_cbf_recovery(self, name: str) -> None:
+        """The peak of the residue function recovers the true CBF.
+
+        The data are noise-free and come from an exponential residue
+        function scaled by CBF. The tolerance is the OSIPI CodeCollection
+        value for CBF.
+        """
         true_cbf = 60.0
         concentration, aif, time = generate_synthetic_dsc_data(cbf=true_cbf, mtt=4.0)
-        conc_2d = concentration.reshape(1, 1, -1)
 
-        result = deconvolve_oSVD(conc_2d, aif, time)
+        result = DECONVOLUTION_METHODS.create(name).deconvolve(
+            concentration.reshape(1, 1, -1), aif, time
+        )
 
-        # CBF should be in reasonable range (within factor of 2)
-        estimated_cbf = result.cbf[0, 0]
-        assert estimated_cbf > 0
-        # Note: exact recovery depends on many factors
+        tolerance = DEFAULT_TOLERANCES["CBF"]
+        error = abs(float(result.cbf[0, 0]) - true_cbf)
+        assert (
+            error <= tolerance["absolute"] or error / true_cbf <= tolerance["relative"]
+        )
 
-    def test_with_mask(self) -> None:
-        """Test deconvolution with mask."""
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_mask_limits_the_voxels(self, name: str) -> None:
         concentration, aif, time = generate_synthetic_dsc_data()
         conc_3d = np.broadcast_to(concentration, (4, 4, len(concentration))).copy()
 
         mask = np.zeros((4, 4), dtype=bool)
         mask[1:3, 1:3] = True
 
-        result = deconvolve_oSVD(conc_3d, aif, time, mask=mask)
+        result = DECONVOLUTION_METHODS.create(name).deconvolve(
+            conc_3d, aif, time, mask=mask
+        )
 
         assert result.cbf.shape == (4, 4)
-        # Only masked voxels should have values
         assert result.cbf[0, 0] == 0
+        assert np.all(result.residue_function[0, 0] == 0)
         assert result.cbf[1, 1] > 0
 
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_empty_mask_gives_zeros(self, name: str) -> None:
+        concentration, aif, time = generate_synthetic_dsc_data()
+        conc_3d = np.broadcast_to(concentration, (2, 2, len(concentration))).copy()
 
-class TestDeconvolveCSVD:
-    """Tests for circular SVD deconvolution."""
+        result = DECONVOLUTION_METHODS.create(name).deconvolve(
+            conc_3d, aif, time, mask=np.zeros((2, 2), dtype=bool)
+        )
 
-    def test_basic_deconvolution(self) -> None:
-        """Test basic cSVD deconvolution."""
+        assert np.all(result.cbf == 0)
+        assert np.all(result.residue_function == 0)
+
+    def test_threshold_used(self) -> None:
         concentration, aif, time = generate_synthetic_dsc_data()
         conc_2d = concentration.reshape(1, 1, -1)
 
-        result = deconvolve_cSVD(conc_2d, aif, time)
+        ssvd = DECONVOLUTION_METHODS.create(SSVDConfig(threshold=0.1)).deconvolve(
+            conc_2d, aif, time
+        )
+        csvd = DECONVOLUTION_METHODS.create(CSVDConfig(threshold=0.15)).deconvolve(
+            conc_2d, aif, time
+        )
+        osvd = DECONVOLUTION_METHODS.create("oSVD").deconvolve(conc_2d, aif, time)
+        tikhonov = DECONVOLUTION_METHODS.create("tikhonov").deconvolve(
+            conc_2d, aif, time
+        )
 
-        assert isinstance(result, DeconvolutionResult)
-        assert result.cbf.shape == (1, 1)
-        assert result.cbf[0, 0] > 0
+        assert ssvd.threshold_used == 0.1
+        assert csvd.threshold_used == 0.15
+        assert osvd.threshold_used is not None
+        assert 0.01 <= osvd.threshold_used <= 0.5
+        assert tikhonov.threshold_used is None
 
-    def test_custom_threshold(self) -> None:
-        """Test cSVD with custom threshold."""
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_deconvolve_agrees_with_fit_image(self, name: str) -> None:
+        """The two entry points of a deconvolver give the same parameters."""
+        rng = np.random.default_rng(0)
         concentration, aif, time = generate_synthetic_dsc_data()
-        conc_2d = concentration.reshape(1, 1, -1)
+        data = concentration * rng.uniform(0.5, 1.5, size=(3, 2, 2, 1))
 
-        params = SVDDeconvolutionParams(method="cSVD", threshold=0.1)
-        result = deconvolve_cSVD(conc_2d, aif, time, params=params)
+        deconvolver = DECONVOLUTION_METHODS.create(name)
+        result = deconvolver.deconvolve(data, aif, time)
+        # ``fit_image`` selects the device from the backend config. Use the
+        # CPU so that the two entry points have the same precision.
+        original = get_backend()
+        set_backend(GPUConfig(force_cpu=True))
+        try:
+            maps = deconvolver.fit_image(deconvolver.bind(aif, time), data)
+        finally:
+            set_backend(original)
 
-        assert result.threshold_used == 0.1
+        np.testing.assert_allclose(maps["CBF"].values, result.cbf, rtol=1e-12)
+        np.testing.assert_allclose(maps["MTT"].values, result.mtt, rtol=1e-12)
+        np.testing.assert_allclose(maps["delay"].values, result.delay, rtol=1e-12)
 
 
-class TestDeconvolverRegistry:
-    """Tests for registry-driven deconvolver dispatch."""
+class TestComputePerfusionMaps:
+    """``compute_perfusion_maps`` selects the method through the registry."""
 
-    @pytest.mark.parametrize("name", ["oSVD", "cSVD", "sSVD"])
-    def test_get_deconvolver(self, name: str) -> None:
-        """Test getting deconvolver from registry."""
+    def test_name_and_default_config_agree(self) -> None:
         concentration, aif, time = generate_synthetic_dsc_data()
-        conc_2d = concentration.reshape(1, 1, -1)
+        data = concentration.reshape(1, 1, 1, -1)
 
-        deconvolver = get_deconvolver(name)
-        result = deconvolver.deconvolve(conc_2d, aif, time)
+        by_name = compute_perfusion_maps(data, aif, time, deconvolution="sSVD")
+        by_config = compute_perfusion_maps(data, aif, time, deconvolution=SSVDConfig())
 
-        assert isinstance(result, DeconvolutionResult)
+        np.testing.assert_array_equal(by_name.cbf.values, by_config.cbf.values)
+
+    def test_option_changes_the_result(self) -> None:
+        concentration, aif, time = generate_synthetic_dsc_data()
+        data = concentration.reshape(1, 1, 1, -1)
+
+        default = compute_perfusion_maps(data, aif, time, deconvolution="sSVD")
+        tuned = compute_perfusion_maps(
+            data, aif, time, deconvolution=SSVDConfig(threshold=0.05)
+        )
+
+        assert tuned.cbf.values[0, 0, 0] != default.cbf.values[0, 0, 0]
+
+    def test_unknown_method_raises(self) -> None:
+        concentration, aif, time = generate_synthetic_dsc_data()
+        with pytest.raises(DataValidationError, match="Unknown deconvolution method"):
+            compute_perfusion_maps(
+                concentration.reshape(1, 1, 1, -1),
+                aif,
+                time,
+                deconvolution="no_such_method",
+            )
+
+    def test_config_of_another_registry_raises(self) -> None:
+        from osipy.common.fitting import LMFitterConfig
+
+        concentration, aif, time = generate_synthetic_dsc_data()
+        with pytest.raises(DataValidationError):
+            compute_perfusion_maps(
+                concentration.reshape(1, 1, 1, -1),
+                aif,
+                time,
+                deconvolution=LMFitterConfig(),
+            )

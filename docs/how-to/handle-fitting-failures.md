@@ -1,351 +1,272 @@
 # How to Handle Fitting Failures
 
-Diagnose and resolve common fitting problems in perfusion analysis.
+Find the voxels where a fit failed, find the cause, and fit them again.
 
-## CLI Troubleshooting
+The examples use the inputs of a DCE fit:
 
-If a CLI pipeline run produces poor results:
+- `concentration`: a float array `(x, y, z, t)`, in mM.
+- `time`: a float array `(t,)`, in seconds.
+- `aif`: an `osipy.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
 
-```bash
-# Validate your config first
-osipy --validate config.yaml
+Two sections use more inputs: `signal`, the DCE signal `(x, y, z, t)` before the conversion to concentration, and `mask`, a bool array `(x, y, z)` of the voxels to fit.
 
-# Run with verbose logging to see per-step diagnostics
-osipy config.yaml data.nii.gz -v
-```
+??? example "Make example data"
 
-Common config issues: wrong `population_aif`, incorrect `flip_angles` or `tr`, missing `mask`. Check the verbose output for warnings about low R² or high failure rates.
+    The curves are Extended Tofts curves without noise, 60 frames of 2 s. Eight voxels hold the arterial curve, and `mask` excludes them.
+
+    ```python
+    import numpy as np
+
+    import osipy
+
+    rng = np.random.default_rng(0)
+    time = np.arange(60) * 2.0  # seconds
+    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
+    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
+    concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
+    truth_ktrans = truth[0].reshape(8, 8, 4)
+
+    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    signal = 1000.0 * (1 + 0.3 * concentration) + rng.standard_normal(concentration.shape)  # a.u.
+    mask = np.ones((8, 8, 4), dtype=bool)
+    mask[3:5, 3:5, 1:3] = False  # tissue only
+    ```
 
 ## Identify Fitting Failures
 
-Check the quality mask and R² values:
+`quality_mask` marks the voxels that the fitter fitted. It is not a quality filter: a voxel with a bad fit is also `True`.
+Use R² to find the failed fits.
+The example fits the Standard Tofts model, which cannot describe the example data, thus some fits fail:
 
 ```python
 import numpy as np
+
 import osipy
 
-# After fitting
-result = osipy.fit_model("extended_tofts", concentration, aif, time)
+result = osipy.fit_model("tofts", concentration, aif, time)
 
-# Check quality
-quality_mask = result.quality_mask
+fitted = result.quality_mask
 r_squared = result.r_squared_map
 
-total_voxels = quality_mask.size
-valid_voxels = (quality_mask > 0).sum()
-failed_voxels = total_voxels - valid_voxels
+# A failed fit: R² is not finite, or it is below the threshold
+failed = fitted & (~np.isfinite(r_squared) | (r_squared < 0.5))
+reliable = fitted & ~failed
 
-print(f"Total voxels: {total_voxels}")
-print(f"Valid fits: {valid_voxels} ({100*valid_voxels/total_voxels:.1f}%)")
-print(f"Failed fits: {failed_voxels} ({100*failed_voxels/total_voxels:.1f}%)")
-
-# R² distribution
-valid_r2 = r_squared[quality_mask > 0]
-print(f"\nR² statistics (valid voxels):")
-print(f"  Mean: {valid_r2.mean():.4f}")
-print(f"  Min:  {valid_r2.min():.4f}")
-print(f"  <0.5: {(valid_r2 < 0.5).sum()} voxels")
+print(f"Fitted voxels: {fitted.sum()}")
+print(f"Reliable fits: {reliable.sum()} ({100 * reliable.mean():.1f}%)")
+print(f"Failed fits:   {failed.sum()}")
+print(f"R² of the fitted voxels: mean {np.nanmean(r_squared[fitted]):.4f}, min {np.nanmin(r_squared[fitted]):.4f}")
 ```
 
-## Common Causes and Solutions
+For the example data, the fit has 256 fitted voxels and 52 failed fits, and the mean R² is 0.6487.
 
-### Poor Signal Quality
+## Find the Cause
 
-**Symptoms**: Low R², many failed voxels, noisy parameter maps
+Each section below is independent and starts from `result` of the block above.
 
-Diagnose by checking the signal-to-noise ratio:
-
-```python
-# Check signal-to-noise ratio
-baseline = concentration[..., :5].mean(axis=-1)
-noise = concentration[..., :5].std(axis=-1)
-snr = baseline / (noise + 1e-10)
-
-print(f"SNR range: {snr.min():.1f} - {snr.max():.1f}")
-print(f"Low SNR voxels (<10): {(snr < 10).sum()}")
-```
-
-Apply a stricter mask to exclude low-SNR voxels:
-
-```python
-# 1. Apply stricter mask
-high_snr_mask = snr > 10
-result = osipy.fit_model("extended_tofts", concentration, aif, time, mask=high_snr_mask)
-
-# 2. Spatial smoothing (before fitting)
-# Note: osipy does not currently include a spatial smoothing function.
-# Consider using an external library for spatial smoothing before fitting,
-# or use osipy's temporal_filter for temporal smoothing:
-# from osipy.common.signal.filtering import temporal_filter
-```
+| Symptom | Possible cause |
+|---------|----------------|
+| All fits fail, Ktrans is at a bound (0 or 5.0) | [Incorrect time units](#incorrect-time-units) |
+| R² is low everywhere, the tissue curves do not follow the AIF | [AIF timing mismatch](#aif-timing-mismatch) |
+| Good fits in some regions, bad fits in others | [Inappropriate model](#inappropriate-model) |
+| Parameters at a bound | [Values at a bound](#values-at-a-bound) |
+| Low R², many failed voxels, noisy maps | [Poor signal quality](#poor-signal-quality) |
+| Errors or NaN in the result | [Negative concentrations](#negative-concentrations) |
 
 ### Incorrect Time Units
 
-**Symptoms**: Ktrans clustering at bounds (0 or 5.0), all fits fail
-
-Check the time array:
+The time array must be in seconds. Print its first and last values:
 
 ```python
-print(f"Time array: {time[:5]} ... {time[-5:]}")
-print(f"Expected: seconds from injection")
+print(time[:5], time[-5:])
 ```
 
-Convert to seconds if needed:
+The example data gives `[0. 2. 4. 6. 8.] [110. 112. 114. 116. 118.]`: 60 frames of 2 s.
+If your array is in minutes, multiply it by 60. If it is in milliseconds, divide it by 1000.
 
-```python
-# Convert from minutes to seconds if needed
-time_seconds = time * 60
+### AIF Timing Mismatch
 
-# Or from milliseconds
-time_seconds = time / 1000
-```
-
-### AIF (Arterial Input Function) Timing Mismatch
-
-**Symptoms**: Systematically low R², concentration curves don't match AIF shape
-
-Plot the AIF alongside a tissue curve to check alignment:
+Plot the arterial input function (AIF) together with the tissue curve of the voxel that has the lowest R²:
 
 ```python
 import matplotlib.pyplot as plt
 
-# Compare AIF and tissue timing
+x, y, z = np.unravel_index(np.nanargmin(result.r_squared_map), result.r_squared_map.shape)
+curve = concentration[x, y, z]
+
 fig, ax = plt.subplots()
-ax.plot(time, aif.concentration, 'r-', label='AIF')
-
-# Sample tissue curve
-sample_curve = concentration[32, 32, 16, :]
-ax.plot(time, sample_curve / sample_curve.max() * aif.concentration.max(),
-        'b-', label='Tissue (scaled)')
-
-ax.set_xlabel('Time (s)')
+ax.plot(time, aif.concentration, "r-", label="AIF")
+ax.plot(time, curve / curve.max() * aif.concentration.max(), "b-", label="Tissue (scaled)")
+ax.set_xlabel("Time (s)")
 ax.legend()
 plt.show()
 ```
 
-Option 1 -- automatic delay fitting (recommended):
+If the tissue curve starts later than the AIF, fit the arterial delay of each voxel:
 
 ```python
-# Let osipy estimate per-voxel arterial delay automatically
-result = osipy.fit_model(
-    "extended_tofts", concentration, aif, time,
-    fit_delay=True  # Adds a "delay" parameter to the fit
-)
+result_delay = osipy.fit_model("extended_tofts", concentration, aif, time, fit_delay=True)
 
-# Check estimated delays
-delay = result.parameter_maps["delay"].values
-print(f"Estimated delay range: {delay[result.quality_mask > 0].min():.1f} - "
-      f"{delay[result.quality_mask > 0].max():.1f} s")
+delay = result_delay.parameter_maps["delay"].values[result_delay.quality_mask]
+print(f"Estimated delay: {delay.min():.1f} to {delay.max():.1f} s")
 ```
 
-Option 2 -- manual AIF shift with the `shift_aif` utility:
+The delay is in seconds. The example data has no delay, and each estimate is 0.0 s.
+In a pipeline, set `fit_delay=True` in `DCEPipelineConfig`. In the CLI, set `fitting.fit_delay: true`.
+
+If you know the delay, shift the AIF with `shift_aif` and fit with the shifted AIF:
 
 ```python
 from osipy.common.aif import shift_aif
-import numpy as np
 
-# Shift AIF by a known delay
-shifted_conc = shift_aif(aif.concentration, time, delay=5.0, xp=np)
-aif_shifted = osipy.ArterialInputFunction(time=time, concentration=shifted_conc)
-result = osipy.fit_model("extended_tofts", concentration, aif_shifted, time)
+shifted = shift_aif(aif.concentration, time, delay=5.0, xp=np)  # delay in seconds
+aif_shifted = osipy.ArterialInputFunction(
+    time=time, concentration=shifted, aif_type=osipy.AIFType.MEASURED
+)
+result_shifted = osipy.fit_model("extended_tofts", concentration, aif_shifted, time)
 ```
 
 ### Inappropriate Model
 
-**Symptoms**: Good fits in some regions, poor in others
-
-Compare models to check whether the chosen model is appropriate:
+Fit a second model and compare the R² of the two fits:
 
 ```python
-# Compare models
-result_standard = osipy.fit_model("tofts", concentration, aif, time)
 result_extended = osipy.fit_model("extended_tofts", concentration, aif, time)
 
-# Check R² improvement
-r2_diff = result_extended.r_squared_map - result_standard.r_squared_map
-print(f"R² improvement with Extended Tofts: {r2_diff.mean():.4f}")
+r2_diff = result_extended.r_squared_map - result.r_squared_map
+print(f"Mean R² increase with Extended Tofts: {r2_diff.mean():.4f}")
 ```
 
-**Solution**: Try different models (see [Compare Multiple Models](fit-multiple-models.md))
+For the example data, the mean increase is 0.3513: the Standard Tofts model is the cause of the failed fits.
+To compare more models, see [How to Compare Multiple DCE Models](fit-multiple-models.md).
 
-### Boundary Violations
+### Values at a Bound
 
-**Symptoms**: Parameters at bounds (Ktrans=0 or max), warnings about convergence
-
-Check whether parameters cluster at their bounds:
+Count the voxels where a parameter is at a bound. The default bounds of Ktrans are 0 and 5.0 1/min:
 
 ```python
-ktrans = result.parameter_maps['Ktrans'].values
-valid = quality_mask > 0
-
-# Check for boundary clustering
-at_lower = (ktrans[valid] < 0.001).sum()
-at_upper = (ktrans[valid] > 0.9).sum()
-
-print(f"At lower bound: {at_lower}")
-print(f"At upper bound: {at_upper}")
+ktrans = result.parameter_maps["Ktrans"].values[result.quality_mask]
+print(f"At the lower bound: {(ktrans < 0.001).sum()}")
+print(f"At the upper bound: {(ktrans > 4.99).sum()}")
 ```
 
-Adjust bounds if physiologically justified:
+For the example data, no voxel is at the lower bound and 8 voxels are at the upper bound. They are the 8 arterial voxels.
+
+A value at a bound usually shows a different cause, for example the time unit, the AIF timing or the model. Examine those causes first.
+A narrower range does not remove a value at a bound. Make a bound wider only if the larger range is physiologically possible.
+`get_bounds()` gives the default bounds of a model:
 
 ```python
-# Adjust bounds if physiologically justified
-result = osipy.fit_model(
+print(osipy.ExtendedToftsModel().get_bounds())
+```
+
+```text
+{'Ktrans': (0.0, 5.0), 've': (0.001, 1.0), 'vp': (0.0, 1.0)}
+```
+
+`bounds_override` replaces the bounds of the parameters that you name:
+
+```python
+result_bounds = osipy.fit_model(
     "extended_tofts", concentration, aif, time,
-    bounds_override={
-        'Ktrans': (0.0001, 2.0),  # Wider range
-        've': (0.01, 0.99),
-        'vp': (0.001, 0.5)
-    }
+    bounds_override={"Ktrans": (0.0, 10.0)},
 )
 ```
 
+### Poor Signal Quality
+
+Calculate the signal-to-noise ratio (SNR) from the signal before the conversion to concentration.
+The concentration before the bolus is near 0, thus it gives no SNR:
+
+```python
+n_baseline = 5  # frames before the bolus
+baseline = signal[..., :n_baseline].mean(axis=-1)
+noise = signal[..., :n_baseline].std(axis=-1)
+snr = baseline / (noise + 1e-10)
+
+print(f"SNR range: {snr.min():.0f} to {snr.max():.0f}")
+print(f"Voxels with SNR < 10: {(snr < 10).sum()}")
+```
+
+For the example data, the SNR range is 526 to 4915 and no voxel is below 10.
+To exclude the voxels with a low SNR, pass a mask to the fit:
+
+```python
+result_snr = osipy.fit_model("extended_tofts", concentration, aif, time, mask=snr > 10)
+```
+
+osipy has no smoothing function. To smooth the data before the fit, use a different library.
+
 ### Negative Concentrations
 
-**Symptoms**: Fitting errors, NaN results
-
-Check for negative values:
+Count the voxels that have a negative concentration:
 
 ```python
 negative_voxels = (concentration < 0).any(axis=-1).sum()
 print(f"Voxels with negative concentration: {negative_voxels}")
 ```
 
-Clip or correct them:
+The example data has 0 such voxels. If your data has many, examine the baseline of the conversion to concentration. To set the negative values to 0:
 
 ```python
-# Clip negative values
 concentration_clipped = np.maximum(concentration, 0)
-
-# Or improve baseline correction
-baseline = concentration[..., :n_baseline].mean(axis=-1, keepdims=True)
-concentration_corrected = concentration - baseline
-concentration_corrected = np.maximum(concentration_corrected, 0)
 ```
 
 ## Visualize Failures
 
-Plot failed vs successful fits:
+Show the R² map of one slice and the R² distribution, with the threshold:
 
 ```python
-import matplotlib.pyplot as plt
-import numpy as np
+slice_idx = result.r_squared_map.shape[2] // 2
 
-def visualize_fitting_failures(result, concentration, time, aif, slice_idx=None):
-    """Visualize fitting success and failures."""
-    if slice_idx is None:
-        slice_idx = result.quality_mask.shape[2] // 2
-    quality = result.quality_mask[:, :, slice_idx]
-    r_squared = result.r_squared_map[:, :, slice_idx]
-    fig, axes = plt.subplots(2, 3, figsize=(12, 8))
-    # Success/failure map
-    axes[0, 0].imshow(quality, cmap='RdYlGn')
-    axes[0, 0].set_title(f'Quality Mask\n(Green=valid)')
-    # R² map
-    im = axes[0, 1].imshow(r_squared, cmap='viridis', vmin=0, vmax=1)
-    axes[0, 1].set_title('R² Map')
-    plt.colorbar(im, ax=axes[0, 1])
-    # R² histogram
-    valid_r2 = result.r_squared_map[result.quality_mask > 0]
-    axes[0, 2].hist(valid_r2, bins=50, color='steelblue')
-    axes[0, 2].axvline(0.5, color='r', linestyle='--', label='Threshold')
-    axes[0, 2].set_xlabel('R²')
-    axes[0, 2].set_title('R² Distribution')
-    axes[0, 2].legend()
-    # Sample successful fit
-    success_idx = np.where(quality > 0)
-    if len(success_idx[0]) > 0:
-        x, y = success_idx[0][0], success_idx[1][0]
-        axes[1, 0].plot(time, concentration[x, y, slice_idx, :], 'ko', label='Data')
-        axes[1, 0].set_title(f'Successful Fit\nR²={r_squared[x,y]:.3f}')
-        axes[1, 0].legend()
-    # Sample failed fit
-    fail_idx = np.where(quality == 0)
-    if len(fail_idx[0]) > 0:
-        x, y = fail_idx[0][0], fail_idx[1][0]
-        axes[1, 1].plot(time, concentration[x, y, slice_idx, :], 'ko', label='Data')
-        axes[1, 1].set_title(f'Failed Fit\nR²={r_squared[x,y]:.3f}')
-        axes[1, 1].legend()
-    # Failure reasons
-    axes[1, 2].axis('off')
-    n_total = quality.size
-    n_valid = (quality > 0).sum()
-    n_low_r2 = (r_squared < 0.5).sum() - (quality == 0).sum()
-    text = f"""Fitting Summary:
-    Total voxels: {n_total}
-    Valid fits: {n_valid} ({100*n_valid/n_total:.1f}%)
-    Low R² (<0.5): {n_low_r2}
-    """
-    axes[1, 2].text(0.1, 0.5, text, fontsize=12, family='monospace')
-    plt.tight_layout()
-    return fig
-
-fig = visualize_fitting_failures(result, concentration, time, aif)
-plt.savefig('fitting_diagnostics.png', dpi=150)
+fig, (ax_map, ax_hist) = plt.subplots(1, 2, figsize=(10, 4))
+image = ax_map.imshow(result.r_squared_map[:, :, slice_idx], cmap="viridis", vmin=0, vmax=1)
+fig.colorbar(image, ax=ax_map, label="R²")
+ax_hist.hist(result.r_squared_map[fitted & np.isfinite(result.r_squared_map)], bins=50)
+ax_hist.axvline(0.5, color="r", linestyle="--", label="Threshold")
+ax_hist.set_xlabel("R²")
+ax_hist.legend()
+fig.savefig("fitting_diagnostics.png", dpi=150)
 ```
 
-## Retry Strategies
+For more figure layouts, see [How to Visualize Parameter Maps](visualize-parameter-maps.md).
 
-### Progressive Simplification
+## Fit the Failed Voxels with a Second Model
 
-Start with a complex model and fall back to a simpler one for failed voxels:
+Fit all voxels with one model. Then fit the failed voxels again with a second model, and put the two results in one map.
+This function returns the merged Ktrans map and the map of the voxels that have the result of the second model:
 
 ```python
-# Start with complex model, fall back to simpler
-def fit_with_fallback(concentration, aif, time, mask):
-    # Try Extended Tofts first
-    result = osipy.fit_model("extended_tofts", concentration, aif, time, mask=mask)
-    # Find failed voxels
-    failed = (result.quality_mask == 0) & mask
-    if failed.sum() > 0:
-        print(f"Retrying {failed.sum()} voxels with Standard Tofts")
-        # Retry with simpler model
-        result_simple = osipy.fit_model("tofts", concentration, aif, time,
-                                        mask=failed)
-        # Merge results
-        # Note: Merging DCEFitResult objects requires manual attribute updates.
-        # This is a simplified example—in practice, you would need to update
-        # result.parameter_maps, result.quality_mask, and result.r_squared_map.
-    return result
+def fit_with_fallback(concentration, aif, time, mask, first, second, r2_min=0.5):
+    """Fit `first`, then fit the voxels with R² < r2_min again with `second`."""
+    result_first = osipy.fit_model(first, concentration, aif, time, mask=mask)
+    r_squared = result_first.r_squared_map
+    failed = mask & (~np.isfinite(r_squared) | (r_squared < r2_min))
+    ktrans = result_first.parameter_maps["Ktrans"].values.copy()
+    if failed.any():
+        result_second = osipy.fit_model(second, concentration, aif, time, mask=failed)
+        ktrans[failed] = result_second.parameter_maps["Ktrans"].values[failed]
+    return ktrans, failed
 
-result = fit_with_fallback(concentration, aif, time, mask)
+
+ktrans, from_second = fit_with_fallback(concentration, aif, time, mask, "tofts", "extended_tofts")
+print(f"Voxels with the result of the second model: {from_second.sum()}")
+# For the example data only: `truth_ktrans` is its true Ktrans map.
+assert np.allclose(ktrans[from_second], truth_ktrans[from_second], atol=1e-3)
 ```
 
-### Different Bounds Overrides
+For the example data, 44 voxels get the Extended Tofts result, and their Ktrans agrees with the true Ktrans.
+The example goes from Standard Tofts to Extended Tofts because the example data needs the vp term. For noisy data, the usual direction is from a complex model to a simpler one.
+Merge only the parameters that the two models share. For example, a voxel with a Standard Tofts result has no vp.
 
-Try multiple bound configurations and keep the best result:
+## Find a Failed Run in the CLI Log
 
-```python
-# Multiple bound configurations
-def fit_with_multiple_bounds(concentration, aif, time):
-    best_result = None
-    best_r2 = -np.inf
-    # Try different bounds_override configurations
-    bounds_configs = [
-        # Default-like tight bounds
-        {'Ktrans': (0.0001, 1.0), 've': (0.01, 0.99), 'vp': (0.001, 0.1)},
-        # Wider bounds for high-permeability tissue
-        {'Ktrans': (0.0001, 2.0), 've': (0.01, 0.99), 'vp': (0.001, 0.5)},
-        # Narrow bounds for low-permeability tissue
-        {'Ktrans': (0.0001, 0.1), 've': (0.1, 0.8), 'vp': (0.001, 0.05)},
-    ]
-    for bounds in bounds_configs:
-        result = osipy.fit_model("extended_tofts", concentration, aif, time,
-                                bounds_override=bounds)
-        mean_r2 = result.r_squared_map[result.quality_mask > 0].mean()
-        if mean_r2 > best_r2:
-            best_r2 = mean_r2
-            best_result = result
-    return best_result
-```
-
-## Prevention Tips
-
-1. **Check data quality first**: SNR, motion artifacts, baseline
-2. **Verify timing**: Time units, bolus arrival, AIF alignment
-3. **Start simple**: Fit Standard Tofts before Extended
-4. **Use masks**: Exclude non-tissue voxels
-5. **Monitor progress**: Check R² during development
+Read the log lines `Quality:` and `Parameter statistics`, which the CLI prints without the `-v` option (see [Read the Output](run-pipeline-cli.md#read-the-output)).
+A parameter that has `std=0` and `min` equal to `max` is at a bound in each voxel: the fits failed.
+Usual config errors are a wrong population AIF model (`aif.model`), a wrong `tr` or `flip_angles`, and no `mask`.
+For the config of a correct run, see [How to Run a Pipeline from YAML](run-pipeline-cli.md).
 
 ## See Also
 

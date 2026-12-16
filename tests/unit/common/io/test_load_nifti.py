@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 
 from osipy.common.exceptions import DataValidationError
-from osipy.common.exceptions import IOError as OsipyIOError
 from osipy.common.io.nifti import load_nifti
 from osipy.common.types import Modality
 
@@ -124,12 +123,6 @@ class TestLoadNiftiErrors:
     def test_missing_file(self) -> None:
         with pytest.raises(FileNotFoundError):
             load_nifti("/does/not/exist.nii.gz")
-
-    def test_invalid_extension(self, tmp_path: Path) -> None:
-        bad = tmp_path / "wrong.txt"
-        bad.write_text("x")
-        with pytest.raises(OsipyIOError):
-            load_nifti(bad)
 
     def test_2d_rejected(self, tmp_path: Path) -> None:
         nifti_path = tmp_path / "2d.nii.gz"

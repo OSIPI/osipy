@@ -8,39 +8,37 @@ YAML files, and ``dump_defaults()`` for generating commented templates.
 from __future__ import annotations
 
 import logging
+import math
 import typing
+from collections.abc import Callable
+from enum import Enum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal, override
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from osipy.asl.config import (
-    DIFFERENCE_CONFIGS,
-    M0_CONFIGS,
-    QUANT_DISCRIMINATOR,
-    QUANTIFICATION_CONFIGS,
-    PairwiseDifferenceConfig,
-    SingleM0Config,
-    SinglePLDConfig,
+from osipy.asl import DIFFERENCE_METHODS, M0_CALIBRATIONS, QUANTIFICATION_METHODS
+from osipy.cli import runner
+from osipy.common.aif import AIF_SOURCES
+from osipy.common.checks import check_in_validator, check_lower_upper
+from osipy.common.config import METHOD_KEY, MethodConfig
+from osipy.common.fitting import FITTERS
+from osipy.common.registry_choice import registry_choice_of
+from osipy.common.types import (
+    ASLAcquisitionParams,
+    DCEAcquisitionParams,
+    DSCAcquisitionParams,
+    LabelingType,
 )
-from osipy.common.config import method_union
-from osipy.dce.config import (
-    CONCENTRATION_CONFIGS,
-    DCE_MODEL_CONFIGS,
-    POPULATION_AIF_CONFIGS,
-    T1_METHOD_CONFIGS,
-    ExtendedToftsConfig,
-    SPGRConcentrationConfig,
-    VFAConfig,
-)
-from osipy.dsc.deconvolution.config import DECONVOLVER_CONFIGS, OSVDConfig
-from osipy.ivim.config import (
-    IVIM_FITTING_CONFIGS,
-    IVIM_MODEL_CONFIGS,
-    MODEL_DISCRIMINATOR,
-    BiexponentialModelConfig,
-    SegmentedFittingConfig,
+from osipy.dce import CONCENTRATION_MODELS, DCE_MODELS, T1_METHODS
+from osipy.dsc import DECONVOLUTION_METHODS, LEAKAGE_METHODS
+from osipy.ivim import IVIM_FITTING_METHODS, IVIM_MODELS
+from osipy.pipeline import (
+    ASLPipelineConfig,
+    DCEPipelineConfig,
+    DSCPipelineConfig,
+    IVIMPipelineConfig,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,7 +52,19 @@ logger = logging.getLogger(__name__)
 class DataConfig(BaseModel):
     """Data loading configuration."""
 
-    format: Literal["auto", "nifti", "dicom", "bids"] = Field(default="auto")
+    model_config = {"extra": "forbid"}
+
+    format: Literal["auto", "nifti", "dicom", "bids"] = Field(
+        default="auto",
+        description="format of the input data (auto: detected from the data path)",
+    )
+    content: Literal["signal", "concentration"] = Field(
+        default="signal",
+        description=(
+            "what a DCE NIfTI file holds (signal: the run needs a T1 value; "
+            "concentration in mM: the run does no conversion)"
+        ),
+    )
     mask: str | None = Field(
         default=None,
         description="tissue mask, relative to data_path or absolute",
@@ -67,7 +77,7 @@ class DataConfig(BaseModel):
     )
     aif_file: str | None = Field(
         default=None,
-        description="custom AIF (requires aif_source: manual)",
+        description="custom AIF, 1-D .npy or text file in mM (for aif method: provided)",
         examples=["aif.txt"],
     )
     m0_data: str | None = Field(
@@ -77,7 +87,7 @@ class DataConfig(BaseModel):
     )
     b_values: list[float] | None = Field(
         default=None,
-        description="s/mm^2 (auto-detected from DICOM/BIDS)",
+        description="s/mm^2 (if omitted: read from the JSON sidecar keys bValues or DiffusionBValue)",
         examples=[[0, 10, 20, 50, 100, 200, 400, 800]],
     )
     b_values_file: str | None = Field(
@@ -100,11 +110,18 @@ class DataConfig(BaseModel):
 class OutputConfig(BaseModel):
     """Output configuration."""
 
-    format: Literal["nifti"] = Field(default="nifti")
+    model_config = {"extra": "forbid"}
+
+    format: Literal["nifti"] = Field(
+        default="nifti",
+        description="format of the output maps (NIfTI, .nii.gz)",
+    )
 
 
 class BackendConfig(BaseModel):
     """GPU/CPU backend configuration."""
+
+    model_config = {"extra": "forbid"}
 
     force_cpu: bool = Field(
         default=False,
@@ -115,23 +132,91 @@ class BackendConfig(BaseModel):
 class LoggingConfig(BaseModel):
     """Logging configuration."""
 
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(default="INFO")
+    model_config = {"extra": "forbid"}
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
+        default="INFO",
+        description="log level (--verbose selects DEBUG)",
+    )
+
+
+class _PipelineYAML(BaseModel):
+    """Base of the ``pipeline`` block of a modality. Unknown keys are rejected.
+
+    The cross-field rules of a modality are in its pipeline config. The
+    validator builds that config, thus a config that the pipeline rejects
+    fails when it is loaded.
+    """
+
+    model_config = {"extra": "forbid"}
+    #: Text of the modality in the wizard menu.
+    description: ClassVar[str]
+    #: Runner of the modality: ``run(config, data_path, output_dir)``.
+    run: ClassVar[Callable[[PipelineConfig, Path, Path], None]]
+
+    def to_pipeline_config(self) -> Any:
+        """Return the pipeline config of this block."""
+        raise NotImplementedError
+
+    @model_validator(mode="after")
+    def validate_pipeline_config(self) -> _PipelineYAML:
+        """Validate the block with the rules of the pipeline config."""
+        check_in_validator(self.to_pipeline_config)
+        return self
 
 
 # ---------------------------------------------------------------------------
-# Fitting configuration models
+# DCE modality
 # ---------------------------------------------------------------------------
 
 
-class DCEFittingConfig(BaseModel):
-    """DCE model fitting configuration from YAML."""
+class DCEAcquisitionYAML(BaseModel):
+    """DCE acquisition parameters from YAML.
 
-    fitter: Literal["lm", "bayesian"] = Field(default="lm")
-    max_iterations: int = Field(default=100)
-    tolerance: float = Field(default=1e-6)
-    r2_threshold: float = Field(
-        default=0.5,
-        description="minimum R^2 for a voxel fit to be considered valid",
+    These values describe how the data were acquired. The keys are fields of
+    ``osipy.common.types.DCEAcquisitionParams``. Unknown keys are rejected.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    baseline_frames: int = Field(
+        default=5,
+        description="number of pre-contrast frames (their mean is the baseline signal)",
+    )
+    relaxivity: float = Field(
+        default=4.5,
+        description="mM^-1 s^-1, contrast agent r1 relaxivity",
+    )
+    # Overrides: auto-detected from DICOM when available.
+    tr: float | None = Field(
+        default=None,
+        description="ms, repetition time of the dynamic acquisition",
+        examples=[5.0],
+    )
+    flip_angles: list[float] | None = Field(
+        default=None,
+        description="degrees, VFA flip angles for T1 mapping",
+        examples=[[2, 5, 10, 15]],
+    )
+    t1_assumed: float | None = Field(
+        default=None,
+        description="ms, assumed T1 when no T1 map data exists",
+        examples=[1400.0],
+    )
+
+
+class DCEFittingYAML(BaseModel):
+    """DCE model fitting settings from YAML.
+
+    ``fitter`` selects the fitter and its options. The other keys are fit
+    options that are not a selection. Unknown keys are rejected.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    fitter: MethodConfig = FITTERS.choice(
+        default="lm",
+        description="fitter + parameters",
     )
     fit_delay: bool = Field(
         default=False,
@@ -172,82 +257,63 @@ class DCEFittingConfig(BaseModel):
         if v is None:
             return v
         for name, pair in v.items():
-            if len(pair) != 2:
-                msg = f"Bounds for '{name}' must be [lower, upper], got {pair}"
-                raise ValueError(msg)
-            if pair[0] > pair[1]:
-                msg = f"Lower bound > upper bound for '{name}': {pair}"
-                raise ValueError(msg)
+            check_in_validator(check_lower_upper, name, pair, finite=False)
         return v
 
 
-# ---------------------------------------------------------------------------
-# DCE modality
-# ---------------------------------------------------------------------------
+class DCEPipelineYAML(_PipelineYAML):
+    """DCE pipeline settings from YAML.
 
+    ``acquisition`` holds the values that the acquisition fixes. The other
+    blocks select a method and its options. Unknown keys are rejected.
+    """
 
-class DCEAcquisitionYAML(BaseModel):
-    """DCE acquisition parameters from YAML."""
+    description = "DCE-MRI  - Dynamic Contrast-Enhanced (pharmacokinetic modeling)"
+    run = staticmethod(runner._run_dce)
 
-    baseline_frames: int = Field(default=5)
-    relaxivity: float = Field(
-        default=4.5,
-        description="mM^-1 s^-1, contrast agent r1 relaxivity",
-    )
-    # Overrides: auto-detected from DICOM when available.
-    tr: float | None = Field(
-        default=None,
-        description="ms, repetition time of the dynamic acquisition",
-        examples=[5.0],
-    )
-    flip_angles: list[float] | None = Field(
-        default=None,
-        description="degrees, VFA flip angles for T1 mapping",
-        examples=[[2, 5, 10, 15]],
-    )
-    t1_assumed: float | None = Field(
-        default=None,
-        description="ms, assumed T1 when no T1 map data exists",
-        examples=[1400.0],
-    )
-
-
-# Discriminated unions of DCE selection-point configs, generated from the
-# registries: selecting a method/name pulls in exactly that option's params.
-_DCEModelConfig = method_union(DCE_MODEL_CONFIGS)
-_T1MethodConfig = method_union(T1_METHOD_CONFIGS)
-_ConcentrationConfig = method_union(CONCENTRATION_CONFIGS)
-_PopulationAIFConfig = method_union(POPULATION_AIF_CONFIGS, discriminator="name")
-
-
-def _default_population_aif() -> Any:
-    """Default population AIF config (Parker), from the registry."""
-    return POPULATION_AIF_CONFIGS["parker"]()
-
-
-class DCEPipelineYAML(BaseModel):
-    """DCE pipeline settings from YAML."""
-
-    model: _DCEModelConfig = Field(
-        default_factory=ExtendedToftsConfig,
-        description="pharmacokinetic model + parameters",
-    )
-    t1_mapping_method: _T1MethodConfig = Field(
-        default_factory=VFAConfig,
+    acquisition: DCEAcquisitionYAML = DCEAcquisitionYAML()
+    t1_mapping: MethodConfig = T1_METHODS.choice(
+        default="vfa",
         description="T1 mapping method + parameters",
     )
-    concentration: _ConcentrationConfig = Field(
-        default_factory=SPGRConcentrationConfig,
+    concentration: MethodConfig = CONCENTRATION_MODELS.choice(
+        default="spgr",
         description="signal-to-concentration model",
     )
-    aif_source: Literal["population", "detect", "manual"] = Field(default="population")
-    population_aif: _PopulationAIFConfig = Field(
-        default_factory=_default_population_aif,
-        description="population AIF model; used when aif_source: population",
+    aif: MethodConfig = AIF_SOURCES.choice(
+        default="population",
+        description="AIF source + parameters",
     )
-    save_intermediate: bool = Field(default=False)
-    acquisition: DCEAcquisitionYAML = DCEAcquisitionYAML()
-    fitting: DCEFittingConfig = DCEFittingConfig()
+    model: MethodConfig = DCE_MODELS.choice(
+        default="extended_tofts",
+        description="pharmacokinetic model",
+    )
+    fitting: DCEFittingYAML = DCEFittingYAML()
+
+    def to_pipeline_config(
+        self,
+        acquisition_params: DCEAcquisitionParams | None = None,
+        t1_mapping: MethodConfig | None = None,
+    ) -> DCEPipelineConfig:
+        """Return the ``DCEPipelineConfig`` of this block.
+
+        ``acquisition_params`` comes from the data and this block.
+        ``t1_mapping`` replaces the T1 mapping selection of this block.
+        """
+        bounds = self.fitting.bounds
+        return DCEPipelineConfig(
+            acquisition_params=acquisition_params,
+            t1_mapping=self.t1_mapping if t1_mapping is None else t1_mapping,
+            concentration=self.concentration,
+            aif=self.aif,
+            model=self.model,
+            fitter=self.fitting.fitter,
+            fit_delay=self.fitting.fit_delay,
+            bounds_override={k: (v[0], v[1]) for k, v in bounds.items()}
+            if bounds
+            else None,
+            initial_guess=self.fitting.initial_guess,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -255,26 +321,55 @@ class DCEPipelineYAML(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-# Discriminated union of DSC deconvolution method configs, generated from the
-# registry: selecting ``method`` pulls in that method's parameters.
-_DeconvolverConfig = method_union(DECONVOLVER_CONFIGS)
+class DSCAcquisitionYAML(BaseModel):
+    """DSC acquisition parameters from YAML.
 
+    These values describe how the data were acquired. The keys are fields of
+    ``osipy.common.types.DSCAcquisitionParams``. Unknown keys are rejected.
+    """
 
-class DSCPipelineYAML(BaseModel):
-    """DSC pipeline settings from YAML."""
+    model_config = {"extra": "forbid"}
 
-    te: float = Field(default=30.0, description="ms, echo time")
+    te: float = Field(default=30.0, gt=0.0, description="ms, echo time")
     baseline_frames: int = Field(
-        default=10, description="number of pre-bolus frames for baseline"
+        default=10, ge=1, description="number of pre-bolus frames for baseline"
     )
-    hematocrit_ratio: float = Field(
-        default=0.73, description="large-to-small vessel hematocrit ratio"
+
+
+class DSCPipelineYAML(_PipelineYAML):
+    """DSC pipeline settings from YAML.
+
+    ``acquisition`` holds the values that the acquisition fixes. The blocks
+    ``leakage`` and ``deconvolution`` select a method and its options. Unknown
+    keys are rejected.
+    """
+
+    description = (
+        "DSC-MRI  - Dynamic Susceptibility Contrast (deconvolution-based perfusion)"
     )
-    apply_leakage_correction: bool = Field(default=True)
-    deconvolution: _DeconvolverConfig = Field(
-        default_factory=OSVDConfig,
+    run = staticmethod(runner._run_dsc)
+
+    acquisition: DSCAcquisitionYAML = DSCAcquisitionYAML()
+    leakage: MethodConfig = LEAKAGE_METHODS.choice(
+        default="bsw",
+        description="leakage correction method + parameters (none = no correction)",
+    )
+    deconvolution: MethodConfig = DECONVOLUTION_METHODS.choice(
+        default="oSVD",
         description="deconvolution method + parameters",
     )
+    hematocrit_ratio: float = Field(
+        default=0.73, gt=0.0, description="large-to-small vessel hematocrit ratio"
+    )
+
+    @override
+    def to_pipeline_config(self) -> DSCPipelineConfig:
+        return DSCPipelineConfig(
+            acquisition_params=DSCAcquisitionParams(**self.acquisition.model_dump()),
+            leakage=self.leakage,
+            deconvolution=self.deconvolution,
+            hematocrit_ratio=self.hematocrit_ratio,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -282,48 +377,92 @@ class DSCPipelineYAML(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-# Discriminated unions of ASL selection-point configs, generated from the
-# registries: selecting a method/mode pulls in exactly that option's params.
-_M0Config = method_union(M0_CONFIGS)
-_DifferenceConfig = method_union(DIFFERENCE_CONFIGS)
-_QuantificationConfig = method_union(
-    QUANTIFICATION_CONFIGS, discriminator=QUANT_DISCRIMINATOR
-)
+class ASLAcquisitionYAML(BaseModel):
+    """ASL acquisition parameters from YAML.
 
+    These values describe how the data were acquired. The keys are fields of
+    ``osipy.common.types.ASLAcquisitionParams``. Unknown keys are rejected.
+    ``labeling_type`` holds the value of the ``LabelingType`` member (for
+    example ``"pcasl"``).
+    """
 
-class ASLPipelineYAML(BaseModel):
-    """ASL pipeline settings from YAML."""
+    model_config = {"extra": "forbid", "use_enum_values": True}
 
-    labeling_scheme: Literal["pcasl", "pasl", "casl"] = Field(default="pcasl")
-    pld: float = Field(default=1800.0, description="ms, post-labeling delay")
-    label_duration: float = Field(default=1800.0, description="ms, labeling duration")
-    t1_blood: float = Field(
-        default=1650.0, description="ms, longitudinal relaxation time of blood"
+    labeling_type: LabelingType = Field(
+        default=LabelingType.PCASL,
+        validate_default=True,
+        description="ASL labeling type",
     )
-    t1_tissue: float = Field(
-        default=1330.0, description="ms, longitudinal relaxation time of tissue"
+    pld: float | list[float] = Field(
+        default=1800.0,
+        description=(
+            "ms, post-labeling delay: one value, or for multi_pld a list "
+            "with one value per label-control pair"
+        ),
     )
-    labeling_efficiency: float = Field(
-        default=0.85, description="labeling efficiency (0 to 1)"
+    labeling_duration: float = Field(
+        default=1800.0, gt=0.0, description="ms, labeling duration (pCASL, CASL)"
     )
-    partition_coefficient: float = Field(
-        default=0.9, description="blood-brain partition coefficient (mL/g)"
-    )
-    m0: _M0Config = Field(
-        default_factory=SingleM0Config,
-        description="M0 calibration method + parameters",
-    )
-    difference: _DifferenceConfig = Field(
-        default_factory=PairwiseDifferenceConfig,
-        description="label-control subtraction method",
-    )
-    quantification: _QuantificationConfig = Field(
-        default_factory=SinglePLDConfig,
-        description="CBF quantification mode (multi_pld adds plds + ATT estimation)",
+    bolus_duration: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="ms, bolus duration TI1 (pulsed labeling); 700 ms if omitted",
+        examples=[700.0],
     )
     label_control_order: Literal["label_first", "control_first"] = Field(
-        default="label_first"
+        default="label_first",
+        description="order of the volumes in the interleaved ASL data",
     )
+
+    @field_validator("pld")
+    @classmethod
+    def validate_pld(cls, v: float | list[float]) -> float | list[float]:
+        """Validate that each PLD is finite and above 0, and a list is not empty."""
+        values = v if isinstance(v, list) else [v]
+        if not values:
+            msg = "pld must be one value or a list with one or more values"
+            raise ValueError(msg)
+        for value in values:
+            if not math.isfinite(value) or value <= 0:
+                msg = f"pld values must be finite and above 0, got {value}"
+                raise ValueError(msg)
+        return v
+
+
+class ASLPipelineYAML(_PipelineYAML):
+    """ASL pipeline settings from YAML.
+
+    ``acquisition`` holds the values that the acquisition fixes. The other
+    blocks select a method and its options. Unknown keys are rejected.
+    """
+
+    description = (
+        "ASL      - Arterial Spin Labeling (CBF quantification, no contrast agent)"
+    )
+    run = staticmethod(runner._run_asl)
+
+    acquisition: ASLAcquisitionYAML = ASLAcquisitionYAML()
+    m0: MethodConfig = M0_CALIBRATIONS.choice(
+        default="single",
+        description="M0 calibration method + parameters",
+    )
+    difference: MethodConfig = DIFFERENCE_METHODS.choice(
+        default="pairwise",
+        description="label-control subtraction method",
+    )
+    quantification: MethodConfig = QUANTIFICATION_METHODS.choice(
+        default="single_pld",
+        description="CBF quantification method + assumed constants",
+    )
+
+    @override
+    def to_pipeline_config(self) -> ASLPipelineConfig:
+        return ASLPipelineConfig(
+            acquisition_params=ASLAcquisitionParams(**self.acquisition.model_dump()),
+            m0=self.m0,
+            difference=self.difference,
+            quantification=self.quantification,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -331,33 +470,44 @@ class ASLPipelineYAML(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-# Discriminated unions of IVIM selection-point configs, generated from the
-# registries: selecting a method/model pulls in exactly that option's params.
-_IVIMFittingConfig = method_union(IVIM_FITTING_CONFIGS)
-_IVIMModelConfig = method_union(IVIM_MODEL_CONFIGS, discriminator=MODEL_DISCRIMINATOR)
+class IVIMPipelineYAML(_PipelineYAML):
+    """IVIM pipeline settings from YAML.
 
+    The blocks ``model`` and ``fitting`` select a method and its options. The
+    b-values come from the data (see ``data.b_values``). Unknown keys are
+    rejected.
+    """
 
-class IVIMPipelineYAML(BaseModel):
-    """IVIM pipeline settings from YAML."""
+    description = "IVIM     - Intravoxel Incoherent Motion (bi-exponential DWI fitting)"
+    run = staticmethod(runner._run_ivim)
 
-    fitting: _IVIMFittingConfig = Field(
-        default_factory=SegmentedFittingConfig,
-        description="fitting strategy + parameters",
+    model: MethodConfig = IVIM_MODELS.choice(
+        default="biexponential",
+        description="IVIM signal model + parameters",
     )
-    model: _IVIMModelConfig = Field(
-        default_factory=BiexponentialModelConfig,
-        description="IVIM signal model",
+    fitting: MethodConfig = IVIM_FITTING_METHODS.choice(
+        default="segmented",
+        description="fitting method + parameters",
     )
     normalize_signal: bool = Field(
         default=True, description="normalize to S(b=0) before fitting"
     )
+
+    @override
+    def to_pipeline_config(self) -> IVIMPipelineConfig:
+        return IVIMPipelineConfig(
+            model=self.model,
+            fitting=self.fitting,
+            normalize_signal=self.normalize_signal,
+        )
 
 
 # ---------------------------------------------------------------------------
 # Top-level configuration
 # ---------------------------------------------------------------------------
 
-_MODALITY_PIPELINE_MODELS: dict[str, type[BaseModel]] = {
+
+_MODALITY_PIPELINE_MODELS: dict[str, type[_PipelineYAML]] = {
     "dce": DCEPipelineYAML,
     "dsc": DSCPipelineYAML,
     "asl": ASLPipelineYAML,
@@ -367,6 +517,8 @@ _MODALITY_PIPELINE_MODELS: dict[str, type[BaseModel]] = {
 
 class PipelineConfig(BaseModel):
     """Top-level pipeline configuration from YAML."""
+
+    model_config = {"extra": "forbid"}
 
     modality: str
     pipeline: dict[str, Any] = {}
@@ -385,12 +537,12 @@ class PipelineConfig(BaseModel):
             raise ValueError(msg)
         return v
 
-    def get_modality_config(self) -> BaseModel:
+    def get_modality_config(self) -> _PipelineYAML:
         """Get validated modality-specific pipeline config.
 
         Returns
         -------
-        BaseModel
+        _PipelineYAML
             Validated modality-specific pipeline configuration.
         """
         model_cls = _MODALITY_PIPELINE_MODELS[self.modality]
@@ -456,54 +608,54 @@ def load_config(path: str | Path) -> PipelineConfig:
 
 
 # ---------------------------------------------------------------------------
-# dump_defaults — generate commented templates from pydantic model metadata
+# dump_defaults: generate commented templates from pydantic model metadata
 # ---------------------------------------------------------------------------
 
 
+#: Strings that YAML reads as a boolean or as null when they are not quoted.
+_YAML_RESERVED_WORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off"})
+
+
 def _yaml_scalar(value: Any) -> str:
-    """Render a Python scalar as a YAML-compatible inline string."""
+    """Render a Python scalar as a YAML-compatible inline string.
+
+    ``dump_defaults`` and the wizard use this function.
+    """
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, Enum):
+        return _yaml_scalar(value.value)
     if isinstance(value, str):
-        # Quote strings that could be ambiguous YAML (e.g. "01").
-        if value and (value.isdigit() or value.startswith("0")):
+        # Quote strings that could be ambiguous YAML (e.g. "01", "yes").
+        if (
+            not value
+            or value.isdigit()
+            or value.startswith("0")
+            or value.lower() in _YAML_RESERVED_WORDS
+        ):
             return f'"{value}"'
         return value
     if isinstance(value, float):
-        # YAML requires a decimal or exponent marker for floats.
+        # 6 significant digits, unless the value then changes.
         text = f"{value:.6g}"
+        if float(text) != value:
+            text = repr(value)
+        # YAML requires a decimal or exponent marker for floats.
         if "." not in text and "e" not in text and "E" not in text:
             text += ".0"
         return text
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_yaml_scalar(x) for x in value) + "]"
     return str(value)
 
 
-def _discriminator_choices(field: Any) -> tuple[str, list[str]] | None:
-    """For a discriminated-union field, return ``(discriminator, [choices])``.
-
-    Choices are each union member's discriminator-literal value (i.e. the
-    registry keys), so the inline comment is derived from the registry rather
-    than hand-maintained.
-    """
-    disc = getattr(field, "discriminator", None)
-    if not disc:
-        return None
-    choices: list[str] = []
-    for member in typing.get_args(field.annotation):
-        member_fields = getattr(member, "model_fields", None)
-        if member_fields and disc in member_fields:
-            choices.append(str(member_fields[disc].default))
-    if not choices:
-        return None
-    return disc, sorted(choices)
-
-
 def _literal_choices(field: Any) -> list[str] | None:
-    """Return the allowed values of a ``Literal[...]`` field, else ``None``."""
-    if typing.get_origin(field.annotation) is Literal:
-        return [str(a) for a in typing.get_args(field.annotation)]
+    """Return the allowed values of a ``Literal`` or ``Enum`` field, else None."""
+    annotation = field.annotation
+    if typing.get_origin(annotation) is Literal:
+        return [str(a) for a in typing.get_args(annotation)]
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return [str(member.value) for member in annotation]
     return None
 
 
@@ -529,30 +681,19 @@ def _render_model_yaml(
     For each field on ``model``:
 
     * If the value is a nested ``BaseModel``, emit ``name:`` and recurse. For a
-      discriminated-union field, the allowed discriminator values are derived
-      from the union members (the registry keys) and rendered as the inline
-      comment on the discriminator line of the recursed member.
+      field that selects a component, the allowed ``method`` values are
+      the registry names at the time of the call. They are rendered as the
+      inline comment on the ``method`` line of the recursed member.
     * ``Literal[...]`` fields render their allowed values as the comment.
     * If the default value is not ``None``, emit ``name: value  # comment``.
     * If the default is ``None``, emit a commented-out example line using
-      the field's ``examples=[...]`` metadata, or — for complex dict fields —
+      the field's ``examples=[...]`` metadata, or, for complex dict fields,
       use the multi-line block in ``json_schema_extra["yaml_example"]``.
 
-    Parameters
-    ----------
-    model : BaseModel
-        Populated pydantic model (use defaults via ``ModelCls()``).
-    indent : int
-        Number of leading spaces (for nesting).
-    choices_override : dict[str, list[str]] | None
-        Inline-comment choices to apply to specific fields of *model* — used to
-        carry a discriminated union's choices down onto the member's
-        discriminator line.
-
-    Returns
-    -------
-    list[str]
-        YAML lines (without trailing newlines).
+    ``indent`` is the number of leading spaces. ``choices_override`` gives
+    inline-comment choices for specific fields of ``model``: it carries the
+    registry names of a selection down onto the ``method`` line of the
+    selected config. The returned lines have no trailing newlines.
     """
     pad = " " * indent
     overrides = choices_override or {}
@@ -562,12 +703,15 @@ def _render_model_yaml(
         extra = field.json_schema_extra or {}
         value = getattr(model, name)
 
-        # Nested pydantic model: recurse, carrying any union choices onto the
-        # member's discriminator line.
+        # Nested pydantic model: recurse, carrying the registry names of a
+        # selection onto its ``method`` line.
         if isinstance(value, BaseModel):
             lines.append(f"{pad}{name}:")
-            disc = _discriminator_choices(field)
-            sub_override = {disc[0]: disc[1]} if disc else None
+            # The allowed ``method`` values are the registry names at the time
+            # of the call, thus the comment is not hand-maintained.
+            field_choice = registry_choice_of(field)
+            names = field_choice.registry.names() if field_choice else None
+            sub_override = {METHOD_KEY: names} if names else None
             lines.extend(
                 _render_model_yaml(
                     value, indent=indent + 2, choices_override=sub_override
@@ -609,8 +753,8 @@ def dump_defaults(modality: str) -> str:
     """Generate a commented YAML template for the given modality.
 
     The template is generated by introspecting the pydantic models used to
-    validate each section — adding a field to a model (with
-    ``Field(description=..., examples=[...])``) automatically surfaces it
+    validate each section. A field that is added to a model (with
+    ``Field(description=..., examples=[...])``) shows
     in the rendered output with a matching inline comment.
 
     Parameters
@@ -633,20 +777,17 @@ def dump_defaults(modality: str) -> str:
         valid = sorted(_MODALITY_PIPELINE_MODELS.keys())
         msg = f"Unknown modality '{modality}'. Valid: {valid}"
         raise ValueError(msg)
+    return _config_yaml(PipelineConfig(modality=modality))
 
-    pipeline_cls = _MODALITY_PIPELINE_MODELS[modality]
 
-    lines: list[str] = []
-    lines.append(f"modality: {modality}")
-    lines.append("pipeline:")
-    lines.extend(_render_model_yaml(pipeline_cls(), indent=2))
-    lines.append("data:")
-    lines.extend(_render_model_yaml(DataConfig(), indent=2))
-    lines.append("output:")
-    lines.extend(_render_model_yaml(OutputConfig(), indent=2))
-    lines.append("backend:")
-    lines.extend(_render_model_yaml(BackendConfig(), indent=2))
-    lines.append("logging:")
-    lines.extend(_render_model_yaml(LoggingConfig(), indent=2))
+def _config_yaml(config: PipelineConfig) -> str:
+    """Render a config as commented YAML (``dump_defaults`` and the wizard).
 
+    The ``pipeline`` block is validated first.
+    """
+    lines = [f"modality: {config.modality}", "pipeline:"]
+    lines.extend(_render_model_yaml(config.get_modality_config(), indent=2))
+    for name in ("data", "output", "backend", "logging"):
+        lines.append(f"{name}:")
+        lines.extend(_render_model_yaml(getattr(config, name), indent=2))
     return "\n".join(lines) + "\n"

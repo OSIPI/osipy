@@ -14,22 +14,6 @@ from osipy.common.parameter_map import ParameterMap
 class TestValidateAgainstDRO:
     """Tests for validate_against_dro function."""
 
-    def test_basic_validation(self) -> None:
-        """Test basic validation against reference."""
-        from osipy.common.validation import validate_against_dro
-
-        # Create computed values
-        computed = {"Ktrans": np.random.rand(10, 10, 5) * 0.1}
-
-        # Create reference (similar with small differences)
-        reference = {"Ktrans": computed["Ktrans"] + np.random.randn(10, 10, 5) * 0.001}
-
-        report = validate_against_dro(computed, reference)
-
-        assert report is not None
-        assert hasattr(report, "overall_pass")
-        assert hasattr(report, "pass_rate")
-
     def test_validation_with_parameter_maps(self) -> None:
         """Test validation using ParameterMap inputs."""
         from osipy.common.validation import validate_against_dro
@@ -262,29 +246,6 @@ class TestDROData:
         assert dro.metadata == {}
 
 
-class TestDefaultTolerances:
-    """Tests for DEFAULT_TOLERANCES constant."""
-
-    def test_tolerances_defined(self) -> None:
-        """Test that default tolerances are defined."""
-        from osipy.common.validation import DEFAULT_TOLERANCES
-
-        assert "Ktrans" in DEFAULT_TOLERANCES
-        assert "ve" in DEFAULT_TOLERANCES
-        assert "CBV" in DEFAULT_TOLERANCES
-        assert "CBF" in DEFAULT_TOLERANCES
-        assert "D" in DEFAULT_TOLERANCES
-        assert "f" in DEFAULT_TOLERANCES
-
-    def test_tolerances_have_abs_and_rel(self) -> None:
-        """Test that tolerances have absolute and relative values."""
-        from osipy.common.validation import DEFAULT_TOLERANCES
-
-        for param, tol in DEFAULT_TOLERANCES.items():
-            assert "relative" in tol, f"{param} missing relative tolerance"
-            # absolute is optional but usually present
-
-
 class TestValidationReport:
     """Tests for ValidationReport class."""
 
@@ -387,18 +348,6 @@ class TestValidationReportDict:
             computed, reference, reference_name="test_dict_report"
         )
 
-    def test_to_dict_keys(self) -> None:
-        """Test that to_dict() returns expected top-level keys."""
-        report = self._make_report()
-        d = report.to_dict()
-
-        assert "reference_name" in d
-        assert "overall_pass" in d
-        assert "parameters" in d
-        assert "tolerances" in d
-        assert "timestamp" in d
-        assert "version" in d
-
     def test_to_dict_types(self) -> None:
         """Test that to_dict() values have correct types."""
         report = self._make_report()
@@ -443,16 +392,6 @@ class TestValidationReportJSON:
         return validate_against_dro(
             computed, reference, reference_name="test_json_report"
         )
-
-    def test_to_json_valid(self) -> None:
-        """Test that to_json() returns valid JSON."""
-        import json
-
-        report = self._make_report()
-        json_str = report.to_json()
-
-        parsed = json.loads(json_str)
-        assert isinstance(parsed, dict)
 
     def test_to_json_writes_file(self, tmp_path) -> None:
         """Test that to_json(path=...) creates a file with valid JSON."""

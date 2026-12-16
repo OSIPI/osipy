@@ -7,7 +7,9 @@ acquiring missing acquisition parameters from the user.
 
 import logging
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from osipy.common.io.metadata.defaults import (
     PARAM_DESCRIPTIONS,
@@ -15,6 +17,9 @@ from osipy.common.io.metadata.defaults import (
     get_default_value,
 )
 from osipy.common.types import Modality
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +33,17 @@ class ParameterPrompter:
 
     Examples
     --------
+    With ``interactive=False``, the prompter returns the default value:
+
+    >>> from osipy.common.io.metadata import ParameterPrompter
     >>> from osipy.common.types import Modality
-    >>> prompter = ParameterPrompter(Modality.ASL, interactive=True)
-    >>> value = prompter.prompt_for_value("post_labeling_delay")
-    Missing post_labeling_delay (Post-labeling delay in milliseconds)
-    Default: 1800.0
-    Enter value [1800.0]:
+    >>> prompter = ParameterPrompter(Modality.ASL, interactive=False)
+    >>> prompter.prompt_for_value("post_labeling_delay")
+    1800.0
+
+    With ``interactive=True`` in a terminal, the same call shows the
+    description, the valid range and the default of the parameter. It then
+    waits for keyboard input.
     """
 
     def __init__(
@@ -41,7 +51,7 @@ class ParameterPrompter:
         modality: Modality,
         interactive: bool = True,
         use_defaults: bool = True,
-    ):
+    ) -> None:
         """Initialize the prompter.
 
         Parameters
@@ -79,11 +89,10 @@ class ParameterPrompter:
         Any
             User-provided value, default value, or None.
         """
-        # Get default from modality if not provided
-        if default is None and self.use_defaults:
+        # The b-values define the data, thus they have no modality default.
+        if default is None and self.use_defaults and param_name != "b_values":
             default = get_default_value(self.modality, param_name)
 
-        # Non-interactive mode: return default
         if not self.interactive:
             if default is not None:
                 logger.info(f"Using default {param_name}={default}")
@@ -96,13 +105,10 @@ class ParameterPrompter:
             )
             return default
 
-        # Get description
         description = PARAM_DESCRIPTIONS.get(param_name, param_name)
 
-        # Format prompt
         prompt_lines = [f"\nMissing {param_name} ({description})"]
 
-        # Add range info if available
         if param_name in PARAM_RANGES:
             min_val, max_val = PARAM_RANGES[param_name]
             prompt_lines.append(f"Valid range: [{min_val}, {max_val}]")
@@ -122,7 +128,6 @@ class ParameterPrompter:
             if not user_input:
                 return default
 
-            # Parse based on expected type
             return self._parse_value(user_input, expected_type, param_name)
 
         except (EOFError, KeyboardInterrupt):
@@ -130,23 +135,10 @@ class ParameterPrompter:
             return default
 
     def _parse_value(self, value_str: str, expected_type: type, param_name: str) -> Any:
-        """Parse string value to expected type.
+        """Parse a user input string to the expected type.
 
-        Parameters
-        ----------
-        value_str : str
-            String value from user input.
-        expected_type : type
-            Expected type.
-        param_name : str
-            Parameter name (for special handling).
-
-        Returns
-        -------
-        Any
-            Parsed value.
+        Some parameters get special handling by ``param_name``.
         """
-        # Special handling for certain parameters
         if param_name == "labeling_type":
             return self._parse_labeling_type(value_str)
         elif param_name == "b_values":
@@ -154,7 +146,6 @@ class ParameterPrompter:
         elif param_name == "background_suppression":
             return self._parse_bool(value_str)
 
-        # Standard type conversion
         try:
             if expected_type is float:
                 return float(value_str)
@@ -169,18 +160,7 @@ class ParameterPrompter:
             return None
 
     def _parse_labeling_type(self, value_str: str) -> str:
-        """Parse ASL labeling type string.
-
-        Parameters
-        ----------
-        value_str : str
-            User input string.
-
-        Returns
-        -------
-        str
-            Normalized labeling type.
-        """
+        """Normalize an ASL labeling type string from user input."""
         value_upper = value_str.upper().strip()
 
         # Map common variants
@@ -197,21 +177,11 @@ class ParameterPrompter:
         else:
             return value_str.upper()
 
-    def _parse_b_values(self, value_str: str) -> list[float]:
-        """Parse b-values from comma-separated string.
+    def _parse_b_values(self, value_str: str) -> "NDArray[np.float64] | None":
+        """Parse b-values from a comma-separated string.
 
-        Parameters
-        ----------
-        value_str : str
-            Comma-separated b-values.
-
-        Returns
-        -------
-        list[float]
-            List of b-values.
+        Returns the sorted b-values, or None if a value is not a number.
         """
-        import numpy as np
-
         # Handle various separators
         value_str = value_str.replace(";", ",").replace(" ", ",")
         parts = [p.strip() for p in value_str.split(",") if p.strip()]
@@ -224,18 +194,7 @@ class ParameterPrompter:
             return None
 
     def _parse_bool(self, value_str: str) -> bool:
-        """Parse boolean from string.
-
-        Parameters
-        ----------
-        value_str : str
-            User input.
-
-        Returns
-        -------
-        bool
-            Parsed boolean.
-        """
+        """Parse boolean from a user input string."""
         return value_str.lower() in ["true", "yes", "y", "1", "on"]
 
     def prompt_for_missing(
@@ -268,19 +227,7 @@ class ParameterPrompter:
         return updated
 
     def _get_expected_type(self, param_name: str) -> type:
-        """Get expected type for a parameter.
-
-        Parameters
-        ----------
-        param_name : str
-            Parameter name.
-
-        Returns
-        -------
-        type
-            Expected type.
-        """
-        # Map parameters to types
+        """Get expected type for a parameter."""
         type_map = {
             "tr": float,
             "te": float,

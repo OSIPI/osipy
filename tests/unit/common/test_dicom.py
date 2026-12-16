@@ -1,8 +1,7 @@
 """Unit tests for osipy.common.io.dicom module.
 
 Covers:
-- Pixel-scaling helpers (``_apply_pixel_scaling``) for standard + Philips paths.
-- SeriesDescription time-extraction (``_extract_time_from_series_description``).
+- Pixel-scaling helpers (``apply_pixel_scaling``) for standard + Philips paths.
 - End-to-end discovery + load against real vendor DICOM data
   (skipped when ``data/test_dicom/`` is absent).
 """
@@ -101,19 +100,19 @@ class TestApplyPixelScaling:
     """Unit tests for the DICOM pixel-scaling helper."""
 
     def test_no_scaling_tags_returns_float64_passthrough(self) -> None:
-        from osipy.common.io.dicom import _apply_pixel_scaling
+        from osipy.common.io.dicom import apply_pixel_scaling
 
         dcm = _StubDataset(attrs={"Manufacturer": "GE MEDICAL SYSTEMS"})
         raw = np.array([[10, 20], [30, 40]], dtype=np.int16)
 
-        out = _apply_pixel_scaling(dcm, raw)
+        out = apply_pixel_scaling(dcm, raw)
 
         assert out.dtype == np.float64
         np.testing.assert_array_equal(out, raw.astype(np.float64))
 
     def test_standard_rescale_applied(self) -> None:
         """Non-Philips scanner uses standard rescale slope/intercept."""
-        from osipy.common.io.dicom import _apply_pixel_scaling
+        from osipy.common.io.dicom import apply_pixel_scaling
 
         dcm = _StubDataset(
             attrs={
@@ -124,13 +123,13 @@ class TestApplyPixelScaling:
         )
         raw = np.array([10, 20, 30], dtype=np.int16)
 
-        out = _apply_pixel_scaling(dcm, raw)
+        out = apply_pixel_scaling(dcm, raw)
 
         np.testing.assert_array_almost_equal(out, [25.0, 45.0, 65.0])
 
     def test_philips_private_scale_supersedes_standard_rescale(self) -> None:
         """Philips scanners apply (SV - SI) / SS from private tags."""
-        from osipy.common.io.dicom import _apply_pixel_scaling
+        from osipy.common.io.dicom import apply_pixel_scaling
 
         # Standard rescale is deliberately different so we can prove it
         # was ignored in favor of the Philips private transformation.
@@ -144,14 +143,14 @@ class TestApplyPixelScaling:
         )
         raw = np.array([16, 40], dtype=np.int16)
 
-        out = _apply_pixel_scaling(dcm, raw)
+        out = apply_pixel_scaling(dcm, raw)
 
         # (16 - 8) / 4 = 2.0, (40 - 8) / 4 = 8.0
         np.testing.assert_array_almost_equal(out, [2.0, 8.0])
 
     def test_philips_zero_scale_slope_falls_back_to_standard(self) -> None:
         """A zero ScaleSlope is invalid; fall back to standard rescale."""
-        from osipy.common.io.dicom import _apply_pixel_scaling
+        from osipy.common.io.dicom import apply_pixel_scaling
 
         dcm = _StubDataset(
             attrs={
@@ -163,13 +162,13 @@ class TestApplyPixelScaling:
         )
         raw = np.array([7, 14], dtype=np.int16)
 
-        out = _apply_pixel_scaling(dcm, raw)
+        out = apply_pixel_scaling(dcm, raw)
 
         np.testing.assert_array_almost_equal(out, [7.0, 14.0])
 
     def test_philips_missing_private_tags_uses_standard_rescale(self) -> None:
         """Philips scan without private scale tags falls back cleanly."""
-        from osipy.common.io.dicom import _apply_pixel_scaling
+        from osipy.common.io.dicom import apply_pixel_scaling
 
         dcm = _StubDataset(
             attrs={
@@ -180,6 +179,6 @@ class TestApplyPixelScaling:
         )
         raw = np.array([0, 2, 4], dtype=np.int16)
 
-        out = _apply_pixel_scaling(dcm, raw)
+        out = apply_pixel_scaling(dcm, raw)
 
         np.testing.assert_array_almost_equal(out, [1.0, 7.0, 13.0])

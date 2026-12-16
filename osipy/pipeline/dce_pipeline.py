@@ -19,166 +19,133 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from osipy.common.aif import (
-    ArterialInputFunction,
-    detect_aif,
-)
+from osipy.common.aif import AIF_SOURCES, ArterialInputFunction
 from osipy.common.backend.array_module import get_array_module
-from osipy.common.config import MethodConfig, config_params, construct_from_config
+from osipy.common.checks import check_instance, check_parameter_names
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
-from osipy.common.types import Modality
+from osipy.common.fitting import FITTERS
+from osipy.common.parameter_map import ParameterMap
+from osipy.common.types import AIFType
 from osipy.dce import (
+    CONCENTRATION_MODELS,
+    DCE_MODELS,
+    T1_METHODS,
     DCEAcquisitionParams,
     DCEFitResult,
     compute_t1_map,
     signal_to_concentration,
 )
-from osipy.dce.config import (
-    CONCENTRATION_CONFIGS,
-    DCE_MODEL_CONFIGS,
-    POPULATION_AIF_CONFIGS,
-    POPULATION_AIF_REGISTRY,
-    T1_METHOD_CONFIGS,
-)
-from osipy.dce.fitting import fit_model
+from osipy.dce.fitting import DELAY_PARAMETER, fit_model
+from osipy.pipeline._progress import progress_step
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from osipy.common.parameter_map import ParameterMap
+    from osipy.common.config import MethodConfig
 
 
 @dataclass
 class DCEPipelineConfig:
     """Configuration for DCE-MRI pipeline.
 
+    ``acquisition_params`` holds the values that the acquisition fixes. Each
+    selection field accepts a registry name or the config of a component. A
+    name selects the component with its default options. ``__post_init__``
+    replaces each selection with the validated config instance.
+
     Attributes
     ----------
-    t1_mapping_method : str
-        T1 mapping method: 'vfa' or 'look_locker'.
-    model : str
-        Pharmacokinetic model: 'tofts', 'extended_tofts', 'patlak', '2cxm'.
-    aif_source : str
-        AIF source: 'population' (Parker), 'detect', or 'manual'.
-    population_aif : str
-        Population AIF type if aif_source='population'.
     acquisition_params : DCEAcquisitionParams | None
-        Acquisition parameters for signal conversion.
-    output_dir : Path | None
-        Output directory for results.
-    save_intermediate : bool
-        Whether to save intermediate results.
-    fitter : str | None
-        Fitter registry name (e.g., 'lm', 'bayesian').
-    concentration_method : str
-        Signal-to-concentration conversion method ('spgr' or 'linear').
-    vfa_fit_method : str
-        VFA T1 fit when t1_mapping_method='vfa': 'linear' or 'nonlinear'.
+        Acquisition parameters for the signal conversion: TR, flip angle,
+        baseline frames, relaxivity and the optional assumed T1. If None,
+        the defaults of ``DCEAcquisitionParams`` apply.
+    t1_mapping : str | MethodConfig
+        T1 mapping method from the ``T1_METHODS`` registry
+        (``vfa``/``look_locker``), with its options (``fit_method`` for
+        ``vfa``, and ``fitter``).
+    concentration : str | MethodConfig
+        Signal-to-concentration model from the ``CONCENTRATION_MODELS``
+        registry (``spgr``/``linear``).
+    aif : str | MethodConfig
+        AIF source from the ``AIF_SOURCES`` registry
+        (``population``/``detected``/``provided``). The ``population``
+        source has a nested ``model`` (population AIF, default ``parker``).
+        The ``detected`` source has a nested ``detector``. An AIF that is
+        passed to ``DCEPipeline.run`` has precedence over each source.
+    model : str | MethodConfig
+        Pharmacokinetic model from the ``DCE_MODELS`` registry
+        (``tofts``/``extended_tofts``/``patlak``/``2cxm``/``2cum``).
+    fitter : str | MethodConfig
+        Fitter from the ``FITTERS`` registry (``lm``/``bayesian``), with
+        its options (``max_iterations``, ``tolerance``, ``r2_threshold``).
+    fit_delay : bool
+        If True, jointly fit an arterial delay parameter (OSIPI: Q.PH1.007,
+        seconds) with the DCE model (adds one parameter per voxel).
+        Defaults to False.
     bounds_override : dict[str, tuple[float, float]] | None
         Per-parameter bound overrides for fitting.
-    aif_detection_method : str
-        AIF detection method when aif_source='detect'.
-    initial_guess_override : dict[str, float] | None
-        Per-parameter initial guess overrides for fitting.
-    max_iterations : int | None
-        Maximum number of fitting iterations.
-    tolerance : float | None
-        Convergence tolerance for fitting.
-    r2_threshold : float | None
-        R-squared threshold for valid fitting results.
-    fit_delay : bool
-        If True, jointly fit an arterial delay parameter with the DCE model
-        (adds one parameter per voxel). Defaults to False.
+    initial_guess : dict[str, float] | None
+        Per-parameter start values for the fit. A parameter that is not
+        named keeps its data-driven estimate. A name is valid if it is a
+        parameter of the selected model, or ``"delay"`` when ``fit_delay``
+        is True.
 
-    Notes
-    -----
-    Selection points (model, T1 method, concentration model, population AIF)
-    are registry-driven: their names map to :class:`MethodConfig` models in
-    :mod:`osipy.dce.config`, and the pipeline builds each component from a
-    validated config via :func:`construct_from_config`. The string fields here
-    are normalized to those configs in :meth:`__post_init__`, so callers may
-    pass either a name (e.g. ``model="tofts"``) or a ``MethodConfig`` instance.
+    Raises
+    ------
+    DataValidationError
+        If a selection does not name a registered component, if a config
+        does not belong to the registry of its field, if
+        ``acquisition_params`` is not a ``DCEAcquisitionParams``, or if
+        ``initial_guess`` names a parameter that the selected model does
+        not have.
+    TypeError
+        If a selection is not a name or a ``MethodConfig`` (for example
+        ``fitter=None`` or a dict).
+
+    References
+    ----------
+    .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
+    .. [2] Dickie BR et al. MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
     """
 
-    t1_mapping_method: str | MethodConfig = "vfa"
-    model: str | MethodConfig = "extended_tofts"
-    aif_source: str = "population"
-    population_aif: str | MethodConfig = "parker"
     acquisition_params: DCEAcquisitionParams | None = None
-    output_dir: Path | None = None
-    save_intermediate: bool = False
-    fitter: str | None = None
-    concentration_method: str | MethodConfig = "spgr"
-    vfa_fit_method: str = "linear"
-    bounds_override: dict[str, tuple[float, float]] | None = None
-    aif_detection_method: str = "multi_criteria"
-    initial_guess_override: dict[str, float] | None = None
-    max_iterations: int | None = None
-    tolerance: float | None = None
-    r2_threshold: float | None = None
+    t1_mapping: str | MethodConfig = "vfa"
+    concentration: str | MethodConfig = "spgr"
+    aif: str | MethodConfig = "population"
+    model: str | MethodConfig = "extended_tofts"
+    fitter: str | MethodConfig = "lm"
     fit_delay: bool = False
-
-    # Validated MethodConfig instances (built in __post_init__).
-    model_config_obj: MethodConfig = field(init=False, repr=False)
-    t1_config_obj: MethodConfig = field(init=False, repr=False)
-    concentration_config_obj: MethodConfig = field(init=False, repr=False)
-    population_aif_config_obj: MethodConfig = field(init=False, repr=False)
+    bounds_override: dict[str, tuple[float, float]] | None = None
+    initial_guess: dict[str, float] | None = None
 
     def __post_init__(self) -> None:
-        """Normalize name/MethodConfig fields into validated config objects.
-
-        Each selection point accepts either a registry name (str) or an
-        already-validated :class:`MethodConfig`. Names are looked up in the
-        corresponding ``*_CONFIGS`` map; the VFA ``fit_method`` knob is folded
-        into the VFA config so the nonlinear path is selectable via the flat
-        ``vfa_fit_method`` field as well as a nested config.
-        """
-        self.model_config_obj = self._resolve(
-            self.model, DCE_MODEL_CONFIGS, "DCE model"
-        )
-        self.t1_config_obj = self._resolve(
-            self.t1_mapping_method, T1_METHOD_CONFIGS, "T1 mapping method"
-        )
-        # Fold the flat vfa_fit_method into the VFA config (unless a nested
-        # config already specified it explicitly).
-        if self.t1_config_obj.method == "vfa" and not isinstance(
-            self.t1_mapping_method, MethodConfig
-        ):
-            self.t1_config_obj = T1_METHOD_CONFIGS["vfa"](
-                fit_method=self.vfa_fit_method
+        """Validate the selections and change them into config instances."""
+        if self.acquisition_params is None:
+            self.acquisition_params = DCEAcquisitionParams()
+        else:
+            check_instance(
+                self.acquisition_params, DCEAcquisitionParams, "acquisition_params"
             )
-        self.concentration_config_obj = self._resolve(
-            self.concentration_method, CONCENTRATION_CONFIGS, "concentration model"
-        )
-        self.population_aif_config_obj = self._resolve(
-            self.population_aif,
-            POPULATION_AIF_CONFIGS,
-            "population AIF",
-        )
+        self.t1_mapping = T1_METHODS.to_config(self.t1_mapping)
+        self.concentration = CONCENTRATION_MODELS.to_config(self.concentration)
+        self.aif = AIF_SOURCES.to_config(self.aif)
+        self.model = DCE_MODELS.to_config(self.model)
+        self.fitter = FITTERS.to_config(self.fitter)
 
-    @staticmethod
-    def _resolve(
-        value: str | MethodConfig,
-        configs: dict[str, type[MethodConfig]],
-        label: str,
-    ) -> MethodConfig:
-        """Coerce a name or MethodConfig into a validated config instance."""
-        if isinstance(value, MethodConfig):
-            return value
-        if value not in configs:
-            valid = ", ".join(sorted(configs))
-            msg = f"Unknown {label} '{value}'. Valid: {valid}"
-            raise DataValidationError(msg)
-        return configs[value]()
+        # A wrong parameter name in ``initial_guess`` fails here, before the
+        # T1 mapping and the signal conversion run.
+        parameters = list(DCE_MODELS.create(self.model).parameters)
+        if self.fit_delay:
+            parameters.append(DELAY_PARAMETER)
+        check_parameter_names("initial_guess", self.initial_guess, parameters)
 
 
 @dataclass
@@ -205,11 +172,24 @@ class DCEPipelineResult:
     concentration: NDArray[np.floating[Any]] | None
     config: DCEPipelineConfig
 
+    @property
+    def parameter_maps(self) -> dict[str, ParameterMap]:
+        """Return the parameter maps of the fit by OSIPI symbol.
+
+        Returns
+        -------
+        dict[str, ParameterMap]
+            The maps of ``fit_result.parameter_maps``: one map for each
+            parameter of the model, and the other maps of the fit.
+        """
+        return self.fit_result.parameter_maps
+
 
 class DCEPipeline:
     """End-to-end DCE-MRI analysis pipeline.
 
     This pipeline performs:
+
     1. T1 mapping (if VFA/LL data provided)
     2. Signal-to-concentration conversion
     3. AIF extraction or population AIF generation
@@ -218,10 +198,23 @@ class DCEPipeline:
 
     Examples
     --------
+    Here ``dce_data`` is the signal ``(x, y, z, t)``, ``time`` is ``(t,)`` in
+    seconds and ``vfa_data`` is ``(x, y, z, n_flip)``. ``flip_angles`` holds
+    the flip angles of ``vfa_data`` in degrees. The TR is in ms. The config
+    holds the TR and the flip angle of the dynamic series.
+
+    >>> from osipy.common.fitting import LMFitterConfig
+    >>> from osipy.dce import DCEAcquisitionParams
     >>> from osipy.pipeline import DCEPipeline, DCEPipelineConfig
-    >>> config = DCEPipelineConfig(model='extended_tofts')
+    >>> config = DCEPipelineConfig(
+    ...     model="extended_tofts",
+    ...     acquisition_params=DCEAcquisitionParams(tr=5.0, flip_angles=[15.0]),
+    ...     fitter=LMFitterConfig(max_iterations=200),
+    ... )
     >>> pipeline = DCEPipeline(config)
-    >>> result = pipeline.run(dce_data, time, t1_data=vfa_data)
+    >>> result = pipeline.run(
+    ...     dce_data, time, t1_data=vfa_data, flip_angles=flip_angles, tr=5.0
+    ... )
     """
 
     def __init__(self, config: DCEPipelineConfig | None = None) -> None:
@@ -259,7 +252,8 @@ class DCEPipeline:
         t1_map : ParameterMap, optional
             Pre-computed T1 map. If provided, skips T1 mapping.
         aif : ArterialInputFunction or NDArray, optional
-            Custom AIF. If None, uses config.aif_source.
+            Custom AIF. It has precedence over the AIF source of the
+            config. If None, the AIF source of the config gives the AIF.
         mask : NDArray, optional
             Brain/tissue mask.
         flip_angles : NDArray, optional
@@ -274,77 +268,55 @@ class DCEPipeline:
         DCEPipelineResult
             Pipeline results.
         """
-        # Extract data array
         signal = dce_data.data if isinstance(dce_data, PerfusionDataset) else dce_data
 
-        # Step 1: T1 mapping (if needed)
-        if progress_callback:
-            progress_callback("T1 Mapping", 0.0)
+        with progress_step(progress_callback, "T1 Mapping"):
+            if t1_map is None and t1_data is not None:
+                t1_map = self._compute_t1_map(t1_data, flip_angles, tr)
 
-        if t1_map is None and t1_data is not None:
-            t1_map = self._compute_t1_map(t1_data, flip_angles, tr)
+        with progress_step(progress_callback, "Signal Conversion"):
+            # DCEPipelineConfig.__post_init__ sets the acquisition.
+            acq_params = cast("DCEAcquisitionParams", self.config.acquisition_params)
+            if t1_map is not None or acq_params.t1_assumed is not None:
+                concentration = signal_to_concentration(
+                    signal=signal,
+                    t1_map=t1_map,
+                    acquisition_params=acq_params,
+                    method=self.config.concentration,
+                )
+            else:
+                # Assume input is already concentration or use direct signal
+                concentration = signal
 
-        if progress_callback:
-            progress_callback("T1 Mapping", 1.0)
+        # An AIF from the caller has precedence over the configured source.
+        with progress_step(progress_callback, "AIF Processing"):
+            aif_source = AIF_SOURCES.create(self.config.aif)
+            aif = aif_source.get_aif(concentration, time, mask=mask, provided=aif)
 
-        # Step 2: Signal to concentration
-        if progress_callback:
-            progress_callback("Signal Conversion", 0.0)
-
-        acq_params = self.config.acquisition_params or DCEAcquisitionParams()
-        if t1_map is not None or acq_params.t1_assumed is not None:
-            concentration = signal_to_concentration(
-                signal=signal,
-                t1_map=t1_map,
-                acquisition_params=acq_params,
-                method=self.config.concentration_config_obj.method,
+        with progress_step(progress_callback, "Model Fitting") as report:
+            fit_mask = self._build_fit_mask(concentration, mask)
+            fit_result = fit_model(
+                model=self.config.model,
+                concentration=concentration,
+                aif=aif,
+                time=time,
+                mask=fit_mask,
+                fitter=self.config.fitter,
+                bounds_override=self.config.bounds_override,
+                fit_delay=self.config.fit_delay,
+                initial_guess=self.config.initial_guess,
+                progress_callback=report,
             )
-        else:
-            # Assume input is already concentration or use direct signal
-            concentration = signal
 
-        if progress_callback:
-            progress_callback("Signal Conversion", 1.0)
-
-        # Step 3: Get AIF
-        if progress_callback:
-            progress_callback("AIF Processing", 0.0)
-
-        if aif is None:
-            aif = self._get_aif(concentration, time, mask)
-
-        if progress_callback:
-            progress_callback("AIF Processing", 1.0)
-
-        # Step 4: Model fitting (registry-driven)
-        if progress_callback:
-            progress_callback("Model Fitting", 0.0)
-
-        fit_mask = self._build_fit_mask(concentration, t1_map, mask)
-
-        fit_result = fit_model(
-            model_name=self.config.model_config_obj.method,
-            concentration=concentration,
-            aif=aif,
-            time=time,
-            mask=fit_mask,
-            fitter=self.config.fitter,
-            bounds_override=self.config.bounds_override,
-            fit_delay=self.config.fit_delay,
-            progress_callback=lambda p: (
-                progress_callback("Model Fitting", p) if progress_callback else None
-            ),
-        )
-
-        if progress_callback:
-            progress_callback("Model Fitting", 1.0)
-
+        # An AIF that the caller passed as an array is a measured AIF.
         return DCEPipelineResult(
             fit_result=fit_result,
             t1_map=t1_map,
             aif=aif
             if isinstance(aif, ArterialInputFunction)
-            else ArterialInputFunction(time=time, concentration=aif),
+            else ArterialInputFunction(
+                time=time, concentration=aif, aif_type=AIFType.MEASURED
+            ),
             concentration=concentration,
             config=self.config,
         )
@@ -352,20 +324,22 @@ class DCEPipeline:
     def _build_fit_mask(
         self,
         concentration: NDArray[np.floating[Any]],
-        t1_map: ParameterMap | None,
         user_mask: NDArray[np.bool_] | None,
     ) -> NDArray[np.bool_] | None:
-        """Pass through the caller's mask unchanged.
+        """Return the mask of the caller with the spatial shape of the data.
 
-        The pipeline does not add R² or T1-quality filters here — callers
-        filter on r² or parameter values themselves after inspecting the
-        returned maps.
+        The mask is broadcast to the spatial shape of ``concentration`` and
+        copied. The pipeline adds no R² or T1-quality filter: a caller
+        filters on R² or on parameter values after the fit.
         """
         if user_mask is None:
             return None
         spatial_shape = concentration.shape[:-1]
         xp = get_array_module(concentration)
-        return xp.broadcast_to(xp.asarray(user_mask), spatial_shape).copy()
+        fit_mask: NDArray[np.bool_] = xp.broadcast_to(
+            xp.asarray(user_mask), spatial_shape
+        ).copy()
+        return fit_mask
 
     def _compute_t1_map(
         self,
@@ -375,77 +349,44 @@ class DCEPipeline:
     ) -> ParameterMap:
         """Compute T1 map from input data.
 
-        Returns a ``ParameterMap`` whose ``quality_mask`` carries the T1-fit
-        quality info the downstream fit mask filter needs.
+        Returns a ``ParameterMap`` whose ``quality_mask`` holds the quality
+        mask of the T1 fit.
         """
-        from osipy.common.parameter_map import ParameterMap
-        from osipy.dce.t1_mapping import compute_t1_vfa
-
         signal = t1_data.data if isinstance(t1_data, PerfusionDataset) else t1_data
         affine = t1_data.affine if isinstance(t1_data, PerfusionDataset) else np.eye(4)
 
-        t1_cfg = self.config.t1_config_obj
-        if t1_cfg.method == "vfa":
+        t1_cfg = T1_METHODS.to_config(self.config.t1_mapping)
+        if T1_METHODS.component_class(t1_cfg).needs_flip_angles:
+            # The method needs a variable flip angle stack: the signal with
+            # the flip angles and the TR of the T1 acquisition.
             if flip_angles is None or tr is None:
                 msg = "flip_angles and tr required for VFA T1 mapping"
                 raise DataValidationError(msg)
-            # config_params(t1_cfg) carries the VFA knobs (fit_method); rename
-            # to the compute_t1_vfa keyword so the nonlinear path is selectable.
-            fit_method = config_params(t1_cfg).get("fit_method", "linear")
-            t1_result = compute_t1_vfa(
+            t1_result = compute_t1_map(
                 signal=signal,
                 flip_angles=flip_angles,
                 tr=tr,
-                method=fit_method,
+                method=t1_cfg,
             )
-            return ParameterMap(
-                name="T1",
-                symbol="T1",
-                units="ms",
-                values=t1_result.t1_map.values,
-                affine=affine,
-                quality_mask=t1_result.quality_mask,
-            )
+        else:
+            # The method reads its acquisition values (for example the
+            # inversion times) from the dataset. An array does not have them.
+            if not isinstance(t1_data, PerfusionDataset):
+                msg = (
+                    f"T1 mapping method '{t1_cfg.method}' reads "
+                    "its acquisition values "
+                    "from the dataset. Pass t1_data as a PerfusionDataset with "
+                    "time_points, not as an array."
+                )
+                raise DataValidationError(msg)
+            t1_result = compute_t1_map(t1_data, method=t1_cfg)
 
-        # Look-Locker branch
-        if not isinstance(t1_data, PerfusionDataset):
-            t1_data = PerfusionDataset(data=signal, modality=Modality.DCE)
-        ll_result = compute_t1_map(t1_data, method=t1_cfg.method)
         return ParameterMap(
             name="T1",
             symbol="T1",
             units="ms",
-            values=ll_result.t1_map.values,
+            values=t1_result.t1_map.values,
             affine=affine,
-            quality_mask=ll_result.quality_mask,
+            # The registered T1 methods always set the quality mask.
+            quality_mask=t1_result.quality_mask,  # ty: ignore[invalid-argument-type]
         )
-
-    def _get_aif(
-        self,
-        concentration: NDArray[np.floating[Any]],
-        time: NDArray[np.floating[Any]],
-        mask: NDArray[np.bool_] | None,
-    ) -> ArterialInputFunction:
-        """Get AIF based on configuration."""
-        if self.config.aif_source == "population":
-            aif_model = construct_from_config(
-                POPULATION_AIF_REGISTRY,
-                self.config.population_aif_config_obj,
-                discriminator="name",
-            )
-            return aif_model(time)
-
-        elif self.config.aif_source == "detect":
-            dataset = PerfusionDataset(
-                data=concentration,
-                modality=Modality.DCE,
-                time=time,
-            )
-            result = detect_aif(
-                dataset, roi_mask=mask, method=self.config.aif_detection_method
-            )
-            return result.aif
-
-        else:
-            msg = f"Unknown AIF source: {self.config.aif_source}"
-            raise DataValidationError(msg)

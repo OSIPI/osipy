@@ -1,9 +1,8 @@
-"""DICOM geometry + pixel-scaling helpers for osipy.
+"""DICOM geometry and pixel-scaling helpers for osipy.
 
 All series discovery and PerfusionDataset assembly live in
-:mod:`osipy.common.io.discovery`. This module retains the stateless
-helpers that module relies on (affine construction, Philips pixel
-scaling, private-tag reads, SeriesDescription time extraction).
+:mod:`osipy.common.io.discovery`. This module keeps the stateless
+helpers that the loader uses: affine construction and pixel scaling.
 
 References
 ----------
@@ -11,36 +10,15 @@ DICOM Standard: https://www.dicomstandard.org/
 """
 
 import logging
-import re
 from typing import Any
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# DICOM Modality values that represent non-image objects (no pixel data).
-# KO = Key Object Selection, SR = Structured Report, PR = Presentation State,
-# AU = Audio, DOC = Document, PLAN = RT Plan, REG = Registration.
-_NON_IMAGE_MODALITIES = frozenset({"KO", "SR", "PR", "AU", "DOC", "PLAN", "REG"})
-
 
 def _read_private_tag(dcm: Any, group: int, element: int) -> Any:
-    """Safely read a private DICOM tag value, or return None.
-
-    Parameters
-    ----------
-    dcm : pydicom.Dataset
-        DICOM dataset.
-    group : int
-        Private tag group (e.g., 0x2005).
-    element : int
-        Private tag element (e.g., 0x100E).
-
-    Returns
-    -------
-    Any
-        The tag's ``.value`` attribute, or None if the tag is missing.
-    """
+    """Return the value of a private tag (e.g., 0x2005, 0x100E), or None if missing."""
     tag = (group, element)
     if tag in dcm:
         elem = dcm[tag]
@@ -48,12 +26,12 @@ def _read_private_tag(dcm: Any, group: int, element: int) -> Any:
     return None
 
 
-def _apply_pixel_scaling(dcm: Any, pixel_array: Any) -> np.ndarray:
+def apply_pixel_scaling(dcm: Any, pixel_array: Any) -> np.ndarray:
     """Rescale DICOM stored pixel values to physical values.
 
     Applied rules, in priority order:
 
-    1. **Philips private quantitative rescale** — when the scanner is Philips
+    1. Philips private quantitative rescale: when the scanner is Philips
        and the private tags ``(2005,100E)`` ScaleSlope and ``(2005,100D)``
        ScaleIntercept are present, return
        ``FP = (stored - ScaleIntercept) / ScaleSlope``.
@@ -61,10 +39,10 @@ def _apply_pixel_scaling(dcm: Any, pixel_array: Any) -> np.ndarray:
        quantitative floating-point value intended for analysis (the standard
        RescaleSlope/Intercept are intended for display on Philips and are
        superseded here).
-    2. **Standard DICOM rescale** — otherwise (or if the Philips private
+    2. Standard DICOM rescale: otherwise (or if the Philips private
        tags are missing / invalid), apply
        ``value = stored * RescaleSlope + RescaleIntercept``.
-    3. **No-op** — if neither set of tags is applicable, return the array
+    3. No-op: if neither set of tags is applicable, return the array
        cast to float64.
 
     Never raises: malformed tags fall back to the next rule with a warning.
@@ -168,12 +146,14 @@ def build_affine_from_dicom(
     Notes
     -----
     DICOM geometry conventions:
+
     - ImageOrientationPatient[0:3]: row direction cosines (direction of increasing column)
     - ImageOrientationPatient[3:6]: column direction cosines (direction of increasing row)
     - PixelSpacing[0]: row spacing (distance between rows, in column direction)
     - PixelSpacing[1]: column spacing (distance between columns, in row direction)
 
     When transpose_slices=True (default):
+
     - Data is stored as array[col, row, slice] after transposing each DICOM slice
     - This matches the convention used by most DICOM-to-NIfTI converters
     - Affine column 0 maps to row direction (along increasing column index)
@@ -232,43 +212,3 @@ def build_affine_from_dicom(
     affine[:3, 3] = origin
 
     return affine
-
-
-def _extract_time_from_series_description(description: str) -> float | None:
-    """Extract time value from series description.
-
-    Looks for common patterns like:
-    - TT=49.6s (trigger time)
-    - T=60s or t=60sec
-    - dyn_1min, dyn_2min
-    - phase_1, phase_2 (returns index)
-
-    Parameters
-    ----------
-    description : str
-        DICOM SeriesDescription string.
-
-    Returns
-    -------
-    float | None
-        Extracted time in seconds, or None if no pattern matched.
-    """
-    if not description:
-        return None
-
-    # Pattern: TT=49.6s (trigger time in seconds)
-    match = re.search(r"TT[=_]?(\d+\.?\d*)\s*s", description, re.IGNORECASE)
-    if match:
-        return float(match.group(1))
-
-    # Pattern: T=60s or time=60sec
-    match = re.search(r"[Tt](?:ime)?[=_](\d+\.?\d*)\s*(?:s|sec)", description)
-    if match:
-        return float(match.group(1))
-
-    # Pattern: dyn_1min, dyn_2min (minutes)
-    match = re.search(r"(\d+\.?\d*)\s*min", description, re.IGNORECASE)
-    if match:
-        return float(match.group(1)) * 60.0
-
-    return None

@@ -3,24 +3,28 @@
 Tests for Tofts, Extended Tofts, Patlak, 2CXM, and 2CUM implementations.
 """
 
+import warnings
+from dataclasses import dataclass
+from typing import Any
+
 import numpy as np
 import pytest
 
-from osipy.common.exceptions import DataValidationError
+from osipy.common.exceptions import DataValidationError, FittingError
+from osipy.dce.fitting import fit_model
 from osipy.dce.models import (
-    MODEL_REGISTRY,
+    DCE_MODELS,
+    BasePerfusionModel,
     ExtendedToftsModel,
     ExtendedToftsParams,
+    ModelParameters,
     PatlakModel,
     PatlakParams,
     ToftsModel,
     ToftsParams,
     TwoCompartmentModel,
-    TwoCompartmentParams,
     TwoCompartmentUptakeModel,
     TwoCompartmentUptakeParams,
-    get_model,
-    list_models,
 )
 
 
@@ -36,6 +40,11 @@ def generate_parker_aif(t: np.ndarray) -> np.ndarray:
     return cb
 
 
+# Time grid (5 minutes, in seconds) and AIF that the tests below share.
+t = np.linspace(0, 300, 60)
+aif = generate_parker_aif(t)
+
+
 class TestToftsModel:
     """Tests for Standard Tofts model."""
 
@@ -48,32 +57,6 @@ class TestToftsModel:
         assert len(model.parameters) == 2
         assert "Ktrans" in model.parameter_units
         assert model.parameter_units["Ktrans"] == "1/min"
-
-    def test_predict_with_params_object(self) -> None:
-        """Test prediction with ToftsParams object."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)  # 5 minutes, seconds
-        aif = generate_parker_aif(t)
-        params = ToftsParams(ktrans=0.2, ve=0.3)
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-        # Tissue concentration should start low and increase
-        assert ct[0] < ct[30]
-
-    def test_predict_with_dict_params(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = ToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Ktrans": 0.15, "ve": 0.25}
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(ct >= 0)
 
     def test_get_bounds(self) -> None:
         """Test parameter bounds."""
@@ -88,25 +71,23 @@ class TestToftsModel:
     def test_get_initial_guess(self) -> None:
         """Test initial parameter estimation."""
         model = ToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
 
         # Generate synthetic tissue curve
-        true_params = ToftsParams(ktrans=0.2, ve=0.3)
+        true_params = ToftsParams(Ktrans=0.2, ve=0.3)
         ct = model.predict(t, aif, true_params)
 
         guess = model.get_initial_guess(ct, aif, t)
 
         assert isinstance(guess, ToftsParams)
-        assert guess.ktrans > 0
+        assert guess.Ktrans > 0
         assert 0 < guess.ve < 1
 
     def test_kep_property(self) -> None:
         """Test kep derived property."""
-        params = ToftsParams(ktrans=0.3, ve=0.2)
+        params = ToftsParams(Ktrans=0.3, ve=0.2)
         assert params.kep == pytest.approx(1.5)
 
-        params_zero = ToftsParams(ktrans=0.3, ve=0.0)
+        params_zero = ToftsParams(Ktrans=0.3, ve=0.0)
         assert params_zero.kep == 0.0
 
 
@@ -127,12 +108,9 @@ class TestExtendedToftsModel:
         model_std = ToftsModel()
         model_ext = ExtendedToftsModel()
 
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-
         # Same Ktrans, ve; with vp
-        params_std = ToftsParams(ktrans=0.2, ve=0.3)
-        params_ext = ExtendedToftsParams(ktrans=0.2, ve=0.3, vp=0.05)
+        params_std = ToftsParams(Ktrans=0.2, ve=0.3)
+        params_ext = ExtendedToftsParams(Ktrans=0.2, ve=0.3, vp=0.05)
 
         ct_std = model_std.predict(t, aif, params_std)
         ct_ext = model_ext.predict(t, aif, params_ext)
@@ -141,32 +119,178 @@ class TestExtendedToftsModel:
         # Especially at early times
         assert ct_ext[5] > ct_std[5]
 
-    def test_predict_with_dict(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = ExtendedToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Ktrans": 0.1, "ve": 0.2, "vp": 0.03}
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-
     def test_get_initial_guess(self) -> None:
         """Test initial guess estimation."""
         model = ExtendedToftsModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
 
-        true_params = ExtendedToftsParams(ktrans=0.15, ve=0.25, vp=0.04)
+        true_params = ExtendedToftsParams(Ktrans=0.15, ve=0.25, vp=0.04)
         ct = model.predict(t, aif, true_params)
 
         guess = model.get_initial_guess(ct, aif, t)
 
         assert isinstance(guess, ExtendedToftsParams)
-        assert guess.ktrans > 0
+        assert guess.Ktrans > 0
         assert guess.vp > 0
+
+
+class TestToftsConvolution:
+    """Tests of the convolution in the Tofts and Extended Tofts models.
+
+    The models integrate the exponential exactly and interpolate the AIF
+    linearly between the time points (``expconv``).
+    """
+
+    KTRANS = 0.1  # 1/min
+    VE = 0.2
+    VP = 0.02
+
+    @staticmethod
+    def _biexponential_aif(t_min: np.ndarray) -> np.ndarray:
+        """AIF with a closed-form Tofts solution, in mM."""
+        return 5.0 * np.exp(-t_min / 0.5) + 2.0 * np.exp(-t_min / 3.0)
+
+    def _tofts_biexponential(self, t_min: np.ndarray) -> np.ndarray:
+        """Analytic Tofts curve for ``_biexponential_aif``."""
+        kep = self.KTRANS / self.VE
+        return self.KTRANS * sum(
+            amp * (np.exp(-t_min / tau) - np.exp(-kep * t_min)) / (kep - 1.0 / tau)
+            for amp, tau in ((5.0, 0.5), (2.0, 3.0))
+        )
+
+    def _tofts_ramp(self, t_min: np.ndarray, slope: float) -> np.ndarray:
+        """Analytic Tofts curve for the AIF ``slope * t``."""
+        kep = self.KTRANS / self.VE
+        return self.KTRANS * slope * (t_min / kep + np.expm1(-kep * t_min) / kep**2)
+
+    def test_linear_aif_is_exact_on_non_uniform_time(self) -> None:
+        """A linear AIF gives the analytic curve on a non-uniform time grid."""
+        rng = np.random.default_rng(0)
+        t = np.concatenate([[0.0], np.cumsum(rng.uniform(1.0, 20.0, 60))])  # s
+        t_min = t / 60.0
+        slope = 0.7  # mM/min
+        aif = slope * t_min
+        expected = self._tofts_ramp(t_min, slope)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=self.KTRANS, ve=self.VE))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, ExtendedToftsParams(Ktrans=self.KTRANS, ve=self.VE, vp=self.VP)
+        )
+
+        np.testing.assert_allclose(ct, expected, rtol=1e-10, atol=1e-14)
+        np.testing.assert_allclose(
+            ct_ext, self.VP * aif + expected, rtol=1e-10, atol=1e-14
+        )
+
+    @pytest.mark.parametrize("dt", [1.0, 2.0, 5.0])
+    def test_curved_aif_matches_analytic_curve(self, dt: float) -> None:
+        """The curve agrees with the analytic solution for time steps to 5 s.
+
+        The only error is the linear interpolation of the AIF, which falls
+        with the square of the time step. A rectangle sum has an error above
+        3% of the peak at each of these time steps.
+        """
+        t = np.arange(0.0, 600.0 + dt, dt)
+        t_min = t / 60.0
+        expected = self._tofts_biexponential(t_min)
+
+        ct = ToftsModel().predict(
+            t,
+            self._biexponential_aif(t_min),
+            ToftsParams(Ktrans=self.KTRANS, ve=self.VE),
+        )
+
+        assert np.max(np.abs(ct - expected)) < 1e-4 * dt**2 * np.max(expected)
+
+    @pytest.mark.parametrize("dt", [1.0, 2.0, 5.0])
+    def test_extended_tofts_fit_recovers_vp(self, dt: float) -> None:
+        """A fit to the analytic curve recovers vp for time steps to 5 s.
+
+        vp takes the error of the convolution near the AIF peak.
+        """
+        t = np.arange(0.0, 600.0 + dt, dt)
+        t_min = t / 60.0
+        aif = self._biexponential_aif(t_min)
+        ct = self.VP * aif + self._tofts_biexponential(t_min)
+
+        result = fit_model("extended_tofts", ct[None, None, None, :], aif, t)
+
+        fitted = {
+            name: float(result.parameter_maps[name].values[0, 0, 0])
+            for name in ("Ktrans", "ve", "vp")
+        }
+        assert fitted["vp"] == pytest.approx(self.VP, rel=5e-3)
+        assert fitted["Ktrans"] == pytest.approx(self.KTRANS, rel=5e-3)
+        assert fitted["ve"] == pytest.approx(self.VE, rel=5e-3)
+
+    def test_zero_ktrans(self) -> None:
+        """Ktrans = 0 gives no leakage term and no warning."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=0.0, ve=self.VE))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, ExtendedToftsParams(Ktrans=0.0, ve=self.VE, vp=self.VP)
+        )
+
+        np.testing.assert_array_equal(ct, np.zeros_like(t))
+        np.testing.assert_allclose(ct_ext, self.VP * aif, rtol=1e-15)
+
+    def test_zero_ve(self) -> None:
+        """ve = 0 gives no leakage term."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, ToftsParams(Ktrans=self.KTRANS, ve=0.0))
+
+        np.testing.assert_array_equal(ct, np.zeros_like(t))
+
+    def test_nan_ktrans_gives_nan(self) -> None:
+        """A NaN parameter gives a NaN curve, not a zero curve."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        ct = ToftsModel().predict(t, aif, np.array([np.nan, self.VE]))
+        ct_ext = ExtendedToftsModel().predict(
+            t, aif, np.array([np.nan, self.VE, self.VP])
+        )
+
+        assert np.all(np.isnan(ct[1:]))
+        assert np.all(np.isnan(ct_ext[1:]))
+
+    def test_negative_ktrans_raises(self) -> None:
+        """A negative Ktrans gives a negative time constant, which is an error."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+
+        with pytest.raises(DataValidationError, match="must not be negative"):
+            ToftsModel().predict(t, aif, ToftsParams(Ktrans=-0.1, ve=self.VE))
+
+    def test_column_input_keeps_its_shape(self) -> None:
+        """Column ``t`` and ``aif`` with one parameter set give a column."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+        params = np.array([self.KTRANS, self.VE, self.VP])
+        model = ExtendedToftsModel()
+
+        column = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert column.shape == (61, 1)
+        np.testing.assert_array_equal(column[:, 0], model.predict(t, aif, params))
+
+    def test_batch_matches_single(self) -> None:
+        """A batch of voxels gives the curve of each voxel alone."""
+        t = np.linspace(0.0, 300.0, 61)
+        aif = self._biexponential_aif(t / 60.0)
+        params = np.array([[0.05, 0.0, 0.3], [0.2, 0.3, 0.5], [0.0, 0.02, 0.1]])
+        model = ExtendedToftsModel()
+
+        batch = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert batch.shape == (61, 3)
+        for k in range(3):
+            np.testing.assert_array_equal(
+                batch[:, k], model.predict(t, aif, params[:, k])
+            )
 
 
 class TestPatlakModel:
@@ -183,9 +307,7 @@ class TestPatlakModel:
     def test_predict_linear_accumulation(self) -> None:
         """Test Patlak predicts linear accumulation (no backflux)."""
         model = PatlakModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = PatlakParams(ktrans=0.1, vp=0.02)
+        params = PatlakParams(Ktrans=0.1, vp=0.02)
 
         ct = model.predict(t, aif, params)
 
@@ -200,10 +322,8 @@ class TestPatlakModel:
     def test_graphical_analysis_initial_guess(self) -> None:
         """Test Patlak graphical analysis for initial guess."""
         model = PatlakModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
 
-        true_params = PatlakParams(ktrans=0.15, vp=0.03)
+        true_params = PatlakParams(Ktrans=0.15, vp=0.03)
         ct = model.predict(t, aif, true_params)
 
         guess = model.get_initial_guess(ct, aif, t)
@@ -224,29 +344,6 @@ class TestTwoCompartmentModel:
         assert "vp" in model.parameters
         assert len(model.parameters) == 4
 
-    def test_predict_bi_exponential(self) -> None:
-        """Test 2CXM produces bi-exponential response."""
-        model = TwoCompartmentModel()
-        t = np.linspace(0, 300, 100)
-        aif = generate_parker_aif(t)
-        params = TwoCompartmentParams(fp=50.0, ps=5.0, ve=0.2, vp=0.03)
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
-        assert np.all(np.isfinite(ct))
-
-    def test_predict_with_dict(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = TwoCompartmentModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Fp": 40.0, "PS": 4.0, "ve": 0.25, "vp": 0.02}
-
-        ct = model.predict(t, aif, params)
-
-        assert np.all(np.isfinite(ct))
-
     def test_parameter_bounds(self) -> None:
         """Test physiological parameter bounds."""
         model = TwoCompartmentModel()
@@ -257,48 +354,55 @@ class TestTwoCompartmentModel:
         assert bounds["ve"][1] <= 1.0  # Volume fraction <= 1
         assert bounds["vp"][1] <= 1.0
 
+    def test_predict_near_zero_ps(self) -> None:
+        """A PS near 0 gives a finite curve near the PS = 0 curve.
+
+        The slow eigenvalue is then near 0, and the model uses a very large
+        time constant for it. At PS = 0 the model does not divide by 0, thus
+        it gives no warning (the test settings make a warning an error).
+        """
+        t = np.linspace(0, 300, 121)
+        aif = generate_parker_aif(t)
+        model = TwoCompartmentModel()
+        ps = np.concatenate([[0.0], 10.0 ** np.arange(-20.0, -8.0)])
+        params = np.stack(
+            [
+                np.full_like(ps, 150.0),
+                ps,
+                np.full_like(ps, 0.2),
+                np.full_like(ps, 0.002),
+            ]
+        )
+
+        ct = model.predict(t[:, np.newaxis], aif[:, np.newaxis], params)
+
+        assert np.all(np.isfinite(ct))
+        np.testing.assert_allclose(
+            ct[:, 1:],
+            np.broadcast_to(ct[:, :1], ct[:, 1:].shape),
+            rtol=1e-6,
+            atol=1e-12,
+        )
+
 
 class TestModelRegistry:
     """Tests for model registry functionality."""
 
-    def test_registry_contains_all_models(self) -> None:
-        """Test that registry contains all expected models."""
-        assert "tofts" in MODEL_REGISTRY
-        assert "extended_tofts" in MODEL_REGISTRY
-        assert "patlak" in MODEL_REGISTRY
-        assert "2cxm" in MODEL_REGISTRY
-
-    def test_get_model_by_name(self) -> None:
-        """Test get_model factory function."""
-        tofts = get_model("tofts")
-        assert isinstance(tofts, ToftsModel)
-
-        ext_tofts = get_model("extended_tofts")
-        assert isinstance(ext_tofts, ExtendedToftsModel)
-
-        patlak = get_model("patlak")
-        assert isinstance(patlak, PatlakModel)
-
-        cxm = get_model("2cxm")
-        assert isinstance(cxm, TwoCompartmentModel)
-
-    def test_get_model_invalid_name(self) -> None:
-        """Test get_model raises error for invalid name."""
-        with pytest.raises(DataValidationError, match="Unknown model"):
-            get_model("invalid_model")
-
-    def test_registry_contains_2cum(self) -> None:
-        """Test that registry contains 2CUM model."""
-        assert "2cum" in MODEL_REGISTRY
-
-    def test_get_model_2cum(self) -> None:
-        """Test get_model returns 2CUM instance."""
-        model = get_model("2cum")
-        assert isinstance(model, TwoCompartmentUptakeModel)
-
-    def test_list_models_contains_2cum(self) -> None:
-        """Test list_models includes 2cum."""
-        assert "2cum" in list_models()
+    @pytest.mark.parametrize(
+        ("name", "model_class"),
+        [
+            ("tofts", ToftsModel),
+            ("extended_tofts", ExtendedToftsModel),
+            ("patlak", PatlakModel),
+            ("2cxm", TwoCompartmentModel),
+            ("2cum", TwoCompartmentUptakeModel),
+        ],
+    )
+    def test_get_model_by_name(self, name: str, model_class: type) -> None:
+        """Test that the registry contains the model and creates it."""
+        assert name in DCE_MODELS
+        assert name in DCE_MODELS.names()
+        assert isinstance(DCE_MODELS.create(name), model_class)
 
 
 class TestTwoCompartmentUptakeModel:
@@ -316,7 +420,7 @@ class TestTwoCompartmentUptakeModel:
         model = TwoCompartmentUptakeModel()
         t = np.linspace(0, 300, 100)
         aif = generate_parker_aif(t)
-        params = TwoCompartmentUptakeParams(fp=50.0, ps=5.0, vp=0.02)
+        params = TwoCompartmentUptakeParams(Fp=50.0, PS=5.0, vp=0.02)
 
         ct = model.predict(t, aif, params)
 
@@ -327,22 +431,10 @@ class TestTwoCompartmentUptakeModel:
         model = TwoCompartmentUptakeModel()
         t = np.linspace(0, 300, 100)
         aif = generate_parker_aif(t)
-        params = TwoCompartmentUptakeParams(fp=50.0, ps=5.0, vp=0.02)
+        params = TwoCompartmentUptakeParams(Fp=50.0, PS=5.0, vp=0.02)
 
         ct = model.predict(t, aif, params)
 
-        assert np.all(np.isfinite(ct))
-
-    def test_predict_with_dict(self) -> None:
-        """Test prediction with dictionary parameters."""
-        model = TwoCompartmentUptakeModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        params = {"Fp": 40.0, "PS": 3.0, "vp": 0.03}
-
-        ct = model.predict(t, aif, params)
-
-        assert ct.shape == t.shape
         assert np.all(np.isfinite(ct))
 
     def test_parameter_bounds(self) -> None:
@@ -360,42 +452,20 @@ class TestTwoCompartmentUptakeModel:
     def test_get_initial_guess(self) -> None:
         """Test initial parameter estimation."""
         model = TwoCompartmentUptakeModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
 
-        true_params = TwoCompartmentUptakeParams(fp=50.0, ps=5.0, vp=0.02)
+        true_params = TwoCompartmentUptakeParams(Fp=50.0, PS=5.0, vp=0.02)
         ct = model.predict(t, aif, true_params)
 
         guess = model.get_initial_guess(ct, aif, t)
 
         assert isinstance(guess, TwoCompartmentUptakeParams)
-        assert guess.fp > 0
-        assert guess.ps > 0
+        assert guess.Fp > 0
+        assert guess.PS > 0
         assert guess.vp > 0
-
-    def test_predict_batch_shape(self) -> None:
-        """Test predict_batch returns correct shape."""
-        model = TwoCompartmentUptakeModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
-        n_voxels = 5
-        params_batch = np.array(
-            [
-                [50.0, 40.0, 60.0, 30.0, 55.0],  # Fp
-                [5.0, 3.0, 8.0, 2.0, 6.0],  # PS
-                [0.02, 0.03, 0.01, 0.04, 0.02],  # vp
-            ]
-        )
-
-        ct = model.predict_batch(t, aif, params_batch, np)
-
-        assert ct.shape == (len(t), n_voxels)
 
     def test_predict_batch_matches_single(self) -> None:
         """Test predict_batch matches per-voxel predict."""
         model = TwoCompartmentUptakeModel()
-        t = np.linspace(0, 300, 60)
-        aif = generate_parker_aif(t)
         params_batch = np.array(
             [
                 [50.0, 40.0],  # Fp
@@ -443,6 +513,54 @@ def _check_case_results(
     return True
 
 
+def _fit_dro_cases(cases: list[dict], model: str, tag: str, **kwargs: Any) -> list:
+    """Fit the DRO cases and check each one against its OSIPI tolerances.
+
+    Cases that share the time and AIF are batched into a single ``fit_model()``
+    call, as a volume (n_cases, 1, 1, n_time), to avoid per-case GPU overhead.
+    """
+
+    def fit(conc_4d: np.ndarray, case: dict) -> Any:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return fit_model(model, conc_4d, case["aif"], case["time"], **kwargs)
+
+    if _cases_are_batchable(cases):
+        conc_4d = np.stack([c["concentration"] for c in cases])
+        try:
+            batch = fit(conc_4d[:, np.newaxis, np.newaxis, :], cases[0])
+        except FittingError as e:
+            pytest.fail(f"Batched fit_model failed: {e}")
+        fits = [(batch, voxel) for voxel in range(len(cases))]
+    else:
+        fits = []
+        for case in cases:
+            try:
+                fits.append((fit(case["concentration"].reshape(1, 1, 1, -1), case), 0))
+            except FittingError:
+                fits.append((None, 0))
+
+    recovery_data: list[dict] = []
+    for case, (result, voxel) in zip(cases, fits, strict=True):
+        maps = {} if result is None else result.parameter_maps
+        recovered = {
+            name: float(maps[name].values[voxel, 0, 0])
+            for name in case["true_params"]
+            if name in maps
+        }
+        case_pass = result is not None and _check_case_results(case, recovered)
+        print(f"  [{tag}] {case['label']}: passed={case_pass} got={recovered}")
+        recovery_data.append(
+            {
+                "label": case["label"],
+                "true_params": case["true_params"],
+                "recovered_params": recovered,
+                "passed": case_pass,
+            }
+        )
+    return recovery_data
+
+
 class TestOSIPIReferenceData:
     """Test models against OSIPI CodeCollection reference data."""
 
@@ -466,7 +584,7 @@ class TestOSIPIReferenceData:
         if ref is None:
             pytest.skip(f"No reference data for {model_name}")
 
-        model = get_model(model_name)
+        model = DCE_MODELS.create(model_name)
         cases_data: list[dict] = []
 
         for case in ref["test_cases"]:
@@ -523,33 +641,29 @@ class TestOSIPIReferenceData:
             "tofts",
             "extended_tofts",
             "patlak",
-            pytest.param(
-                "2cxm",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "2CXM has 4 free params; case 1 "
-                        "(low Fp=5, PS=5, low ve=0.1) has identifiability "
-                        "issues with noisy DRO data (23/24 pass)"
-                    ),
-                    strict=False,
-                ),
-            ),
+            "2cxm",
             "2cum",
         ],
     )
     def test_osipi_dro_parameter_recovery(
-        self, model_name, fitter_name, generate_figures
+        self, model_name, fitter_name, generate_figures, request
     ):
         """Test parameter recovery against real OSIPI DRO data with noise.
 
         Uses externally-generated DRO CSV files from the OSIPI CodeCollection
         with known ground-truth parameters and realistic noise levels.
-
-        When all cases share the same time and AIF, they are batched into
-        a single ``fit_model()`` call to avoid per-case GPU overhead.
         """
-        import time as timer
-        import warnings
+        if model_name == "2cxm" and fitter_name == "bayesian":
+            request.node.add_marker(
+                pytest.mark.xfail(
+                    reason=(
+                        "The prior of the Bayesian MAP fitter has its mean at "
+                        "the default start values, and it moves the 2CXM "
+                        "parameters away from the least-squares minimum"
+                    ),
+                    strict=False,
+                )
+            )
 
         from tests.fixtures.osipi_codecollection.dce_csv_loader import (
             load_osipi_dro,
@@ -559,148 +673,13 @@ class TestOSIPIReferenceData:
         if cases is None:
             pytest.skip(f"No OSIPI DRO CSV data for {model_name}")
 
-        from osipy.common.exceptions import FittingError
-        from osipy.dce.fitting import fit_model
-
-        get_model(model_name)
-        batchable = _cases_are_batchable(cases)
+        DCE_MODELS.create(model_name)
         tag = f"{model_name}/{fitter_name}"
 
-        n_pass = 0
-        n_fail = 0
-        recovery_data: list[dict] = []
-        t_start_all = timer.perf_counter()
-
-        if batchable:
-            # Stack all cases into one volume: (n_cases, 1, 1, n_time)
-            conc_4d = np.stack([c["concentration"] for c in cases])[
-                :, np.newaxis, np.newaxis, :
-            ]
-
-            print(
-                f"\n  [{tag}] fitting {len(cases)} cases batched...",
-                end="",
-                flush=True,
-            )
-            try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", RuntimeWarning)
-                    result = fit_model(
-                        model_name,
-                        conc_4d,
-                        cases[0]["aif"],
-                        cases[0]["time"],
-                        fitter=fitter_name,
-                    )
-            except FittingError as e:
-                t_total = timer.perf_counter() - t_start_all
-                print(f" ({t_total:.2f}s) -> FittingError: {e}", flush=True)
-                pytest.fail(f"Batched fit_model failed: {e}")
-
-            t_fit = timer.perf_counter() - t_start_all
-            print(f" ({t_fit:.2f}s)", flush=True)
-
-            for case_idx, case in enumerate(cases):
-                recovered: dict[str, float] = {}
-                for param_name in case["true_params"]:
-                    if param_name in result.parameter_maps:
-                        recovered[param_name] = float(
-                            result.parameter_maps[param_name].values[case_idx, 0, 0]
-                        )
-
-                case_pass = _check_case_results(case, recovered)
-                if case_pass:
-                    n_pass += 1
-                    print(
-                        f"  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']} -> PASS",
-                        flush=True,
-                    )
-                else:
-                    n_fail += 1
-                    print(
-                        f"  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']} -> FAIL got={recovered} expected={case['true_params']}",
-                        flush=True,
-                    )
-
-                recovery_data.append(
-                    {
-                        "label": case["label"],
-                        "true_params": case["true_params"],
-                        "recovered_params": recovered,
-                        "passed": case_pass,
-                    }
-                )
-        else:
-            # Different time/AIF per case — fit individually
-            for case_idx, case in enumerate(cases):
-                print(
-                    f"\n  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']}",
-                    end="",
-                    flush=True,
-                )
-
-                conc_4d = case["concentration"].reshape(1, 1, 1, -1)
-
-                t_case_start = timer.perf_counter()
-                try:
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore", RuntimeWarning)
-                        result = fit_model(
-                            model_name,
-                            conc_4d,
-                            case["aif"],
-                            case["time"],
-                            fitter=fitter_name,
-                        )
-                except FittingError:
-                    t_case = timer.perf_counter() - t_case_start
-                    print(f" ({t_case:.2f}s) -> FittingError", flush=True)
-                    n_fail += 1
-                    recovery_data.append(
-                        {
-                            "label": case["label"],
-                            "true_params": case["true_params"],
-                            "recovered_params": {},
-                            "passed": False,
-                        }
-                    )
-                    continue
-
-                t_case = timer.perf_counter() - t_case_start
-                recovered = {}
-                for param_name in case["true_params"]:
-                    if param_name in result.parameter_maps:
-                        recovered[param_name] = float(
-                            result.parameter_maps[param_name].values[0, 0, 0]
-                        )
-
-                case_pass = _check_case_results(case, recovered)
-                if case_pass:
-                    n_pass += 1
-                    print(f" ({t_case:.2f}s) -> PASS", flush=True)
-                else:
-                    n_fail += 1
-                    print(
-                        f" ({t_case:.2f}s) -> FAIL got={recovered} expected={case['true_params']}",
-                        flush=True,
-                    )
-
-                recovery_data.append(
-                    {
-                        "label": case["label"],
-                        "true_params": case["true_params"],
-                        "recovered_params": recovered,
-                        "passed": case_pass,
-                    }
-                )
-
-        t_total = timer.perf_counter() - t_start_all
-        n_time = len(cases[0]["time"])
+        recovery_data = _fit_dro_cases(cases, model_name, tag, fitter=fitter_name)
+        n_fail = sum(not r["passed"] for r in recovery_data)
+        n_pass = len(cases) - n_fail
         total = n_pass + n_fail
-        print(
-            f"\n  [{tag}] {total} cases, {n_time} timepoints each, total: {t_total:.2f}s ({t_total / total:.2f}s/case)",
-            flush=True,
-        )
         try:
             from tests.conftest import record_compliance_result
 
@@ -731,17 +710,7 @@ class TestOSIPIReferenceData:
             "tofts",
             "extended_tofts",
             "patlak",
-            pytest.param(
-                "2cxm",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "2CXM + delay = 5 free params; case 20 "
-                        "(low Fp=5, high PS=15) has identifiability "
-                        "issues with noisy DRO data (23/24 pass)"
-                    ),
-                    strict=False,
-                ),
-            ),
+            "2cxm",
             "2cum",
         ],
     )
@@ -763,6 +732,17 @@ class TestOSIPIReferenceData:
         .. [1] van Houdt PJ et al. MRM 2024;91(5):1774-1786.
                doi:10.1002/mrm.29826
         """
+        if model_name == "2cxm" and fitter_name == "bayesian":
+            request.node.add_marker(
+                pytest.mark.xfail(
+                    reason=(
+                        "The prior of the Bayesian MAP fitter has its mean at "
+                        "the default start values, and it moves the 2CXM "
+                        "parameters away from the least-squares minimum"
+                    ),
+                    strict=False,
+                )
+            )
         if model_name == "2cum" and fitter_name == "bayesian":
             request.node.add_marker(
                 pytest.mark.xfail(
@@ -775,9 +755,6 @@ class TestOSIPIReferenceData:
                 )
             )
 
-        import time as timer
-        import warnings
-
         from tests.fixtures.osipi_codecollection.dce_csv_loader import (
             load_osipi_dro_delay,
         )
@@ -786,180 +763,15 @@ class TestOSIPIReferenceData:
         if cases is None:
             pytest.skip(f"No OSIPI delay DRO data for {model_name}")
 
-        from osipy.common.exceptions import FittingError
-        from osipy.dce.fitting import fit_model
-
-        get_model(model_name)
-
-        batchable = _cases_are_batchable(cases)
-
-        n_pass = 0
-        n_fail = 0
-        recovery_data: list[dict] = []
-        delay_aif_data: list[dict] = []
-        t_start_all = timer.perf_counter()
+        DCE_MODELS.create(model_name)
         tag = f"{model_name}+delay/{fitter_name}"
 
-        if batchable:
-            # Stack all cases into one volume: (n_cases, 1, 1, n_time)
-            conc_4d = np.stack([c["concentration"] for c in cases])[
-                :, np.newaxis, np.newaxis, :
-            ]
-
-            print(
-                f"\n  [{tag}] fitting {len(cases)} cases batched...", end="", flush=True
-            )
-            try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", RuntimeWarning)
-                    result = fit_model(
-                        model_name,
-                        conc_4d,
-                        cases[0]["aif"],
-                        cases[0]["time"],
-                        fitter=fitter_name,
-                        fit_delay=True,
-                    )
-            except FittingError as e:
-                t_total = timer.perf_counter() - t_start_all
-                print(f" ({t_total:.2f}s) -> FittingError: {e}", flush=True)
-                pytest.fail(f"Batched fit_model failed: {e}")
-
-            t_fit = timer.perf_counter() - t_start_all
-            print(f" ({t_fit:.2f}s)", flush=True)
-
-            for case_idx, case in enumerate(cases):
-                recovered: dict[str, float] = {}
-                for param_name in case["true_params"]:
-                    if param_name in result.parameter_maps:
-                        recovered[param_name] = float(
-                            result.parameter_maps[param_name].values[case_idx, 0, 0]
-                        )
-
-                case_pass = _check_case_results(case, recovered)
-                if case_pass:
-                    n_pass += 1
-                    print(
-                        f"  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']} -> PASS",
-                        flush=True,
-                    )
-                else:
-                    n_fail += 1
-                    print(
-                        f"  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']} -> FAIL got={recovered} expected={case['true_params']}",
-                        flush=True,
-                    )
-
-                recovery_data.append(
-                    {
-                        "label": case["label"],
-                        "true_params": case["true_params"],
-                        "recovered_params": recovered,
-                        "passed": case_pass,
-                    }
-                )
-                delay_aif_data.append(
-                    {
-                        "label": case["label"],
-                        "time": case["time"],
-                        "aif": case["aif"],
-                        "true_delay": case["true_params"].get("delay", 0.0),
-                        "recovered_delay": recovered.get("delay"),
-                        "passed": case_pass,
-                    }
-                )
-        else:
-            # Different time/AIF per case — fit individually
-            for case_idx, case in enumerate(cases):
-                print(
-                    f"\n  [{tag}] case {case_idx + 1}/{len(cases)}: {case['label']}",
-                    end="",
-                    flush=True,
-                )
-
-                conc_4d = case["concentration"].reshape(1, 1, 1, -1)
-
-                t_case_start = timer.perf_counter()
-                try:
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore", RuntimeWarning)
-                        result = fit_model(
-                            model_name,
-                            conc_4d,
-                            case["aif"],
-                            case["time"],
-                            fitter=fitter_name,
-                            fit_delay=True,
-                        )
-                except FittingError:
-                    t_case = timer.perf_counter() - t_case_start
-                    print(f" ({t_case:.2f}s) -> FittingError", flush=True)
-                    n_fail += 1
-                    recovery_data.append(
-                        {
-                            "label": case["label"],
-                            "true_params": case["true_params"],
-                            "recovered_params": {},
-                            "passed": False,
-                        }
-                    )
-                    delay_aif_data.append(
-                        {
-                            "label": case["label"],
-                            "time": case["time"],
-                            "aif": case["aif"],
-                            "true_delay": case["true_params"].get("delay", 0.0),
-                            "recovered_delay": None,
-                            "passed": False,
-                        }
-                    )
-                    continue
-
-                t_case = timer.perf_counter() - t_case_start
-                recovered = {}
-                for param_name in case["true_params"]:
-                    if param_name in result.parameter_maps:
-                        recovered[param_name] = float(
-                            result.parameter_maps[param_name].values[0, 0, 0]
-                        )
-
-                case_pass = _check_case_results(case, recovered)
-                if case_pass:
-                    n_pass += 1
-                    print(f" ({t_case:.2f}s) -> PASS", flush=True)
-                else:
-                    n_fail += 1
-                    print(
-                        f" ({t_case:.2f}s) -> FAIL got={recovered} expected={case['true_params']}",
-                        flush=True,
-                    )
-
-                recovery_data.append(
-                    {
-                        "label": case["label"],
-                        "true_params": case["true_params"],
-                        "recovered_params": recovered,
-                        "passed": case_pass,
-                    }
-                )
-                delay_aif_data.append(
-                    {
-                        "label": case["label"],
-                        "time": case["time"],
-                        "aif": case["aif"],
-                        "true_delay": case["true_params"].get("delay", 0.0),
-                        "recovered_delay": recovered.get("delay"),
-                        "passed": case_pass,
-                    }
-                )
-
-        t_total = timer.perf_counter() - t_start_all
-        total = n_pass + n_fail
-        print(
-            f"\n  [{tag}] {total} cases, "
-            f"total: {t_total:.2f}s ({t_total / total:.2f}s/case)",
-            flush=True,
+        recovery_data = _fit_dro_cases(
+            cases, model_name, tag, fitter=fitter_name, fit_delay=True
         )
+        n_fail = sum(not r["passed"] for r in recovery_data)
+        n_pass = len(cases) - n_fail
+        total = n_pass + n_fail
         try:
             from tests.conftest import record_compliance_result
 
@@ -980,6 +792,17 @@ class TestOSIPIReferenceData:
             )
 
             out = Path("output/compliance")
+            delay_aif_data = [
+                {
+                    "label": case["label"],
+                    "time": case["time"],
+                    "aif": case["aif"],
+                    "true_delay": case["true_params"].get("delay", 0.0),
+                    "recovered_delay": fit["recovered_params"].get("delay"),
+                    "passed": fit["passed"],
+                }
+                for case, fit in zip(cases, recovery_data, strict=True)
+            ]
             plot_delay_aif_comparison(
                 tag,
                 delay_aif_data,
@@ -995,3 +818,85 @@ class TestOSIPIReferenceData:
             f"OSIPI DRO delay recovery failed for {tag}: "
             f"{n_fail}/{total} cases outside tolerance"
         )
+
+
+class TestInitialGuessDefaults:
+    """Tests for the default initial-guess methods of BasePerfusionModel."""
+
+    @pytest.mark.parametrize(
+        "model_class",
+        [
+            ToftsModel,
+            ExtendedToftsModel,
+            TwoCompartmentModel,
+            TwoCompartmentUptakeModel,
+        ],
+    )
+    def test_scalar_guess_is_batch_column(self, model_class: type) -> None:
+        """The default scalar guess is the batch guess of the one curve."""
+        model = model_class()
+        ct = 0.3 * aif + 0.01 * np.arange(60) / 60
+
+        guess = model.get_initial_guess(ct, aif, t)
+        batch = model.get_initial_guess_batch(ct[:, np.newaxis], aif, t, np)
+
+        assert isinstance(guess, model.params_class)
+        np.testing.assert_array_equal(model.params_to_array(guess), batch[:, 0])
+
+    def test_patlak_batch_guess_loops_over_scalar_guess(self) -> None:
+        """The default batch guess runs the scalar guess on each voxel."""
+        model = PatlakModel()
+        ct_batch = np.stack(
+            [
+                model.predict(t, aif, PatlakParams(Ktrans=k, vp=0.03))
+                for k in (0.05, 0.15)
+            ],
+            axis=1,
+        )
+
+        batch = model.get_initial_guess_batch(ct_batch, aif, t, np)
+
+        for v in range(2):
+            guess = model.get_initial_guess(ct_batch[:, v], aif, t)
+            np.testing.assert_array_equal(batch[:, v], model.params_to_array(guess))
+
+    def test_model_without_any_guess_raises(self) -> None:
+        """A model that implements neither guess method raises a clear error."""
+
+        @dataclass
+        class _Params(ModelParameters):
+            a: float = 0.0
+
+        class _NoGuessModel(BasePerfusionModel[_Params]):
+            params_class = _Params
+
+            @property
+            def name(self) -> str:
+                return "No guess"
+
+            @property
+            def parameters(self) -> list[str]:
+                return ["a"]
+
+            @property
+            def parameter_units(self) -> dict[str, str]:
+                return {"a": ""}
+
+            @property
+            def reference(self) -> str:
+                return "Test model"
+
+            def _predict(self, t: Any, aif: Any, params: Any, xp: Any) -> Any:
+                return params[0] * aif
+
+            def get_bounds(self) -> dict[str, tuple[float, float]]:
+                return {"a": (0.0, 1.0)}
+
+        model = _NoGuessModel()
+        t = np.linspace(0, 300, 10)
+        aif = generate_parker_aif(t)
+        match = "get_initial_guess or get_initial_guess_batch"
+        with pytest.raises(NotImplementedError, match=match):
+            model.get_initial_guess(aif, aif, t)
+        with pytest.raises(NotImplementedError, match=match):
+            model.get_initial_guess_batch(aif[:, np.newaxis], aif, t, np)

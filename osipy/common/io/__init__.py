@@ -4,7 +4,8 @@ This module provides functions for loading and exporting
 perfusion imaging data in various formats including NIfTI,
 DICOM, and BIDS.
 
-Key functions:
+Functions:
+
 - `discover_dicom()`: Scan a directory for DICOM series
 - `load_dicom_series()`: Load one or more discovered series
 - `load_nifti()`: Load NIfTI files
@@ -15,7 +16,6 @@ Key functions:
 
 from osipy.common.io.bids import (
     export_bids,
-    get_bids_subjects,
     is_bids_dataset,
     load_asl_context,
     load_bids,
@@ -31,7 +31,6 @@ __all__ = [
     # DICOM discovery + loading
     "discover_dicom",
     "export_bids",
-    "get_bids_subjects",
     "is_bids_dataset",
     "load_asl_context",
     # BIDS I/O

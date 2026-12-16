@@ -19,11 +19,15 @@ References
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
-from osipy.common.backend.array_module import get_array_module, to_numpy
-from osipy.dce.models.base import BasePerfusionModel, ModelParameters
-from osipy.dce.models.registry import register_model
+from osipy.common.convolution.expconv import expconv
+from osipy.dce.models.base import (
+    BasePerfusionModel,
+    ModelParameters,
+    _vp_at_aif_peak,
+)
+from osipy.dce.models.registry import DCE_MODELS
 
 if TYPE_CHECKING:
     import numpy as np
@@ -36,9 +40,9 @@ class TwoCompartmentParams(ModelParameters):
 
     Attributes
     ----------
-    fp : float
+    Fp : float
         Plasma flow (OSIPI: Q.PH1.002) in mL/min/100mL.
-    ps : float
+    PS : float
         Permeability-surface area product (OSIPI: Q.PH1.004) in mL/min/100mL.
     ve : float
         Extravascular extracellular volume fraction (OSIPI: Q.PH1.001),
@@ -47,34 +51,27 @@ class TwoCompartmentParams(ModelParameters):
         Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1].
     """
 
-    fp: float = 15.0  # ml/100ml/min
-    ps: float = 8.0  # ml/100ml/min
+    Fp: float = 15.0  # ml/100ml/min
+    PS: float = 8.0  # ml/100ml/min
     ve: float = 0.2
     vp: float = 0.02
 
 
-@register_model("2cxm")
+@DCE_MODELS.register("2cxm")
 class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
     """Two-Compartment Exchange Model (OSIPI: M.IC1.009).
 
     Implements the 2CXM with explicit plasma and EES compartments
     connected by bidirectional exchange.
 
-    Attributes
-    ----------
-    Fp : float
-        Plasma flow (OSIPI: Q.PH1.002), mL/min/100mL.
-    PS : float
-        Permeability-surface area product (OSIPI: Q.PH1.004), mL/min/100mL.
-    ve : float
-        Extravascular extracellular volume fraction (OSIPI: Q.PH1.001),
-        unitless fraction [0, 1].
-    vp : float
-        Plasma volume fraction (OSIPI: Q.PH1.001), unitless fraction [0, 1].
+    The model parameters are the fields of ``TwoCompartmentParams``: ``Fp``
+    (OSIPI: Q.PH1.002), ``PS`` (OSIPI: Q.PH1.004), ``ve`` (OSIPI: Q.PH1.001)
+    and ``vp`` (OSIPI: Q.PH1.001).
 
     Notes
     -----
     The tissue concentration is the bi-exponential convolution:
+
         Ct(t) = Fp * [A1*exp(λ1*t) + A2*exp(λ2*t)] ⊛ Ca(t)
 
     where λ1, λ2 are eigenvalues of the rate matrix and the
@@ -82,15 +79,17 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
     account for tracer in both plasma (vp*Cp) and EES (ve*Ce).
 
     Derived from the coupled ODEs:
+
         vp*dCp/dt = Fp*(Ca - Cp) - PS*(Cp - Ce)
         ve*dCe/dt = PS*(Cp - Ce)
 
     where:
-        - Cp, Ce are plasma and EES concentrations
-        - Ca is arterial concentration (AIF)
-        - Fp is plasma flow (OSIPI: Q.PH1.002)
-        - PS is permeability-surface area product (OSIPI: Q.PH1.004)
-        - vp, ve are volume fractions (OSIPI: Q.PH1.001)
+
+    - Cp, Ce are plasma and EES concentrations
+    - Ca is arterial concentration (AIF)
+    - Fp is plasma flow (OSIPI: Q.PH1.002)
+    - PS is permeability-surface area product (OSIPI: Q.PH1.004)
+    - vp, ve are volume fractions (OSIPI: Q.PH1.001)
 
     GPU/CPU agnostic - operates on same device as input arrays.
 
@@ -104,110 +103,19 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
     .. [3] Sourbron SP, Buckley DL. MRM 2011;66(3):735-745.
     """
 
-    @property
-    def time_unit(self) -> str:
-        """Return time unit (minutes for 2CXM)."""
-        return "minutes"
-
-    @property
-    def name(self) -> str:
-        """Return model name."""
-        return "Two-Compartment Exchange (2CXM)"
-
-    @property
-    def parameters(self) -> list[str]:
-        """Return parameter names."""
-        return ["Fp", "PS", "ve", "vp"]
-
-    @property
-    def parameter_units(self) -> dict[str, str]:
-        """Return parameter units."""
-        return {
-            "Fp": "mL/min/100mL",
-            "PS": "mL/min/100mL",
-            "ve": "fraction",
-            "vp": "fraction",
-        }
-
-    @property
-    def reference(self) -> str:
-        """Return literature citation."""
-        return "Sourbron SP, Buckley DL (2011). Magn Reson Med 66(3):735-745."
-
-    def _predict(
-        self,
-        t: "NDArray[np.floating[Any]]",
-        aif: "NDArray[np.floating[Any]]",
-        params: "NDArray[np.floating[Any]]",
-        xp: Any,
-    ) -> "NDArray[np.floating[Any]]":
-        """Predict tissue concentration.
-
-        Works for both single-voxel and batch via broadcasting.
-
-        Parameters
-        ----------
-        t : NDArray[np.floating]
-            Time points in seconds, ``(n_time,)`` or ``(n_time, 1)``.
-        aif : NDArray[np.floating]
-            Arterial input function, ``(n_time,)`` or ``(n_time, 1)``.
-        params : NDArray[np.floating]
-            ``[Fp, PS, ve, vp]`` — shape ``(4,)`` or ``(4, n_voxels)``.
-        xp : module
-            Array module (numpy or cupy).
-
-        Returns
-        -------
-        NDArray[np.floating]
-            Predicted tissue concentration.
-        """
-        fp = params[0]
-        ps = params[1]
-        ve = params[2]
-        vp = params[3]
-
-        # Convert time to model units (minutes)
-        t_min = self._convert_time(t, xp)
-
-        # Convert from ml/100ml/min to ml/ml/min
-        fp_frac = fp / 100.0
-        ps_frac = ps / 100.0
-
-        # Rate constants
-        k_pe = ps_frac / vp
-        k_ep = ps_frac / ve
-        k_in = fp_frac / vp
-
-        # Eigenvalue computation
-        a = k_in + k_pe
-        d = k_ep
-
-        trace = -(a + d)
-        det = a * d - k_ep * k_pe
-
-        discriminant = trace**2 - 4 * det
-        sqrt_disc = xp.sqrt(xp.maximum(discriminant, xp.asarray(0.0)))
-
-        lambda1 = (trace - sqrt_disc) / 2
-        lambda2 = (trace + sqrt_disc) / 2
-
-        # Amplitudes
-        beta = k_ep + k_pe
-        denom = lambda1 - lambda2
-        denom = xp.where(xp.abs(denom) < 1e-10, xp.asarray(1e-10), denom)
-        A1 = fp_frac * (lambda1 + beta) / denom
-        A2 = fp_frac * (lambda2 + beta) / (-denom)
-
-        # Exponential convolution (handles scalar and array T)
-        from osipy.common.convolution.expconv import expconv
-
-        T1 = xp.where(xp.abs(lambda1) > 1e-15, -1.0 / lambda1, xp.asarray(1e15))
-        T2 = xp.where(xp.abs(lambda2) > 1e-15, -1.0 / lambda2, xp.asarray(1e15))
-
-        conv1 = expconv(aif, T1, t_min)
-        conv2 = expconv(aif, T2, t_min)
-
-        return A1 * conv1 + A2 * conv2
+    params_class = TwoCompartmentParams
+    name = "Two-Compartment Exchange (2CXM)"
+    reference = "Sourbron SP, Buckley DL (2011). Magn Reson Med 66(3):735-745."
+    time_unit = "minutes"
+    parameters: ClassVar[list[str]] = ["Fp", "PS", "ve", "vp"]
+    """Parameter names, in the order of the parameter arrays."""
+    parameter_units: ClassVar[dict[str, str]] = {
+        "Fp": "mL/min/100mL",
+        "PS": "mL/min/100mL",
+        "ve": "fraction",
+        "vp": "fraction",
+    }
+    """Unit of each parameter."""
 
     def get_initial_guess_batch(
         self,
@@ -235,31 +143,15 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
             Initial parameter guesses, shape (4, n_voxels).
         """
         n_voxels = ct_batch.shape[1]
-
-        # vp from first-pass peak ratio
-        aif_peak_idx = xp.argmax(aif)
-        aif_peak_val = aif[aif_peak_idx]
-        ct_at_peak = ct_batch[aif_peak_idx, :]  # (n_voxels,)
-        safe_aif_peak = xp.where(
-            aif_peak_val > 0,
-            aif_peak_val,
-            xp.ones_like(aif_peak_val),
-        )
-        vp_batch = xp.where(
-            aif_peak_val > 0,
-            ct_at_peak / safe_aif_peak,
-            xp.full(n_voxels, 0.02, dtype=ct_batch.dtype),
-        )
-        vp_batch = xp.clip(vp_batch, 0.01, 0.2)
-
+        vp_batch = _vp_at_aif_peak(ct_batch, aif, 0.01, 0.2, xp)
         fp_batch = xp.full(n_voxels, 20.0, dtype=ct_batch.dtype)
         ps_batch = xp.full(n_voxels, 8.0, dtype=ct_batch.dtype)
         ve_batch = xp.full(n_voxels, 0.2, dtype=ct_batch.dtype)
 
         return xp.stack([fp_batch, ps_batch, ve_batch, vp_batch])
 
+    @override
     def get_bounds(self) -> dict[str, tuple[float, float]]:
-        """Return physiological parameter bounds."""
         return {
             "Fp": (0.1, 200.0),  # ml/100ml/min
             "PS": (0.0, 50.0),  # ml/100ml/min
@@ -267,46 +159,67 @@ class TwoCompartmentModel(BasePerfusionModel[TwoCompartmentParams]):
             "vp": (0.001, 0.3),
         }
 
-    def get_initial_guess(
+    def _predict(
         self,
-        ct: "NDArray[np.floating[Any]]",
-        aif: "NDArray[np.floating[Any]]",
         t: "NDArray[np.floating[Any]]",
-    ) -> TwoCompartmentParams:
-        """Compute initial parameter guess.
+        aif: "NDArray[np.floating[Any]]",
+        params: "NDArray[np.floating[Any]]",
+        xp: Any,
+    ) -> "NDArray[np.floating[Any]]":
+        """Predict tissue concentration from ``[Fp, PS, ve, vp]``.
 
-        GPU/CPU agnostic - converts to numpy for scalar extraction.
-
-        Parameters
-        ----------
-        ct : NDArray[np.floating]
-            Tissue concentration curve.
-        aif : NDArray[np.floating]
-            Arterial input function.
-        t : NDArray[np.floating]
-            Time points in seconds.
-
-        Returns
-        -------
-        TwoCompartmentParams
-            Initial parameter estimates.
+        ``params`` has the shape ``(4,)`` or ``(4, n_voxels)``. ``t`` (seconds)
+        and ``aif`` have the shape ``(n_time,)`` or ``(n_time, 1)``.
         """
-        xp = get_array_module(ct, aif)
+        fp = params[0]
+        ps = params[1]
+        ve = params[2]
+        vp = params[3]
 
-        # Estimate vp from first-pass
-        aif_peak_idx = int(xp.argmax(aif))
-        aif_peak = float(to_numpy(aif[aif_peak_idx]))
+        # Convert time to model units (minutes)
+        t_min = self._convert_time(t, xp)
 
-        if aif_peak > 0:
-            ct_at_peak = float(to_numpy(ct[aif_peak_idx]))
-            vp_init = ct_at_peak / aif_peak
-            vp_init = max(0.01, min(vp_init, 0.2))
-        else:
-            vp_init = 0.02
+        # Convert from ml/100ml/min to ml/ml/min
+        fp_frac = fp / 100.0
+        ps_frac = ps / 100.0
 
-        return TwoCompartmentParams(
-            fp=20.0,
-            ps=8.0,
-            ve=0.2,
-            vp=float(vp_init),
+        # Rate constants
+        k_pe = ps_frac / vp
+        k_ep = ps_frac / ve
+        k_in = fp_frac / vp
+
+        # Eigenvalues of the rate matrix [[-(k_in + k_pe), k_pe], [k_ep, -k_ep]]
+        a = k_in + k_pe
+
+        trace = -(a + k_ep)
+        det = a * k_ep - k_ep * k_pe
+
+        discriminant = trace**2 - 4 * det
+        sqrt_disc = xp.sqrt(xp.maximum(discriminant, xp.asarray(0.0)))
+
+        lambda1 = (trace - sqrt_disc) / 2
+        lambda2 = (trace + sqrt_disc) / 2
+
+        # Amplitudes
+        beta = k_ep + k_pe
+        denom = lambda1 - lambda2
+        denom = xp.where(xp.abs(denom) < 1e-10, xp.asarray(1e-10), denom)
+        amp1 = fp_frac * (lambda1 + beta) / denom
+        amp2 = fp_frac * (lambda2 + beta) / (-denom)
+
+        # Time constants of the two exponentials (expconv takes scalar or
+        # array time constants). An eigenvalue of 0 (for example PS = 0) is
+        # not divided, so that no warning is given.
+        is_decay1 = lambda1 < -1e-15
+        is_decay2 = lambda2 < -1e-15
+        tau1 = xp.where(
+            is_decay1, -1.0 / xp.where(is_decay1, lambda1, -1.0), xp.asarray(1e15)
         )
+        tau2 = xp.where(
+            is_decay2, -1.0 / xp.where(is_decay2, lambda2, -1.0), xp.asarray(1e15)
+        )
+
+        conv1 = expconv(aif, tau1, t_min)
+        conv2 = expconv(aif, tau2, t_min)
+
+        return amp1 * tau1 * conv1 + amp2 * tau2 * conv2

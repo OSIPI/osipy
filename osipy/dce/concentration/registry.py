@@ -1,37 +1,25 @@
-"""Concentration model registry."""
+"""Signal-to-concentration model registry for osipy.
 
-import logging
-from collections.abc import Callable
+``CONCENTRATION_MODELS`` is the ``Registry`` of all
+``BaseConcentrationModel`` subclasses.
 
-from osipy.common.exceptions import DataValidationError
+Add a component with ``@CONCENTRATION_MODELS.register("name")``. Make one with
+``CONCENTRATION_MODELS.create("name")``. List the names with ``CONCENTRATION_MODELS.names()``.
+"""
 
-logger = logging.getLogger(__name__)
+from __future__ import annotations
 
-_CONCENTRATION_MODEL_REGISTRY: dict[str, Callable] = {}
+from osipy.common.registry import Registry
+from osipy.dce.concentration.base import BaseConcentrationModel
 
+CONCENTRATION_MODELS: Registry[BaseConcentrationModel] = Registry(
+    "concentration model", BaseConcentrationModel
+)
+"""Registry of the signal-to-concentration models (``BaseConcentrationModel`` subclasses).
 
-def register_concentration_model(name: str):
-    """Decorator to register a concentration conversion model."""
+``CONCENTRATION_MODELS.names()`` gives the registered names.
+"""
 
-    def decorator(func: Callable) -> Callable:
-        if name in _CONCENTRATION_MODEL_REGISTRY:
-            logger.warning("Overwriting concentration model '%s'", name)
-        _CONCENTRATION_MODEL_REGISTRY[name] = func
-        return func
-
-    return decorator
-
-
-def get_concentration_model(name: str) -> Callable:
-    """Get a concentration conversion model by name."""
-    if name not in _CONCENTRATION_MODEL_REGISTRY:
-        valid = ", ".join(sorted(_CONCENTRATION_MODEL_REGISTRY.keys()))
-        raise DataValidationError(
-            f"Unknown concentration model: {name}. Valid: {valid}",
-        )
-    return _CONCENTRATION_MODEL_REGISTRY[name]
-
-
-def list_concentration_models() -> list[str]:
-    """List registered concentration conversion models."""
-    return sorted(_CONCENTRATION_MODEL_REGISTRY.keys())
+__all__ = [
+    "CONCENTRATION_MODELS",
+]

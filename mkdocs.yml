@@ -3,28 +3,36 @@ site_description: OSIPI-compliant MRI perfusion analysis library
 site_url: https://osipy.readthedocs.io
 repo_url: https://github.com/OSIPI/osipy
 repo_name: OSIPI/osipy
+edit_uri: edit/main/docs/
 copyright: "Copyright 2026 OSIPI and the osipy developers — Apache-2.0"
+
+# Files in docs/ that are not pages: the generator scripts (gen-files and
+# mkdocstrings load them by path) and the figure scripts.
+exclude_docs: |
+  *.py
+  __pycache__/
+  /scripts/
 
 theme:
   name: material
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
-        icon: material/link
+        icon: material/brightness-auto
         name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
       primary: indigo
       accent: indigo
       toggle:
-        icon: material/toggle-switch
+        icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: black
+      primary: indigo
       accent: indigo
       toggle:
-        icon: material/toggle-switch-off
+        icon: material/brightness-4
         name: Switch to system preference
   features:
     - content.action.edit
@@ -75,6 +83,9 @@ plugins:
         python:
           paths: [.]
           options:
+            extensions:
+              - griffe_inherited_docstrings
+              - docs/griffe_rst_references.py
             docstring_style: numpy
             docstring_section_style: spacy
             show_source: false
@@ -89,8 +100,6 @@ plugins:
 
 markdown_extensions:
   - pymdownx.highlight:
-      anchor_linenums: true
-      line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
   - pymdownx.superfences:
@@ -108,7 +117,9 @@ markdown_extensions:
   - pymdownx.mark
   - pymdownx.critic
   - pymdownx.keys
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      base_path: !relative $config_dir
+      check_paths: true
   - admonition
   - pymdownx.details
   - attr_list
@@ -141,25 +152,27 @@ nav:
     - how-to/index.md
     - Data Loading:
       - Load Perfusion Data: how-to/load-perfusion-data.md
-    - AIF Selection:
-      - Use Custom AIF: how-to/use-custom-aif.md
-      - Choose Population AIF: how-to/choose-population-aif.md
-    - GPU Acceleration:
-      - Configure GPU/CPU Backend: how-to/enable-gpu-acceleration.md
-    - Export & Visualization:
-      - Export BIDS: how-to/export-bids.md
-      - Visualize Maps: how-to/visualize-parameter-maps.md
-    - Model Fitting:
-      - Compare Models: how-to/fit-multiple-models.md
-      - Handle Failures: how-to/handle-fitting-failures.md
     - Pipelines:
       - Run Pipeline from YAML (CLI): how-to/run-pipeline-cli.md
       - Run Complete Pipeline (Python API): how-to/run-complete-pipeline.md
+    - AIF Selection:
+      - Use Custom AIF: how-to/use-custom-aif.md
+      - Choose Population AIF: how-to/choose-population-aif.md
+    - Model Fitting:
+      - Compare Models: how-to/fit-multiple-models.md
+      - Handle Failures: how-to/handle-fitting-failures.md
+      - Validate Against a DRO: how-to/validate-against-dro.md
+    - Export & Visualization:
+      - Export BIDS: how-to/export-bids.md
+      - Visualize Maps: how-to/visualize-parameter-maps.md
+    - GPU Acceleration:
+      - Configure GPU/CPU Backend: how-to/enable-gpu-acceleration.md
     - Extension:
-      - Add Pharmacokinetic Model: how-to/add-pharmacokinetic-model.md
-      - Add ASL Model: how-to/add-asl-quantification-model.md
-      - Add Deconvolution Method: how-to/add-deconvolution-method.md
-      - Add BBB ASL Model: how-to/add-bbb-asl-model.md
+      - Add DCE Component: how-to/add-pharmacokinetic-model.md
+      - Add ASL Component: how-to/add-asl-quantification-model.md
+      - Add IVIM Component: how-to/add-ivim-component.md
+      - Add DSC Component: how-to/add-dsc-component.md
+      - Add Fitter: how-to/add-fitter.md
   - Reference: reference/
   - Explanation:
     - explanation/index.md

@@ -18,16 +18,19 @@ PK models describe these relationships mathematically.
 
 Most models divide tissue into two compartments:
 
-![DCE two-compartment model: plasma and EES compartments with Ktrans and kep exchange.](../assets/figures/dce_compartments.png)
+<figure markdown="span">
+![Diagram of the plasma and EES compartments](../assets/figures/dce_compartments.svg)
+<figcaption>The contrast agent arrives in the blood plasma with the arterial input, and exchanges between the plasma and the extravascular extracellular space (EES).</figcaption>
+</figure>
 
-**Parameters:**
-
-- **Cp(t)**: Plasma concentration (from AIF)
-- **Ce(t)**: EES concentration (what we estimate)
-- **Ktrans**: Volume transfer constant (plasma → EES)
-- **kep**: Rate constant (EES → plasma), where kep = Ktrans/ve
-- **vp**: Plasma volume fraction
-- **ve**: EES volume fraction
+| Symbol | Meaning |
+|--------|---------|
+| Cp(t) | Plasma concentration (from AIF) |
+| Ce(t) | EES concentration (what we estimate) |
+| Ktrans | Volume transfer constant (plasma → EES) |
+| kep | Rate constant (EES → plasma), where kep = Ktrans/ve |
+| vp | Plasma volume fraction |
+| ve | EES volume fraction |
 
 ## Model Equations
 
@@ -39,15 +42,7 @@ $$
 C_t(t) = K^{trans} \int_0^t C_p(\tau) \cdot e^{-k_{ep}(t-\tau)} d\tau
 $$
 
-**Parameters**: Ktrans, ve (2 parameters)
-
-**Assumptions**:
-
-- Blood plasma volume is negligible
-- Fast exchange between plasma and EES
-- First-pass effects are small
-
-**Best for**: Tissues with low vascularity, simple analysis
+The model has 2 parameters: Ktrans and ve. It assumes that the blood plasma volume is negligible, that the exchange between plasma and EES is fast, and that first-pass effects are small. Use it for tissues with low vascularity or for a simple analysis.
 
 ### Extended Tofts model
 
@@ -57,15 +52,7 @@ $$
 C_t(t) = v_p \cdot C_p(t) + K^{trans} \int_0^t C_p(\tau) \cdot e^{-k_{ep}(t-\tau)} d\tau
 $$
 
-**Parameters**: Ktrans, ve, vp (3 parameters)
-
-**Improvements over Standard Tofts**:
-
-- Accounts for contrast in blood vessels
-- More accurate for highly vascular tissues
-- Better first-pass characterization
-
-**Best for**: Tumors, brain tissue, general use
+The model has 3 parameters: Ktrans, ve and vp. Compared with the Standard Tofts model, it accounts for the contrast agent in the blood vessels, is more accurate for highly vascular tissues, and describes the first pass better. Use it for tumors, brain tissue and general use.
 
 ### Patlak model
 
@@ -75,66 +62,50 @@ $$
 C_t(t) = v_p \cdot C_p(t) + K^{trans} \int_0^t C_p(\tau) d\tau
 $$
 
-**Parameters**: Ktrans, vp (2 parameters)
-
-**Assumptions**:
-
-- Contrast doesn't return from EES to plasma
-- Valid when kep is very small
-- Graphical analysis is possible
-
-**Best for**: Early enhancement, highly permeable tissues, screening
+The model has 2 parameters: Ktrans and vp. It assumes that contrast agent does not return from the EES to the plasma, which is valid when kep is negligible. A graphical analysis is possible. Use it for early enhancement, highly permeable tissues and screening.
 
 ### Two-compartment exchange model (2CXM)
 
-The most complete model separates flow and permeability:
+The most complete model separates flow and permeability. It has a plasma compartment and an EES compartment that exchange contrast agent in the two directions. In this model and in the 2CUM, $C_a$ is the arterial concentration (the AIF) and $C_p$ is the concentration in the capillary plasma:
 
 $$
-C_t(t) = F_p \cdot \left[ (1-E) \cdot R(t) + E \cdot e^{-k_{ep}t} \right] \otimes C_p(t)
+v_p \frac{dC_p}{dt} = F_p (C_a - C_p) - PS \, (C_p - C_e), \qquad
+v_e \frac{dC_e}{dt} = PS \, (C_p - C_e)
 $$
 
-Where E (extraction fraction) relates to PS (permeability-surface area):
+The tissue concentration $C_t = v_p C_p + v_e C_e$ is the convolution of the AIF with a bi-exponential function:
 
 $$
-E = 1 - e^{-PS/F_p}
+C_t(t) = F_p \left[ A_1 e^{\lambda_1 t} + A_2 e^{\lambda_2 t} \right] \otimes C_a(t)
 $$
 
-**Parameters**: Fp, PS, ve, vp (4 parameters)
+$$
+\lambda_{1,2} = \frac{1}{2} \left[ -(\alpha + k) \mp \sqrt{(\alpha + k)^2 - \frac{4 \, F_p \, PS}{v_p v_e}} \right], \qquad
+A_1 = \frac{\lambda_1 + \beta}{\lambda_1 - \lambda_2}, \qquad
+A_2 = \frac{\lambda_2 + \beta}{\lambda_2 - \lambda_1}
+$$
 
-**Advantages**:
+Where $\alpha = (F_p + PS)/v_p$, $k = PS/v_e$ and $\beta = PS/v_e + PS/v_p$. In these equations, $F_p$ and $PS$ are in mL/min/mL and $t$ is in minutes. osipy takes and returns $F_p$ and $PS$ in mL/min/100mL.
 
-- Separates flow (Fp) from permeability (PS)
-- Most physiologically accurate
-- Can identify flow-limited vs permeability-limited regimes
-
-**Requirements**:
-
-- High temporal resolution (< 2 seconds)
-- Good SNR
-- Sufficient timepoints
+The model has 4 parameters: Fp, PS, ve and vp. It separates flow (Fp) from permeability (PS), is the most physiologically accurate of these models, and can identify flow-limited vs permeability-limited regimes. It needs a high temporal resolution (a frame interval below 2 seconds), a good SNR and sufficient timepoints.
 
 ### Two-compartment uptake model (2CUM)
 
 A simplification of 2CXM that assumes unidirectional uptake (no backflux from EES):
 
 $$
-C_t(t) = v_p \cdot C_p(t) + F_p \int_0^t e^{-(F_p + PS)/v_p \cdot \tau} \cdot C_p(t - \tau) \, d\tau
+C_t(t) = F_p \left[ (1 - E) \, e^{-t/T_p} \otimes C_a(t) + E \int_0^t C_a(\tau) \, d\tau \right]
 $$
 
-**Parameters**: Fp, PS, vp (3 parameters)
+$$
+E = \frac{PS}{F_p + PS}, \qquad T_p = \frac{v_p}{F_p + PS}
+$$
 
-**Assumptions**:
+The first term is the contrast agent in the plasma. The second term is the contrast agent that the EES takes up. $E$ is the extraction fraction and $T_p$ is the mean transit time of the plasma compartment. The units are those of the 2CXM equations.
 
-- No backflux from EES to plasma (like Patlak, but with explicit flow)
-- Separates flow from permeability (like 2CXM, but simpler)
+The model has 3 parameters: Fp, PS and vp. Like Patlak, it assumes no backflux from EES to plasma, but it has an explicit flow and separates flow from permeability. Like 2CXM, it separates flow from permeability, but it is simpler: it drops ve and assumes unidirectional transfer. With 3 parameters, it is more identifiable than 2CXM with fewer timepoints.
 
-**Best for**: Tissues where contrast accumulates but does not wash out significantly during the acquisition window, or when the 4-parameter 2CXM is poorly identifiable.
-
-**Relationship to other models**:
-
-- Simplification of 2CXM (drops ve, assumes unidirectional transfer)
-- Like Patlak with explicit flow and permeability separation
-- 3 parameters make it more identifiable than 2CXM with fewer timepoints
+Use it for tissues where contrast accumulates but does not wash out significantly during the acquisition window, or when the 4-parameter 2CXM is poorly identifiable.
 
 ## Model Comparison
 
@@ -150,7 +121,7 @@ $$
 
 ### Convolution Operation
 
-The integral in these models is a **convolution** of the AIF with an impulse response:
+The integral in these models is a convolution of the AIF with an impulse response:
 
 $$
 C_t(t) = C_p(t) \otimes h(t)
@@ -162,7 +133,7 @@ $$
 h(t) = K^{trans} \cdot e^{-k_{ep}t} + v_p \cdot \delta(t)
 $$
 
-osipy supports several convolution methods for this (piecewise-linear, exponential, FFT).
+Tofts, Extended Tofts, 2CXM and 2CUM use one convolution method, the recursive exponential convolution (`expconv`). This method integrates the exponential function exactly and interpolates the AIF linearly between the time points. Patlak and the uptake term of 2CUM need only the cumulative integral of the AIF.
 
 ### Relationship Between Parameters
 
@@ -180,38 +151,13 @@ This means:
 
 ### Units and Scaling
 
-osipy uses:
-
-- **Time**: seconds (input), minutes (internal model)
-- **Ktrans**: min⁻¹
-- **ve, vp**: unitless volume fractions [0, 1] (CAPLEX lists mL/100mL; osipy uses the equivalent fraction form, numerically 100× smaller)
-- **Concentration**: mM (millimolar)
-
-The time conversion happens automatically:
-
-!!! example "Automatic time unit conversion in osipy"
-
-    ```python
-    # Public API uses seconds
-    result = osipy.fit_model("extended_tofts", concentration, aif, time_in_seconds)
-
-    # Internally, models use minutes for Ktrans units
-    time_minutes = time_seconds / 60
-    ```
+You give time in seconds. The models convert time to minutes, thus Ktrans is in min⁻¹. ve and vp are fractions from 0 to 1. For the full list of units, see [Unit Conventions](osipi-standards.md#unit-conventions).
 
 ## Physiological Interpretation
 
 ### What Ktrans Tells You
 
-Ktrans reflects the combined effect of:
-
-1. **Blood flow (F)**: Delivery of contrast
-2. **Permeability (PS)**: Vessel leakiness
-
-In different regimes:
-
-- **Flow-limited** (high permeability): Ktrans ≈ F
-- **Permeability-limited** (low flow): Ktrans ≈ PS
+Ktrans reflects the combined effect of blood flow (F), which delivers the contrast agent, and permeability (PS), the leakiness of the vessels. In the flow-limited regime (high permeability), Ktrans ≈ F. In the permeability-limited regime (low flow), Ktrans ≈ PS.
 
 For tumors, high Ktrans often indicates:
 
@@ -221,27 +167,17 @@ For tumors, high Ktrans often indicates:
 
 ### What ve Tells You
 
-ve represents the extravascular, extracellular space:
-
-- **High ve**: More space for contrast accumulation
-- **Low ve**: Dense tissue, high cellularity (like tumors)
+ve represents the extravascular, extracellular space. A high ve means more space for contrast accumulation. A low ve means dense tissue with high cellularity (like tumors).
 
 ### What vp Tells You
 
-vp represents blood plasma volume:
-
-- **High vp**: Highly vascular tissue
-- **Low vp**: Poorly perfused tissue
+vp represents blood plasma volume. A high vp means highly vascular tissue. A low vp means poorly perfused tissue.
 
 ## Model Selection Guidelines
 
 ### Start with Extended Tofts
 
-For most applications, Extended Tofts is a good default:
-
-- 3 parameters capture most variance
-- Robust to different tissue types
-- Widely validated
+For most applications, Extended Tofts is a good default. Its 3 parameters capture most variance, and it tolerates different tissue types.
 
 ### Use Standard Tofts When
 
@@ -263,67 +199,45 @@ For most applications, Extended Tofts is a good default:
 
 ### Use 2CXM When
 
-- High temporal resolution available (TR < 2s)
+- High temporal resolution available (a frame interval below 2 s)
 - Need to separate F from PS with full exchange
 - Research applications
 
 ## Arterial Delay
 
-In practice, the AIF may arrive at different times in different tissue regions. osipy supports automatic arterial delay estimation during fitting:
-
-!!! example "Fit with automatic delay estimation"
-
-    ```python
-    result = osipy.fit_model(
-        "extended_tofts", concentration, aif, time,
-        fit_delay=True  # Estimate arterial delay per voxel
-    )
-
-    # Access delay map (in seconds)
-    delay = result.parameter_maps["delay"].values
-    ```
+The AIF may arrive at different times in different tissue regions. osipy can estimate the arterial delay of each voxel during the fit: `fit_model(..., fit_delay=True)` adds a `delay` map, in seconds.
 
 This works with any model (Tofts, Extended Tofts, Patlak, 2CXM, 2CUM). The delay parameter shifts the AIF in time before convolution with the impulse response function.
+For the code, see [AIF Timing Mismatch](../how-to/handle-fitting-failures.md#aif-timing-mismatch).
 
 ## Fitting Considerations
 
 ### Identifiability
 
-Not all parameters are always identifiable:
-
-- **Low SNR**: May only reliably fit 2 parameters
-- **Short acquisition**: Limited ability to estimate ve
-- **No early data**: Can't distinguish vp
+Not all parameters are always identifiable. With a low SNR, the fit may be reliable for only 2 parameters. A short acquisition limits the ability to estimate ve. Without early data, the fit cannot distinguish vp.
 
 ### Initial Guesses
 
-osipy uses physiologically reasonable defaults:
+osipy computes the start values of each voxel from the data. For example:
 
-!!! example "Default initial guesses for fitting"
+- Ktrans (Tofts, Extended Tofts): 0.1 × max(C_t) / max(AIF), limited to the range 0 to 5 min⁻¹.
+- vp (Extended Tofts, 2CXM, 2CUM): C_t / AIF at the time of the AIF peak, limited to a range that depends on the model (0.001 to 0.1 for Extended Tofts).
+- ve: 0.2.
+- Fp and PS: 20 and 8 mL/min/100mL for 2CXM, 15 and 2 mL/min/100mL for 2CUM.
 
-    ```python
-    # Default initial guesses
-    {
-        'Ktrans': 0.1,   # min⁻¹
-        've': 0.2,       # fraction
-        'vp': 0.02,      # fraction
-    }
-    ```
+To replace a start value, use the `initial_guess` argument of `fit_model`, for example `initial_guess={"ve": 0.3}`.
 
 ### Parameter Bounds
 
-Constraints ensure physiological plausibility:
+The bounds keep the parameters physiologically plausible:
 
-!!! example "Default parameter bounds"
+| Parameter | Lower | Upper | Unit |
+|-----------|-------|-------|------|
+| Ktrans | 0.0 | 5.0 | min⁻¹ |
+| ve | 0.001 | 1.0 | fraction |
+| vp | 0.0 | 1.0 | fraction |
 
-    ```python
-    # Default bounds (Extended Tofts)
-    {
-        'Ktrans': (0.0, 5.0),   # min⁻¹
-        've': (0.001, 1.0),     # fraction
-        'vp': (0.0, 1.0),      # fraction
-    }
-    ```
+These are the defaults of the Extended Tofts model. `model.get_bounds()` gives the bounds of each model.
 
 ## References
 

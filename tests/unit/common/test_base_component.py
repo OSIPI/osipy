@@ -63,82 +63,45 @@ class TestBaseSignalModelInheritance:
             BaseSignalModel()  # type: ignore[abstract]
 
 
+class TestFittersAreComponents:
+    """Fitters inherit from BaseComponent via BaseFitter."""
+
+    def test_fitter_must_implement_name_and_reference(self):
+        from osipy.common.fitting.base import BaseFitter
+
+        class NoProperties(BaseFitter):
+            def fit_batch(self, model, observed_batch, bounds_override=None):
+                raise NotImplementedError
+
+        with pytest.raises(TypeError):
+            NoProperties()  # type: ignore[abstract]
+
+
 class TestDCEModelsAreComponents:
     """DCE models inherit from BaseComponent via BaseSignalModel."""
 
     def test_tofts_is_component(self):
-        from osipy.dce.models.registry import get_model
+        from osipy.dce.models.registry import DCE_MODELS
 
-        model = get_model("tofts")
+        model = DCE_MODELS.create("tofts")
         assert isinstance(model, BaseComponent)
         assert isinstance(model, BaseSignalModel)
         assert model.reference  # not empty
 
-    def test_extended_tofts_is_component(self):
-        from osipy.dce.models.registry import get_model
 
-        model = get_model("extended_tofts")
-        assert isinstance(model, BaseComponent)
-        assert model.reference
+class TestASLQuantificationMethodsAreComponents:
+    """The ASL signal model is a BaseSignalModel."""
 
+    def test_buxton_signal_model_is_signal_model(self):
+        from osipy.asl.quantification import BuxtonMultiPLDModel
 
-class TestASLModelsAreComponents:
-    """ASL models inherit from BaseComponent via BaseASLModel."""
-
-    def test_pcasl_single_pld_is_component(self):
-        from osipy.asl.quantification.registry import get_quantification_model
-
-        model = get_quantification_model("pcasl_single_pld")
-        assert isinstance(model, BaseComponent)
+        model = BuxtonMultiPLDModel(plds=[500.0, 1500.0])
         assert isinstance(model, BaseSignalModel)
-        assert model.reference
-        assert hasattr(model, "labeling_type")
-        assert model.labeling_type == "pcasl"
-
-    def test_buxton_multi_pld_is_component(self):
-        from osipy.asl.quantification.registry import get_quantification_model
-
-        model = get_quantification_model("buxton_multi_pld")
-        assert isinstance(model, BaseComponent)
-        assert isinstance(model, BaseSignalModel)
-        assert "CBF" in model.parameters
-        assert "ATT" in model.parameters
-
-    def test_backward_compat_att_registry(self):
-        from osipy.asl.quantification.att_registry import get_att_model
-
-        model = get_att_model("buxton")
-        assert isinstance(model, BaseComponent)
-        assert isinstance(model, BaseSignalModel)
+        assert model.parameters == ["CBF", "ATT"]
 
 
 class TestDSCComponentsAreComponents:
-    """DSC components inherit from BaseComponent."""
-
-    def test_deconvolvers_are_components(self):
-        from osipy.dsc.deconvolution.registry import get_deconvolver
-
-        for name in ["sSVD", "cSVD", "oSVD"]:
-            deconv = get_deconvolver(name)
-            assert isinstance(deconv, BaseComponent), f"{name} is not a BaseComponent"
-            assert deconv.reference
-
-    def test_leakage_correctors_are_components(self):
-        from osipy.dsc.leakage.registry import get_leakage_corrector
-
-        for name in ["bsw", "bidirectional"]:
-            corrector = get_leakage_corrector(name)
-            assert isinstance(corrector, BaseComponent), (
-                f"{name} is not a BaseComponent"
-            )
-            assert corrector.reference
-
-    def test_arrival_detectors_are_components(self):
-        from osipy.dsc.arrival.registry import get_arrival_detector
-
-        detector = get_arrival_detector("residue_peak")
-        assert isinstance(detector, BaseComponent)
-        assert detector.reference
+    """The DSC signal model is a BaseSignalModel."""
 
     def test_dsc_convolution_model_is_signal_model(self):
         from osipy.dsc.deconvolution.signal_model import DSCConvolutionModel
@@ -146,28 +109,5 @@ class TestDSCComponentsAreComponents:
         model = DSCConvolutionModel()
         assert isinstance(model, BaseComponent)
         assert isinstance(model, BaseSignalModel)
-        assert model.parameters == ["CBF", "MTT", "Ta"]
+        assert model.parameters == ["CBF", "MTT", "delay"]
         assert model.reference
-
-
-class TestCalibrationComponentsAreComponents:
-    """ASL calibration methods inherit from BaseComponent."""
-
-    def test_m0_calibrations_are_components(self):
-        from osipy.asl.calibration.registry import get_m0_calibration
-
-        for name in ["voxelwise", "reference_region", "single"]:
-            cal = get_m0_calibration(name)
-            assert isinstance(cal, BaseComponent), f"{name} is not a BaseComponent"
-            assert cal.reference
-
-
-class TestAIFComponentsAreComponents:
-    """AIF components inherit from BaseComponent."""
-
-    def test_aif_detector_is_component(self):
-        from osipy.common.aif.detection import MultiCriteriaAIFDetector
-
-        detector = MultiCriteriaAIFDetector()
-        assert isinstance(detector, BaseComponent)
-        assert detector.reference

@@ -1,8 +1,8 @@
 """Custom exceptions for osipy.
 
 This module defines the exception hierarchy for error handling across
-all osipy modules. Following Constitution Principle VI, all exceptions
-provide explicit, informative error messages.
+all osipy modules. Each exception gives an explicit, informative error
+message.
 """
 
 
@@ -29,6 +29,7 @@ class DataValidationError(OsipyError):
     """Raised when input data fails validation.
 
     This exception is raised when:
+
     - Data has invalid shape or dimensions
     - Data contains unexpected NaN or infinite values
     - Data type is incompatible with expected operations
@@ -49,12 +50,13 @@ class FittingError(OsipyError):
     """Raised when model fitting fails.
 
     This exception is raised when:
+
     - Fitting algorithm fails to converge
     - All voxels fail fitting (complete failure)
     - Invalid fitting parameters are provided
     - Numerical issues prevent fitting
 
-    Note that individual voxel fitting failures do NOT raise this
+    Individual voxel fitting failures do NOT raise this
     exception; instead, those voxels are marked in the quality mask.
     This exception is reserved for complete/catastrophic failures.
 
@@ -73,6 +75,7 @@ class AIFError(OsipyError):
     """Raised when AIF extraction or validation fails.
 
     This exception is raised when:
+
     - Automatic AIF detection fails
     - AIF ROI contains insufficient voxels
     - AIF curve has unexpected shape or timing
@@ -93,6 +96,7 @@ class IOError(OsipyError):
     """Raised when file I/O operations fail.
 
     This exception is raised when:
+
     - File format is not recognized
     - File cannot be read or written
     - BIDS export validation fails

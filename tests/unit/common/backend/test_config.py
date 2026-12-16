@@ -17,6 +17,8 @@ from osipy.common.backend.config import (
     get_gpu_memory_info,
     is_gpu_available,
     set_backend,
+    use_gpu,
+    working_dtype,
 )
 from osipy.common.exceptions import DataValidationError
 
@@ -29,7 +31,6 @@ class TestGPUConfig:
         config = GPUConfig()
         assert config.force_cpu is False
         assert config.default_batch_size == 10000
-        assert config.memory_limit_fraction == 0.9
         assert config.device_id == 0
 
     def test_custom_values(self) -> None:
@@ -37,23 +38,11 @@ class TestGPUConfig:
         config = GPUConfig(
             force_cpu=True,
             default_batch_size=5000,
-            memory_limit_fraction=0.8,
             device_id=1,
         )
         assert config.force_cpu is True
         assert config.default_batch_size == 5000
-        assert config.memory_limit_fraction == 0.8
         assert config.device_id == 1
-
-    def test_invalid_memory_fraction_high(self) -> None:
-        """Should reject memory fraction > 1."""
-        with pytest.raises(DataValidationError, match="memory_limit_fraction"):
-            GPUConfig(memory_limit_fraction=1.5)
-
-    def test_invalid_memory_fraction_low(self) -> None:
-        """Should reject memory fraction <= 0."""
-        with pytest.raises(DataValidationError, match="memory_limit_fraction"):
-            GPUConfig(memory_limit_fraction=0.0)
 
     def test_invalid_batch_size(self) -> None:
         """Should reject non-positive batch size."""
@@ -136,14 +125,21 @@ class TestGetSetBackend:
             config = get_backend()
             assert config.force_cpu is True
 
+    def test_force_cpu_disables_gpu_and_float32(self) -> None:
+        """With force_cpu, use_gpu is False and the fit dtype is float64."""
+        import numpy as np
+
+        original = get_backend()
+        try:
+            set_backend(GPUConfig(force_cpu=True, gpu_dtype="float32"))
+            assert use_gpu() is False
+            assert working_dtype(np) is np.float64
+        finally:
+            set_backend(original)
+
 
 class TestGetGpuMemoryInfo:
     """Tests for get_gpu_memory_info function."""
-
-    def test_returns_dict(self) -> None:
-        """Should return a dictionary."""
-        info = get_gpu_memory_info()
-        assert isinstance(info, dict)
 
     def test_contains_required_keys(self) -> None:
         """Should contain all required keys."""

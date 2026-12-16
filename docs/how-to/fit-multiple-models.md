@@ -1,251 +1,167 @@
 # How to Compare Multiple DCE Models
 
-Fit and compare different pharmacokinetic models to determine which best describes your data.
+Fit two or more pharmacokinetic models to the same data and compare the fits.
 
-## Via CLI
+The examples use three inputs:
 
-Run separate configs with different models and compare outputs:
+- `concentration`: a float array `(x, y, z, t)`, in mM.
+- `time`: a float array `(t,)`, in seconds.
+- `aif`: an `osipy.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
 
-```bash
-# Generate a base config
-osipy --dump-defaults dce > config_tofts.yaml
-# Edit config_tofts.yaml: set model.method: tofts, then copy and change the name
-osipy config_tofts.yaml data.nii.gz -o results/tofts/
-osipy config_etofts.yaml data.nii.gz -o results/extended_tofts/
-osipy config_patlak.yaml data.nii.gz -o results/patlak/
-```
+The last section also uses `tumor_mask`, a bool array `(x, y, z)`.
 
-The only field that changes between configs is `pipeline.model.method`
-(`tofts`, `extended_tofts`, `patlak`, `2cum`, or `2cxm`). Compare the output
-parameter maps and R² maps across runs.
+??? example "Make example data"
+
+    The curves are Extended Tofts curves without noise, 60 frames of 2 s. Eight voxels hold the arterial curve.
+
+    ```python
+    import numpy as np
+
+    import osipy
+
+    rng = np.random.default_rng(0)
+    time = np.arange(60) * 2.0  # seconds
+    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
+    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
+    concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
+    truth_ktrans = truth[0].reshape(8, 8, 4)
+
+    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    tumor_mask = np.zeros((8, 8, 4), dtype=bool)
+    tumor_mask[5:, 5:, :] = True  # 36 voxels
+    ```
 
 ## Available Models
 
-osipy provides five pharmacokinetic models:
+| Registry name | Model | Parameters | Use Case |
+|---------------|-------|------------|----------|
+| `tofts` | Standard Tofts | Ktrans, ve | Simple exchange, low vp |
+| `extended_tofts` | Extended Tofts | Ktrans, ve, vp | General use, tumors |
+| `patlak` | Patlak | Ktrans, vp | Unidirectional influx |
+| `2cum` | 2CUM | Fp, PS, vp | Unidirectional uptake, flow/permeability separation |
+| `2cxm` | 2CXM | Fp, PS, ve, vp | High temporal resolution, full exchange |
 
-| Model | Parameters | Use Case |
-|-------|------------|----------|
-| Standard Tofts | Ktrans, ve | Simple exchange, low vp |
-| Extended Tofts | Ktrans, ve, vp | General use, tumors |
-| Patlak | Ktrans, vp | Unidirectional influx |
-| 2CUM | Fp, PS, vp | Unidirectional uptake, flow/permeability separation |
-| 2CXM | Fp, PS, ve, vp | High temporal resolution, full exchange |
+## Fit All Models
 
-## Fit All Models (Python API)
-
-Fit each model to the same data:
+Fit each model to the same data. The key of each result is the registry name:
 
 ```python
+import numpy as np
+
 import osipy
-import numpy as np
 
-# Your data
-# concentration: 4D array (x, y, z, time)
-# aif: ArterialInputFunction
-# time: 1D array of time points
-
-# Fit all models
-results = {}
-
-# Standard Tofts
-results['tofts'] = osipy.fit_model(
-    "tofts", concentration, aif, time
-)
-
-# Extended Tofts
-results['extended'] = osipy.fit_model(
-    "extended_tofts", concentration, aif, time
-)
-
-# Patlak
-results['patlak'] = osipy.fit_model(
-    "patlak", concentration, aif, time
-)
-
-# Two-compartment uptake model
-results['2cum'] = osipy.fit_model(
-    "2cum", concentration, aif, time
-)
-
-# Two-compartment exchange model
-results['2cxm'] = osipy.fit_model(
-    "2cxm", concentration, aif, time
-)
+models = ["tofts", "extended_tofts", "patlak", "2cum", "2cxm"]
+results = {name: osipy.fit_model(name, concentration, aif, time) for name in models}
 ```
 
-## Compare Model Fit Quality
+## Compare the R² of the Models
 
-Use R² to compare goodness of fit:
+`quality_mask` marks the voxels that a model fitted. It is not an R² filter.
+Compare the models in the voxels that each model fitted:
 
 ```python
-# Create combined quality mask (valid in all models)
-combined_mask = np.ones_like(results['tofts'].quality_mask, dtype=bool)
+combined_mask = np.all([result.quality_mask for result in results.values()], axis=0)
+print(f"Voxels fitted by all models: {combined_mask.sum()}")
+
 for name, result in results.items():
-    combined_mask &= (result.quality_mask > 0)
+    r2 = result.r_squared_map[combined_mask]
+    print(f"{name:15s} R² = {r2.mean():.4f} ± {r2.std():.4f}")
+```
 
-print(f"Voxels valid in all models: {combined_mask.sum()}")
+For the example data, the mask has 256 voxels. The mean R² is 1.0000 for `extended_tofts`, which made the data, 0.8697 for `patlak` and 0.6487 for `tofts`.
 
-# Compare R² values
-print("\nModel Comparison (R²):")
+## Compare with an Information Criterion
+
+R² does not decrease when a model has more parameters. An information criterion adds a penalty for each parameter.
+
+For a least-squares fit, the Akaike information criterion (AIC) is $n \ln(\mathrm{RSS}/n) + 2k$.
+$n$ is the number of time points, $k$ is the number of fitted parameters, and RSS is the residual sum of squares.
+This form assumes that the residuals are independent and Gaussian with one variance, and that the fit found the least-squares minimum.
+
+osipy gives $R^2 = 1 - \mathrm{RSS}/\mathrm{TSS}$, thus $\mathrm{RSS} = (1 - R^2)\,\mathrm{TSS}$ and
+
+$$
+\mathrm{AIC} = n \ln(1 - R^2) + 2k + n \ln(\mathrm{TSS}/n)
+$$
+
+The total sum of squares (TSS) of a voxel is the same for each model, thus the last term has no effect on the comparison and the code omits it.
+A lower AIC is better.
+
+```python
+n_points = time.size
+aic = {}
 for name, result in results.items():
-    r2_values = result.r_squared_map[combined_mask]
-    print(f"  {name:12s}: {r2_values.mean():.4f} ± {r2_values.std():.4f}")
+    n_params = len(osipy.DCE_MODELS.create(name).parameters)
+    # RSS / TSS = 1 - R². The lower limit prevents log(0) for a perfect fit.
+    rss_fraction = np.maximum(1 - result.r_squared_map, 1e-12)
+    aic[name] = n_points * np.log(rss_fraction) + 2 * n_params
+    print(f"{name:15s} k = {n_params}, mean AIC = {aic[name][combined_mask].mean():.1f}")
 ```
 
-## Statistical Model Comparison
+For the example data, `extended_tofts` has the lowest mean AIC (-1651.9). The next model is `patlak` (-195.7).
+For the Bayesian information criterion (BIC), replace `2 * n_params` with `n_params * np.log(n_points)`.
 
-Use information criteria for model selection:
+## Select a Model for Each Voxel
+
+Take the model with the lowest AIC in each voxel. The value -1 marks a voxel that not all models fitted:
 
 ```python
-import numpy as np
+best = np.argmin(np.stack([aic[name] for name in models]), axis=0)  # index in `models`
+best[~combined_mask] = -1
 
-def compute_aic(r_squared, n_params, n_points):
-    """Compute Akaike Information Criterion.
-
-    Lower AIC = better model (balancing fit quality and complexity)
-    """
-    # Approximate residual sum of squares from R²
-    # RSS = (1 - R²) * TSS, assume TSS = 1 for comparison
-    rss = 1 - r_squared
-    # AIC = n * log(RSS/n) + 2k
-    # Simplified for comparison: -n * log(R²) + 2k
-    aic = -n_points * np.log(np.maximum(r_squared, 1e-10)) + 2 * n_params
-    return aic
-
-def compute_bic(r_squared, n_params, n_points):
-    """Compute Bayesian Information Criterion."""
-    bic = -n_points * np.log(np.maximum(r_squared, 1e-10)) + n_params * np.log(n_points)
-    return bic
-
-# Model parameters
-model_params = {
-    'tofts': 2,      # Ktrans, ve
-    'extended': 3,   # Ktrans, ve, vp
-    'patlak': 2,     # Ktrans, vp
-    '2cum': 3,       # Fp, PS, vp
-    '2cxm': 4,       # Fp, PS, ve, vp
-}
-
-n_timepoints = concentration.shape[-1]
-
-# Compute AIC/BIC for each voxel
-print("\nInformation Criteria (lower = better):")
-for name, result in results.items():
-    aic = compute_aic(result.r_squared_map[combined_mask],
-                     model_params[name], n_timepoints)
-    bic = compute_bic(result.r_squared_map[combined_mask],
-                     model_params[name], n_timepoints)
-    print(f"  {name:12s}: AIC={aic.mean():.1f}, BIC={bic.mean():.1f}")
+for index, name in enumerate(models):
+    print(f"{name:15s} {(best == index).sum():4d} voxels")
 ```
 
-## Voxelwise Model Selection
+For the example data, `extended_tofts` has 248 voxels and `patlak` has the 8 arterial voxels.
+In an arterial voxel the two models fit the curve with vp = 1, and `patlak` has one parameter less.
 
-Select the best model for each voxel:
+## Compare the Fitted Parameters
+
+Compare the estimates of a parameter that two models share:
 
 ```python
-def select_best_model(results, mask, criterion='aic'):
-    """Select best model per voxel based on information criterion."""
-    model_names = list(results.keys())
-    n_models = len(model_names)
-    # Initialize criterion arrays
-    shape = results[model_names[0]].r_squared_map.shape
-    criteria = np.zeros((*shape, n_models))
-    n_points = 60  # number of time points
-    for i, name in enumerate(model_names):
-        r2 = results[name].r_squared_map
-        n_params = model_params[name]
-        if criterion == 'aic':
-            criteria[..., i] = compute_aic(r2, n_params, n_points)
-        else:
-            criteria[..., i] = compute_bic(r2, n_params, n_points)
-    # Select model with lowest criterion
-    best_model_idx = np.argmin(criteria, axis=-1)
-    # Create selection map
-    model_selection = np.zeros(shape, dtype=int)
-    model_selection[mask] = best_model_idx[mask]
-    return model_selection, model_names
-
-selection, names = select_best_model(results, combined_mask)
-
-# Count selections
-print("\nModel Selection Results:")
-for i, name in enumerate(names):
-    count = (selection[combined_mask] == i).sum()
-    pct = 100 * count / combined_mask.sum()
-    print(f"  {name:12s}: {count:6d} voxels ({pct:.1f}%)")
+ktrans_tofts = results["tofts"].parameter_maps["Ktrans"].values[combined_mask]
+ktrans_extended = results["extended_tofts"].parameter_maps["Ktrans"].values[combined_mask]
+correlation = np.corrcoef(ktrans_tofts, ktrans_extended)[0, 1]
+print(f"Ktrans correlation (tofts and extended_tofts): {correlation:.4f}")
 ```
 
-## Visualize Model Comparison
+For the example data, the correlation is -0.3508: the Standard Tofts model has no vp term, and it does not give the Ktrans of these curves.
+For a scatter plot or a map of the two estimates, see [How to Visualize Parameter Maps](visualize-parameter-maps.md).
 
-Plot R² differences:
+## Compare the Models in a Region
+
+To compare the estimates in a region, for example a tumor, apply the region mask together with `combined_mask`.
+The models `2cum` and `2cxm` give Fp and PS, not Ktrans:
 
 ```python
-import matplotlib.pyplot as plt
-
-slice_idx = concentration.shape[2] // 2
-
-fig, axes = plt.subplots(2, 2, figsize=(10, 10))
-
-# R² for each model
-for ax, (name, result) in zip(axes.flat, results.items()):
-    r2 = result.r_squared_map[:, :, slice_idx]
-    im = ax.imshow(r2, cmap='viridis', vmin=0.5, vmax=1)
-    ax.set_title(f'{name}\nR² = {r2[combined_mask[:,:,slice_idx]].mean():.3f}')
-    ax.axis('off')
-    plt.colorbar(im, ax=ax, shrink=0.8)
-
-plt.tight_layout()
-plt.savefig('model_comparison.png', dpi=150)
-plt.show()
+roi = tumor_mask & combined_mask
+for name in ("tofts", "extended_tofts", "patlak"):
+    ktrans = results[name].parameter_maps["Ktrans"].values[roi]
+    r2 = results[name].r_squared_map[roi].mean()
+    print(f"{name:15s} Ktrans = {ktrans.mean():.4f} ± {ktrans.std():.4f} 1/min, R² = {r2:.4f}, n = {roi.sum()}")
 ```
 
-## Compare Fitted Parameters
+For the example data, the region has 36 voxels with a true mean Ktrans of 0.2321 1/min. `extended_tofts` gives 0.2321, `tofts` gives 0.6269 and `patlak` gives 0.1184.
 
-Compare parameter estimates between models:
+## Compare Models with the CLI
 
-```python
-import matplotlib.pyplot as plt
+One CLI run fits one model, thus make one config for each model.
+Copy the config and change `pipeline.model.method` in each copy (`tofts`, `extended_tofts`, `patlak`, `2cum` or `2cxm`).
+For a NIfTI file, the config must also have `pipeline.acquisition.t1_assumed`, `tr` and `flip_angles` (see [How to Run a Pipeline from YAML](run-pipeline-cli.md#create-a-config-file)).
 
-# Compare Ktrans between models
-fig, ax = plt.subplots(figsize=(8, 6))
-
-ktrans_tofts = results['tofts'].parameter_maps['Ktrans'].values[combined_mask]
-ktrans_ext = results['extended'].parameter_maps['Ktrans'].values[combined_mask]
-
-ax.scatter(ktrans_tofts, ktrans_ext, alpha=0.3, s=1)
-ax.plot([0, 0.5], [0, 0.5], 'r--', label='Identity')
-ax.set_xlabel('Ktrans (Standard Tofts)')
-ax.set_ylabel('Ktrans (Extended Tofts)')
-ax.set_title('Ktrans Comparison')
-ax.legend()
-ax.set_xlim(0, 0.5)
-ax.set_ylim(0, 0.5)
-
-plt.savefig('ktrans_comparison.png', dpi=150)
-plt.show()
-
-# Correlation
-correlation = np.corrcoef(ktrans_tofts, ktrans_ext)[0, 1]
-print(f"Ktrans correlation (Tofts vs Extended): {correlation:.4f}")
+```bash
+osipy config_tofts.yaml data.nii.gz -o results/tofts/
+osipy config_extended_tofts.yaml data.nii.gz -o results/extended_tofts/
+osipy config_patlak.yaml data.nii.gz -o results/patlak/
 ```
 
-## Example: Tumor Analysis
-
-Analyze parameter estimates across models within a tumor ROI:
-
-```python
-# For tumor ROI analysis
-tumor_mask = load_tumor_mask()  # Your tumor segmentation
-
-print("Tumor ROI Analysis:")
-for name, result in results.items():
-    ktrans = result.parameter_maps['Ktrans'].values[tumor_mask & combined_mask]
-    r2 = result.r_squared_map[tumor_mask & combined_mask]
-    print(f"\n{name}:")
-    print(f"  Ktrans: {ktrans.mean():.4f} ± {ktrans.std():.4f}")
-    print(f"  R²:     {r2.mean():.4f}")
-    print(f"  Valid:  {len(ktrans)} voxels")
-```
+Compare the `Parameter statistics` lines of the logs and the maps of the three folders.
+With the example data and the config of the CLI page, the mean Ktrans is 0.1316 1/min for `tofts`, 0.1001 for `extended_tofts` (the true value is 0.10) and 0.0518 for `patlak`.
+The CLI writes no R² map. To compare R² or AIC, use the Python API.
 
 ## See Also
 

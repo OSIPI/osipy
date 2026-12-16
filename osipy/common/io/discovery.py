@@ -5,16 +5,16 @@ Two primitives:
 * :func:`discover_dicom` walks a directory, groups files by
   ``SeriesInstanceUID``, and annotates each series with a best-effort
   role hint (dynamic / dynamic_frame / vfa / t1_look_locker / unknown).
-  It never touches pixel data and logs a transparent summary of what
+  It never touches pixel data and logs a summary of what
   it found and why.
 * :func:`load_dicom_series` loads one :class:`SeriesInfo` (3D or 4D,
   depending on TPI structure) or stacks a list of per-timepoint series
   into a 4D volume with a derived time vector.
 
-Design: discovery is observation only. Role hints are hints — callers
+Design: discovery is observation only. Role hints are hints: callers
 may ignore them and select series by any attribute on ``SeriesInfo``.
 No modality-specific behaviour is baked into loading; ``modality`` is
-just carried through onto the returned :class:`PerfusionDataset`.
+carried through onto the returned :class:`PerfusionDataset`.
 """
 
 from __future__ import annotations
@@ -24,34 +24,65 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
 from osipy.common.dataset import PerfusionDataset
 from osipy.common.exceptions import DataValidationError
 from osipy.common.exceptions import IOError as OsipyIOError
-from osipy.common.io.dicom import (
-    _NON_IMAGE_MODALITIES,
-    _apply_pixel_scaling,
-    _extract_time_from_series_description,
-    build_affine_from_dicom,
-)
+from osipy.common.io.dicom import apply_pixel_scaling, build_affine_from_dicom
+from osipy.common.io.metadata.defaults import DICOM_TO_PARAM
+from osipy.common.io.modality import resolve_modality
 from osipy.common.types import AcquisitionParams, DCEAcquisitionParams, Modality
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 RoleHint = Literal["dynamic", "dynamic_frame", "vfa", "t1_look_locker", "unknown"]
 
 # Minimum cluster size to treat a set of sibling series as one multi-series
-# dynamic acquisition. Below this we refuse to guess — two same-shape
-# structurals don't make a DCE series.
+# dynamic acquisition. Below this we refuse to guess: two same-shape
+# structurals do not make a DCE series.
 _MIN_DYNAMIC_FRAME_CLUSTER = 3
 
-# Regex stripped from SeriesDescription to discover Mode-B clusters. Matches
-# the trigger-time suffix vendors (Siemens TWIST in particular) stamp onto
-# per-timepoint series, e.g. "…_TT=49.6s".
-_TT_SUFFIX_RE = re.compile(r"[_\s-]*TT[=_]?\d+\.?\d*\s*s?\s*$", re.IGNORECASE)
+# DICOM Modality values that represent non-image objects (no pixel data).
+# KO = Key Object Selection, SR = Structured Report, PR = Presentation State,
+# AU = Audio, DOC = Document, PLAN = RT Plan, REG = Registration.
+_NON_IMAGE_MODALITIES = frozenset({"KO", "SR", "PR", "AU", "DOC", "PLAN", "REG"})
+
+# Trigger-time tag that vendors (Siemens TWIST in particular) stamp onto the
+# SeriesDescription of per-timepoint series, e.g. "…_TT=49.6s". The group
+# captures the time in seconds.
+_TT_VALUE = r"TT[=_]?(\d+\.?\d*)"
+# The tag at the end of a description, with its separator. It is stripped
+# from SeriesDescription to discover Mode-B clusters.
+_TT_SUFFIX_RE = re.compile(r"[_\s-]*" + _TT_VALUE + r"\s*s?\s*$", re.IGNORECASE)
+# The tag anywhere in a description, with a required "s" unit.
+_TT_TIME_RE = re.compile(_TT_VALUE + r"\s*s", re.IGNORECASE)
+
+# Header tags that _scan_headers collects for each series:
+# (DICOM keyword, key of the value set, conversion of the tag value).
+_HEADER_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
+    ("SeriesDescription", "descriptions", str),
+    ("SeriesNumber", "series_numbers", int),
+    ("Modality", "dicom_modalities", str),
+    ("Manufacturer", "manufacturers", str),
+    ("FlipAngle", "flip_angles", float),
+    ("RepetitionTime", "trs", float),
+    ("EchoTime", "tes", float),
+    ("MagneticFieldStrength", "field_strengths", float),
+    ("Rows", "rows", int),
+    ("Columns", "columns", int),
+    ("TemporalPositionIdentifier", "tpis", int),
+    ("AcquisitionNumber", "acquisition_numbers", int),
+    ("SliceLocation", "slice_locs", lambda v: round(float(v), 3)),
+    ("ImageType", "image_types", lambda v: tuple(str(x).upper() for x in v)),
+    ("AcquisitionTime", "acq_times", str),
+    ("TriggerTime", "trigger_times", float),
+)
 
 
 @dataclass
@@ -73,7 +104,7 @@ class SeriesInfo:
     series_number : int | None
         SeriesNumber (``0020,0011``).
     dicom_modality : str | None
-        DICOM Modality (``0008,0060``) — e.g. ``"MR"``, ``"KO"``.
+        DICOM Modality (``0008,0060``), e.g. ``"MR"``, ``"KO"``.
     manufacturer : str | None
         Manufacturer (``0008,0070``).
     flip_angle : float | None
@@ -103,8 +134,8 @@ class SeriesInfo:
         Unique ``TriggerTime`` values across the series (ms).
     trigger_time_hint : float | None
         Seconds parsed from the SeriesDescription ``TT=X.Xs`` suffix,
-        when present — only emitted by per-timepoint exports (one 3D
-        series per dynamic frame).
+        when present. Only per-timepoint exports (one 3D
+        series per dynamic frame) emit the suffix.
     role_hint : RoleHint
         Best-effort classification. See module docstring for meanings.
     group_key : str | None
@@ -210,65 +241,19 @@ def _scan_headers(files: list[Path]) -> dict[str, SeriesInfo]:
 
         g = groups.setdefault(
             uid,
-            {
-                "files": [],
-                "study_uids": set(),
-                "descriptions": set(),
-                "series_numbers": set(),
-                "dicom_modalities": set(),
-                "manufacturers": set(),
-                "flip_angles": set(),
-                "trs": set(),
-                "tes": set(),
-                "field_strengths": set(),
-                "rows": set(),
-                "columns": set(),
-                "tpis": set(),
-                "acquisition_numbers": set(),
-                "slice_locs": set(),
-                "image_types": set(),
-                "acq_times": [],
-                "trigger_times": set(),
-            },
+            {"files": [], "study_uids": set()}
+            | {key: set() for _tag, key, _convert in _HEADER_FIELDS},
         )
         g["files"].append(f)
         if (study_uid := dcm.get("StudyInstanceUID")) is not None:
             g["study_uids"].add(str(study_uid))
 
-        # Best-effort grabs — malformed tags fall through silently.
+        # Best-effort grabs. The first malformed tag skips the remaining
+        # tags of this file.
         try:
-            if (v := dcm.get("SeriesDescription")) is not None:
-                g["descriptions"].add(str(v))
-            if (v := dcm.get("SeriesNumber")) is not None:
-                g["series_numbers"].add(int(v))
-            if (v := dcm.get("Modality")) is not None:
-                g["dicom_modalities"].add(str(v))
-            if (v := dcm.get("Manufacturer")) is not None:
-                g["manufacturers"].add(str(v))
-            if (v := dcm.get("FlipAngle")) is not None:
-                g["flip_angles"].add(float(v))
-            if (v := dcm.get("RepetitionTime")) is not None:
-                g["trs"].add(float(v))
-            if (v := dcm.get("EchoTime")) is not None:
-                g["tes"].add(float(v))
-            if (v := dcm.get("MagneticFieldStrength")) is not None:
-                g["field_strengths"].add(float(v))
-            if (v := dcm.get("Rows")) is not None:
-                g["rows"].add(int(v))
-            if (v := dcm.get("Columns")) is not None:
-                g["columns"].add(int(v))
-            if (v := dcm.get("TemporalPositionIdentifier")) is not None:
-                g["tpis"].add(int(v))
-            if (v := dcm.get("AcquisitionNumber")) is not None:
-                g["acquisition_numbers"].add(int(v))
-            if (v := dcm.get("SliceLocation")) is not None:
-                g["slice_locs"].add(round(float(v), 3))
-            if (v := dcm.get("ImageType")) is not None:
-                g["image_types"].add(tuple(str(x).upper() for x in v))
-            if (v := dcm.get("AcquisitionTime")) is not None:
-                g["acq_times"].append(str(v))
-            if (v := dcm.get("TriggerTime")) is not None:
-                g["trigger_times"].add(float(v))
+            for tag, key, convert in _HEADER_FIELDS:
+                if (v := dcm.get(tag)) is not None:
+                    g[key].add(convert(v))
         except (TypeError, ValueError):
             continue
 
@@ -280,25 +265,21 @@ def _scan_headers(files: list[Path]) -> dict[str, SeriesInfo]:
         if not g["files"]:
             continue
         acq_time = min(g["acq_times"]) if g["acq_times"] else None
-        description = next(iter(g["descriptions"]), "")
+        description = _any(g["descriptions"]) or ""
         infos[uid] = SeriesInfo(
             uid=uid,
-            study_instance_uid=next(iter(g["study_uids"]), None),
+            study_instance_uid=_any(g["study_uids"]),
             files=sorted(g["files"]),
             description=description,
             series_number=min(g["series_numbers"]) if g["series_numbers"] else None,
-            dicom_modality=next(iter(g["dicom_modalities"]), None),
-            manufacturer=next(iter(g["manufacturers"]), None),
-            flip_angle=next(iter(g["flip_angles"]))
-            if len(g["flip_angles"]) == 1
-            else None,
-            tr=next(iter(g["trs"])) if g["trs"] else None,
-            te=next(iter(g["tes"])) if g["tes"] else None,
-            field_strength=next(iter(g["field_strengths"]))
-            if g["field_strengths"]
-            else None,
-            rows=next(iter(g["rows"])) if len(g["rows"]) == 1 else None,
-            columns=next(iter(g["columns"])) if len(g["columns"]) == 1 else None,
+            dicom_modality=_any(g["dicom_modalities"]),
+            manufacturer=_any(g["manufacturers"]),
+            flip_angle=_only(g["flip_angles"]),
+            tr=_any(g["trs"]),
+            te=_any(g["tes"]),
+            field_strength=_any(g["field_strengths"]),
+            rows=_only(g["rows"]),
+            columns=_only(g["columns"]),
             n_temporal_positions=len(g["tpis"]),
             n_acquisition_numbers=len(g["acquisition_numbers"]),
             n_slice_locations=len(g["slice_locs"]),
@@ -309,6 +290,47 @@ def _scan_headers(files: list[Path]) -> dict[str, SeriesInfo]:
             trigger_time_hint=_extract_time_from_series_description(description),
         )
     return infos
+
+
+def _only(values: set[Any]) -> Any:
+    """Return the value of a set with one element, else None."""
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _any(values: set[Any]) -> Any:
+    """Return an arbitrary element of a set, or None if it is empty."""
+    return next(iter(values), None)
+
+
+def _extract_time_from_series_description(description: str) -> float | None:
+    """Extract a time value from a SeriesDescription.
+
+    Looks for these patterns, in this order:
+
+    - TT=49.6s (trigger time)
+    - T=60s or t=60sec
+    - dyn_1min, dyn_2min
+
+    Returns the time in seconds, or None if no pattern matched.
+    """
+    if not description:
+        return None
+
+    match = _TT_TIME_RE.search(description)
+    if match:
+        return float(match.group(1))
+
+    # Pattern: T=60s or time=60sec
+    match = re.search(r"[Tt](?:ime)?[=_](\d+\.?\d*)\s*(?:s|sec)", description)
+    if match:
+        return float(match.group(1))
+
+    # Pattern: dyn_1min, dyn_2min (minutes)
+    match = re.search(r"(\d+\.?\d*)\s*min", description, re.IGNORECASE)
+    if match:
+        return float(match.group(1)) * 60.0
+
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -329,17 +351,33 @@ def _looks_like_t1_mapping(description: str) -> bool:
 
 
 def _classify(series_list: list[SeriesInfo]) -> None:
-    """Assign ``role_hint``, ``group_key``, ``reason`` on each series in place."""
-    # Filter out non-image series up front — they stay "unknown" with a reason.
+    """Assign ``role_hint``, ``group_key``, ``reason`` on each series in place.
+
+    The passes run in order. A series with an empty ``reason`` is not yet
+    classified, and a later pass looks only at such series.
+    """
+    # Non-image series stay "unknown" with a reason.
     for s in series_list:
         if s.dicom_modality in _NON_IMAGE_MODALITIES:
             s.role_hint = "unknown"
             s.reason = f"non-image modality ({s.dicom_modality})"
+    imaged = [s for s in series_list if s.dicom_modality not in _NON_IMAGE_MODALITIES]
 
-    imaged = [s for s in series_list if s.role_hint != "unknown" or s.reason == ""]
+    mode_a_dynamic_uids = _mark_intra_series_dynamics(imaged)
+    _mark_frame_clusters(imaged, mode_a_dynamic_uids)
+    _mark_vfa(imaged)
+    _mark_look_locker(imaged)
 
-    # Pass 1 — intra-series dynamic (Mode A). Anything with multiple TPIs is
-    # a dynamic candidate. We don't require "the most TPIs"; callers can pick.
+    # Anything still unknown with no reason: mark it.
+    for s in series_list:
+        if s.role_hint == "unknown" and not s.reason:
+            s.reason = "no matching heuristic"
+
+
+def _mark_intra_series_dynamics(imaged: list[SeriesInfo]) -> set[str]:
+    """Mark single-series dynamics (Mode A) and return their UIDs."""
+    # Pass 1: intra-series dynamic (Mode A). Anything with multiple TPIs is
+    # a dynamic candidate. We do not require "the most TPIs"; callers can pick.
     mode_a_dynamic_uids: set[str] = set()
     for s in imaged:
         if s.n_temporal_positions > 1:
@@ -349,7 +387,7 @@ def _classify(series_list: list[SeriesInfo]) -> None:
             )
             mode_a_dynamic_uids.add(s.uid)
 
-    # Pass 1b — fallback Mode-A detection via AcquisitionNumber. Older TCIA
+    # Pass 1b: fallback Mode-A detection via AcquisitionNumber. Older TCIA
     # exports (e.g. Clinical_P1) use AcquisitionNumber to index temporal
     # frames and omit TemporalPositionIdentifier entirely. If TPI is absent
     # but we see at least _MIN_DYNAMIC_FRAME_CLUSTER unique AcquisitionNumber
@@ -367,21 +405,25 @@ def _classify(series_list: list[SeriesInfo]) -> None:
                 f"(TemporalPositionIdentifier absent)"
             )
             mode_a_dynamic_uids.add(s.uid)
+    return mode_a_dynamic_uids
 
-    # Pass 2 — inter-series dynamic clusters (Mode B). Group by
+
+def _mark_frame_clusters(
+    imaged: list[SeriesInfo], mode_a_dynamic_uids: set[str]
+) -> None:
+    """Mark clusters of per-timepoint series (Mode B) as ``dynamic_frame``."""
+    # Pass 2: inter-series dynamic clusters (Mode B). Group by
     # (study_uid, rows, cols, stripped_description). Slice count is
-    # deliberately *not* part of the key — vendors occasionally drop the
-    # last slice on one frame (e.g. 127 vs 128) and we don't want that
+    # deliberately *not* part of the key: vendors occasionally drop the
+    # last slice on one frame (e.g. 127 vs 128) and we do not want that
     # to shatter a dynamic into separate clusters. StudyInstanceUID is
-    # part of the key so multi-visit exports don't cross-pollinate.
+    # part of the key so multi-visit exports do not cross-pollinate.
     # A cluster of >= _MIN_DYNAMIC_FRAME_CLUSTER same-shape series with
     # differing AcquisitionTime (or distinct TT hints) is a multi-series
     # dynamic.
     clusters: dict[tuple[Any, ...], list[SeriesInfo]] = defaultdict(list)
     for s in imaged:
         if s.uid in mode_a_dynamic_uids:
-            continue
-        if s.role_hint != "unknown" and s.reason and "non-image" in s.reason:
             continue
         key = (
             s.study_instance_uid,
@@ -391,7 +433,7 @@ def _classify(series_list: list[SeriesInfo]) -> None:
         )
         clusters[key].append(s)
 
-    # Count how many clusters share a stripped description — if multiple
+    # Count how many clusters share a stripped description. If multiple
     # studies produced the same description, we suffix the study UID into
     # the group key so callers can distinguish them.
     desc_counts: dict[str, int] = defaultdict(int)
@@ -412,7 +454,7 @@ def _classify(series_list: list[SeriesInfo]) -> None:
             if m.acquisition_time_sec is not None
         }
         if len(tt_hints) < len(members) and len(acq_times) < len(members):
-            # Can't establish a unique temporal ordering for each frame.
+            # Cannot establish a unique temporal ordering for each frame.
             continue
 
         study_uid, _rows, _cols, desc = key
@@ -429,7 +471,10 @@ def _classify(series_list: list[SeriesInfo]) -> None:
                 f"({'TT-suffix' if tt_hints else 'AcquisitionTime'} varies)"
             )
 
-    # Pass 3 — VFA. Requires a coherent cluster: ≥2 same-study, same-shape
+
+def _mark_vfa(imaged: list[SeriesInfo]) -> None:
+    """Mark coherent clusters of variable-flip-angle series as ``vfa``."""
+    # Pass 3: VFA. Requires a coherent cluster: ≥2 same-study, same-shape
     # series with distinct FlipAngles. Mis-shaped structurals that happen
     # to carry a distinct FA (post-contrast GRE, FLAIR, etc.) stay
     # "unknown", so callers can do ``[s for s in series if s.role_hint ==
@@ -445,7 +490,7 @@ def _classify(series_list: list[SeriesInfo]) -> None:
             (s.study_instance_uid, s.rows, s.columns, s.n_slice_locations)
         ].append(s)
     for members in vfa_groups.values():
-        distinct_fas = {m.flip_angle for m in members}
+        distinct_fas = {m.flip_angle for m in members if m.flip_angle is not None}
         if len(members) < 2 or len(distinct_fas) < 2:
             continue
         for m in members:
@@ -455,7 +500,10 @@ def _classify(series_list: list[SeriesInfo]) -> None:
                 f"of {len(members)} series (FAs={sorted(distinct_fas)})"
             )
 
-    # Pass 4 — Look-Locker T1 mapping. A single-series acquisition whose
+
+def _mark_look_locker(imaged: list[SeriesInfo]) -> None:
+    """Mark Look-Locker T1-mapping series as ``t1_look_locker``."""
+    # Pass 4: Look-Locker T1 mapping. A single-series acquisition whose
     # description mentions look-locker / T1 mapping and has multiple
     # TriggerTime values at a single FlipAngle.
     for s in imaged:
@@ -468,7 +516,7 @@ def _classify(series_list: list[SeriesInfo]) -> None:
                 f"unique TriggerTime values"
             )
 
-    # Pass 5 — promote mislabeled Mode-A series whose description advertises
+    # Pass 5: promote mislabeled Mode-A series whose description advertises
     # Look-Locker / T1 mapping (e.g. QIN-Breast-01 "multi-flip_T1-map_smartTX"
     # has TPI>1 but is a T1 map, not a dynamic).
     for s in imaged:
@@ -480,11 +528,6 @@ def _classify(series_list: list[SeriesInfo]) -> None:
                 f"description matches T1-mapping; {s.n_temporal_positions} "
                 f"TPIs interpreted as inversion times, not dynamic frames"
             )
-
-    # Anything still unknown with no reason: mark it.
-    for s in series_list:
-        if s.role_hint == "unknown" and not s.reason:
-            s.reason = "no matching heuristic"
 
 
 # ---------------------------------------------------------------------------
@@ -544,7 +587,7 @@ def discover_dicom(
         Directory (or single file) to scan.
     modality : Modality | str | None
         Reserved for future modality-specific classification tweaks.
-        Currently ignored — the heuristics do not change by modality
+        Currently ignored: the heuristics do not change by modality
         because the signals they rely on (TPI, FlipAngle, ImageType,
         description patterns) are modality-agnostic.
     recursive : bool, default True
@@ -559,8 +602,8 @@ def discover_dicom(
 
     Notes
     -----
-    Role hints (``SeriesInfo.role_hint``) are advisory. Callers can — and
-    should — inspect ``SeriesInfo`` directly when the heuristic is wrong.
+    Role hints (``SeriesInfo.role_hint``) are advisory. Callers can, and
+    should, inspect ``SeriesInfo`` directly when the heuristic is wrong.
     A summary of the classification is logged at INFO level.
     """
     path = Path(path)
@@ -595,7 +638,7 @@ def _is_magnitude(image_type: tuple[str, ...]) -> bool:
 
 
 def _temporal_index(dcm: Any) -> int:
-    """TPI > AcquisitionNumber > InstanceNumber, matching CLI convention."""
+    """Return the temporal index: TPI, else AcquisitionNumber, else InstanceNumber."""
     if hasattr(dcm, "TemporalPositionIdentifier"):
         try:
             return int(dcm.TemporalPositionIdentifier)
@@ -612,16 +655,11 @@ def _temporal_index(dcm: Any) -> int:
 def _acquisition_params(
     dcm: Any, existing: SeriesInfo | None = None
 ) -> AcquisitionParams:
-    _info_attr = {
-        "RepetitionTime": "tr",
-        "EchoTime": "te",
-        "FlipAngle": "flip_angle",
-        "MagneticFieldStrength": "field_strength",
-    }
+    """Read TR, TE, flip angle and field strength, preferring ``existing``."""
 
     def _f(dicom_attr: str) -> float | None:
         if existing is not None:
-            v = getattr(existing, _info_attr[dicom_attr], None)
+            v = getattr(existing, DICOM_TO_PARAM[dicom_attr], None)
             if v is not None:
                 return float(v)
         if hasattr(dcm, dicom_attr):
@@ -643,7 +681,7 @@ def _read_dicom_slices(
     files: list[Path],
     drop_phase: bool = True,
 ) -> tuple[list[tuple[int, float, Any, np.ndarray]], int]:
-    """Read pixel arrays and key header fields from a list of DICOM files.
+    """Read pixel arrays and header fields from a list of DICOM files.
 
     Returns ``(records, n_dropped)`` where each record is
     ``(temporal_index, slice_location, dcm, pixel_array)``.
@@ -664,7 +702,7 @@ def _read_dicom_slices(
             continue
         t_idx = _temporal_index(dcm)
         loc = float(getattr(dcm, "SliceLocation", 0))
-        records.append((t_idx, loc, dcm, _apply_pixel_scaling(dcm, dcm.pixel_array)))
+        records.append((t_idx, loc, dcm, apply_pixel_scaling(dcm, dcm.pixel_array)))
     return records, n_dropped
 
 
@@ -684,7 +722,6 @@ def _load_single_series(
         msg = f"No readable magnitude DICOM frames in series {series.uid}"
         raise OsipyIOError(msg)
 
-    # Group by temporal index.
     by_tpi: dict[int, list[tuple[float, Any, np.ndarray]]] = defaultdict(list)
     for t_idx, loc, dcm, arr in records:
         by_tpi[t_idx].append((loc, dcm, arr))
@@ -699,9 +736,7 @@ def _load_single_series(
 
     if n_timepoints == 1:
         slices = sorted(by_tpi[sorted_tpis[0]], key=lambda x: x[0])
-        data = np.zeros((cols, rows, len(slices)), dtype=np.float32)
-        for i, (_loc, _dcm, arr) in enumerate(slices):
-            data[:, :, i] = arr.astype(np.float32).T
+        data = _stack_slices([arr for _loc, _dcm, arr in slices], rows, cols)
         time_points = None
         logger.info(
             "load_dicom_series[%s]: 3D volume %s",
@@ -709,7 +744,11 @@ def _load_single_series(
             data.shape,
         )
     else:
-        # 4D — Mode A dynamic.
+        # 4D: Mode A dynamic.
+        # A time point with fewer slices is padded with zeros to the largest
+        # slice count, thus no acquired slice is lost. The Mode-B loader
+        # (_load_multi_series) trims to the smallest count instead. The two
+        # policies are kept as they are until the maintainer decides on one.
         n_slices = max(len(by_tpi[t]) for t in sorted_tpis)
         # All timepoints should have the same slice count; warn if not.
         slice_counts = {len(by_tpi[t]) for t in sorted_tpis}
@@ -725,8 +764,8 @@ def _load_single_series(
         time_points = _build_time_vector(by_tpi, sorted_tpis, first_dcm, n_slices)
         for t_out, t_idx in enumerate(sorted_tpis):
             slices = sorted(by_tpi[t_idx], key=lambda x: x[0])
-            for z_idx, (_loc, _dcm, arr) in enumerate(slices):
-                data[:, :, z_idx, t_out] = arr.astype(np.float32).T
+            volume = _stack_slices([arr for _loc, _dcm, arr in slices], rows, cols)
+            data[:, :, : volume.shape[2], t_out] = volume
         logger.info(
             "load_dicom_series[%s]: 4D volume %s, t=[%.1f..%.1f]s",
             series.uid[-8:],
@@ -756,35 +795,23 @@ def _build_time_vector(
     """Derive per-volume timing for a Mode-A dynamic series.
 
     Preference order:
-        TriggerTime (ms, per-frame dynamic timing — what Philips uses)
+        TriggerTime (ms, per-frame dynamic timing, which Philips uses)
         → AcquisitionTime (wall clock)
         → synthetic ``TR × n_slices`` fallback.
     """
-    # Try TriggerTime — one value per volume, from first slice.
-    trigger_per_volume: list[float | None] = []
-    for t_idx in sorted_tpis:
-        first = by_tpi[t_idx][0][1]
-        tt = getattr(first, "TriggerTime", None)
-        trigger_per_volume.append(float(tt) if tt is not None else None)
-    if all(t is not None for t in trigger_per_volume) and len(
-        set(trigger_per_volume)
-    ) == len(sorted_tpis):
-        arr = np.array(trigger_per_volume) / 1000.0
-        arr = arr - arr[0]
-        return arr
+    trigger_ms = _per_volume_times(by_tpi, sorted_tpis, "TriggerTime", float)
+    if trigger_ms is not None:
+        trigger_s = trigger_ms / 1000.0
+        return trigger_s - trigger_s[0]
 
-    # Try AcquisitionTime.
-    acq_per_volume: list[float | None] = []
-    for t_idx in sorted_tpis:
-        first = by_tpi[t_idx][0][1]
-        at = getattr(first, "AcquisitionTime", None)
-        acq_per_volume.append(_parse_dicom_time(str(at)) if at is not None else None)
-    if all(t is not None for t in acq_per_volume) and len(set(acq_per_volume)) == len(
-        sorted_tpis
-    ):
-        arr = np.array(acq_per_volume, dtype=float)
-        arr = arr - arr[0]
-        return arr
+    acquisition_s = _per_volume_times(
+        by_tpi,
+        sorted_tpis,
+        "AcquisitionTime",
+        lambda value: _parse_dicom_time(str(value)),
+    )
+    if acquisition_s is not None:
+        return acquisition_s - acquisition_s[0]
 
     # Fall back to TR × slices.
     tr_ms = float(getattr(first_dcm, "RepetitionTime", 0.0)) or 0.0
@@ -797,6 +824,51 @@ def _build_time_vector(
     return np.arange(len(sorted_tpis), dtype=float) * dt
 
 
+def _per_volume_times(
+    by_tpi: dict[int, list[tuple[float, Any, np.ndarray]]],
+    sorted_tpis: list[int],
+    attr: str,
+    convert: Callable[[Any], float | None],
+) -> np.ndarray | None:
+    """Read one time per volume from the first slice of each volume.
+
+    Returns None unless every volume has the tag and all values differ.
+    """
+    values: list[float | None] = []
+    for t_idx in sorted_tpis:
+        value = getattr(by_tpi[t_idx][0][1], attr, None)
+        values.append(convert(value) if value is not None else None)
+    if all(v is not None for v in values) and len(set(values)) == len(sorted_tpis):
+        return np.array(values, dtype=float)
+    return None
+
+
+def _stack_slices(arrays: list[np.ndarray], rows: int, cols: int) -> np.ndarray:
+    """Stack 2D DICOM slices into a float32 volume of shape (cols, rows, n)."""
+    volume = np.zeros((cols, rows, len(arrays)), dtype=np.float32)
+    for z, arr in enumerate(arrays):
+        volume[:, :, z] = arr.astype(np.float32).T
+    return volume
+
+
+def _frame_timing(frame: SeriesInfo) -> tuple[int, float, str]:
+    """Return ``(tier, value, source)`` of the timing of a Mode-B frame.
+
+    Frames sort by ``(tier, value)``, the first two items. The tiers are, in order of priority:
+    the TT=X.Xs suffix, AcquisitionTime, SeriesNumber, and none. Tier 3
+    (no timing tag) gets the value 0.0 here; the caller uses the frame
+    index as its time.
+    """
+    if frame.trigger_time_hint is not None:
+        return (0, float(frame.trigger_time_hint), "TT=X.Xs suffix")
+    if frame.acquisition_time_sec is not None:
+        return (1, float(frame.acquisition_time_sec), "AcquisitionTime")
+    if frame.series_number is not None:
+        return (2, float(frame.series_number), "SeriesNumber")
+    # The log names SeriesNumber also when no timing tag is present.
+    return (3, 0.0, "SeriesNumber")
+
+
 def _load_multi_series(
     frames: list[SeriesInfo],
     modality: Modality | None,
@@ -806,37 +878,19 @@ def _load_multi_series(
         msg = f"load_dicom_series: need >=2 series for a multi-series dynamic, got {len(frames)}"
         raise DataValidationError(msg)
 
-    # Order frames: TT-suffix hint → AcquisitionTime → SeriesNumber.
-    def _sort_key(s: SeriesInfo) -> tuple[int, float]:
-        if s.trigger_time_hint is not None:
-            return (0, float(s.trigger_time_hint))
-        if s.acquisition_time_sec is not None:
-            return (1, float(s.acquisition_time_sec))
-        if s.series_number is not None:
-            return (2, float(s.series_number))
-        return (3, 0.0)
-
-    ordered = sorted(frames, key=_sort_key)
-    timing_source = (
-        "TT=X.Xs suffix"
-        if ordered[0].trigger_time_hint is not None
-        else "AcquisitionTime"
-        if ordered[0].acquisition_time_sec is not None
-        else "SeriesNumber"
-    )
+    ordered = sorted(frames, key=lambda frame: _frame_timing(frame)[:2])
     logger.info(
         "load_dicom_series: assembling %d per-timepoint series "
         "(group=%r, ordering by %s)",
         len(ordered),
         ordered[0].group_key,
-        timing_source,
+        _frame_timing(ordered[0])[2],
     )
 
     volumes: list[np.ndarray] = []
     times: list[float] = []
     first_dcm: Any = None
     reference_xy: tuple[int, int] | None = None
-    reference_affine: np.ndarray | None = None
 
     for i, frame in enumerate(ordered):
         records, n_dropped = _read_dicom_slices(frame.files, drop_phase=True)
@@ -854,16 +908,8 @@ def _load_multi_series(
         _t_idx, _loc, dcm, _arr = records[0]
         if first_dcm is None:
             first_dcm = dcm
-            slice_thickness = float(getattr(dcm, "SliceThickness", 1.0))
-            reference_affine = build_affine_from_dicom(
-                dcm,
-                slice_thickness,
-                transpose_slices=True,
-            )
         rows, cols = int(dcm.Rows), int(dcm.Columns)
-        vol = np.zeros((cols, rows, len(records)), dtype=np.float32)
-        for z, (_t, _l, _d, arr) in enumerate(records):
-            vol[:, :, z] = arr.astype(np.float32).T
+        vol = _stack_slices([arr for _t, _l, _d, arr in records], rows, cols)
 
         if reference_xy is None:
             reference_xy = (cols, rows)
@@ -875,18 +921,16 @@ def _load_multi_series(
             raise DataValidationError(msg)
 
         volumes.append(vol)
+        tier, value, _source = _frame_timing(frame)
+        times.append(value if tier < 3 else float(i))
 
-        # Resolve time for this frame.
-        if frame.trigger_time_hint is not None:
-            times.append(float(frame.trigger_time_hint))
-        elif frame.acquisition_time_sec is not None:
-            times.append(float(frame.acquisition_time_sec))
-        elif frame.series_number is not None:
-            times.append(float(frame.series_number))
-        else:
-            times.append(float(i))
+    reference_affine = build_affine_from_dicom(
+        first_dcm,
+        float(getattr(first_dcm, "SliceThickness", 1.0)),
+        transpose_slices=True,
+    )
 
-    # Equalize Z across frames — vendors occasionally drop an end slice
+    # Equalize Z across frames: vendors occasionally drop an end slice
     # (e.g. 127 vs 128 from Siemens TWIST). Trim to the common minimum.
     slice_counts = [v.shape[2] for v in volumes]
     if len(set(slice_counts)) > 1:
@@ -922,6 +966,8 @@ def _load_multi_series(
         modality=modality or Modality.DCE,
         time_points=time_arr,
         acquisition_params=acq,
+        # Each frame is a separate series, usually in its own directory, thus
+        # the parent of the first frame directory holds the whole dynamic.
         source_path=ordered[0].files[0].parent.parent,
         source_format="dicom",
     )
@@ -941,14 +987,18 @@ def _load_vfa_stack(
     if len(series_list) < 2:
         msg = f"VFA stacking requires >= 2 series, got {len(series_list)}"
         raise DataValidationError(msg)
+    pairs: list[tuple[float, SeriesInfo]] = []
     for s in series_list:
         if s.flip_angle is None:
             msg = (
                 f"Series {s.uid} has no (or non-uniform) FlipAngle; cannot stack as VFA"
             )
             raise DataValidationError(msg)
+        pairs.append((float(s.flip_angle), s))
 
-    ordered = sorted(series_list, key=lambda s: float(s.flip_angle))
+    pairs.sort(key=lambda pair: pair[0])
+    ordered = [s for _fa, s in pairs]
+    flip_angles = [fa for fa, _s in pairs]
     volumes = [_load_single_series(s, modality) for s in ordered]
 
     reference_shape = volumes[0].data.shape
@@ -961,7 +1011,6 @@ def _load_vfa_stack(
             raise DataValidationError(msg)
 
     data = np.stack([v.data for v in volumes], axis=-1)
-    flip_angles = [float(s.flip_angle) for s in ordered]
     first_acq = volumes[0].acquisition_params
     acq = DCEAcquisitionParams(
         tr=getattr(first_acq, "tr", None),
@@ -1003,8 +1052,8 @@ def load_dicom_series(
         (``role_hint == "vfa"``), they are stacked along the flip-angle
         axis (sorted by flip angle) with ``acquisition_params.flip_angles``
         populated from the source series. Otherwise the list is treated
-        as per-timepoint frames — each a separate 3D volume representing
-        one dynamic timepoint — which are sorted by the embedded timing
+        as per-timepoint frames (each a separate 3D volume representing
+        one dynamic timepoint), which are sorted by the embedded timing
         and stacked into a 4D dataset with a derived time vector.
     modality : Modality | str | None
         Attached to the returned ``PerfusionDataset``. Does not alter
@@ -1026,7 +1075,7 @@ def load_dicom_series(
         If a multi-series load sees inconsistent shapes across frames,
         or if fewer than 2 series are passed as a list.
     """
-    mod = _resolve_modality(modality)
+    mod = resolve_modality(modality)
     if isinstance(series, list):
         if not series:
             msg = "load_dicom_series: empty series list"
@@ -1035,14 +1084,3 @@ def load_dicom_series(
             return _load_vfa_stack(series, mod)
         return _load_multi_series(series, mod)
     return _load_single_series(series, mod)
-
-
-def _resolve_modality(modality: Modality | str | None) -> Modality | None:
-    if modality is None or isinstance(modality, Modality):
-        return modality
-    m = str(modality).upper().replace("-MRI", "")
-    for candidate in Modality:
-        if candidate.name == m or candidate.value.upper() == m:
-            return candidate
-    msg = f"Unknown modality: {modality}"
-    raise OsipyIOError(msg)
