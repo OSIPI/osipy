@@ -273,13 +273,20 @@ def levenberg_marquardt_loop(
     # parameters before the last step
     act_predicted = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
 
+    # Prediction and cost at act_params. After the first iteration, they come
+    # from the trial step of the iteration before, thus each iteration has
+    # one model evaluation for the trial step and one for the Jacobian.
+    pred = model.predict_array_batch(act_params, xp)
+    cost = _cost(
+        act_obs,
+        pred,
+        act_params,
+        None if prior is None else (prior_weights, act_mean),
+        xp,
+    )
+
     for _iteration in range(max_iterations):
-        # --- Forward pass (active voxels only) ---
-        pred = model.predict_array_batch(act_params, xp)
         residuals = act_obs - pred
-        cost = xp.sum(residuals**2, axis=0)
-        if prior is not None:
-            cost = cost + xp.sum(prior_weights * (act_params - act_mean) ** 2, axis=0)
 
         newly_converged = (
             _relative_cost_change(act_prev_cost, cost, xp) < tolerance
@@ -352,16 +359,20 @@ def levenberg_marquardt_loop(
 
         # Cost check for acceptance
         pred_new = model.predict_array_batch(new_params, xp)
-        new_cost = xp.sum((act_obs - pred_new) ** 2, axis=0)
-        if prior is not None:
-            new_cost = new_cost + xp.sum(
-                prior_weights * (new_params - act_mean) ** 2, axis=0
-            )
+        new_cost = _cost(
+            act_obs,
+            pred_new,
+            new_params,
+            None if prior is None else (prior_weights, act_mean),
+            xp,
+        )
 
         # Accept/reject per voxel
         improved = new_cost <= cost
         act_params = xp.where(improved, new_params, act_params)
         act_prev_cost = xp.where(improved, cost, act_prev_cost)
+        pred = xp.where(improved, pred_new, pred)
+        cost = xp.where(improved, new_cost, cost)
         act_lambda = xp.where(improved, act_lambda * 0.5, act_lambda * 2.0)
         act_lambda = xp.clip(act_lambda, 1e-10, 1e10)
 
@@ -400,16 +411,20 @@ def numerical_jacobian(
     n_params = params.shape[0]
     n_obs, n_voxels = pred.shape
 
-    jacobian = xp.zeros((n_params, n_obs, n_voxels), dtype=params.dtype)
-
+    # One model evaluation for all the steps: column block p of params_plus
+    # has the step in parameter p. The model is evaluated column by column,
+    # thus the values are the same as with one evaluation for each step.
     eps = 1e-7
+    params_plus = xp.tile(params, (1, n_params))
     for p in range(n_params):
-        params_plus = params.copy()
-        params_plus[p, :] += eps
+        params_plus[p, p * n_voxels : (p + 1) * n_voxels] += eps
 
-        pred_plus = model.predict_array_batch(params_plus, xp)
-        jacobian[p, :, :] = (pred_plus - pred) / eps
-
+    pred_plus = model.predict_array_batch(params_plus, xp)
+    pred_plus = pred_plus.reshape(n_obs, n_params, n_voxels).transpose(1, 0, 2)
+    # A C-contiguous result keeps the sums of J^T J the same as before
+    jacobian = xp.empty((n_params, n_obs, n_voxels), dtype=pred_plus.dtype)
+    xp.subtract(pred_plus, pred, out=jacobian)
+    jacobian /= eps
     return jacobian
 
 
@@ -574,6 +589,25 @@ def _predicted_relative_reduction(
     system[diag_idx, diag_idx, :] = 1.0 + ridge
     step = solve_normal_equations(system, direction, xp)
     return xp.abs(xp.sum(direction * step, axis=0)) / (cost + 1e-10)
+
+
+def _cost(
+    observed: NDArray[Any],
+    predicted: NDArray[Any],
+    params: NDArray[Any],
+    prior: tuple[NDArray[Any], NDArray[Any]] | None,
+    xp: Any,
+) -> NDArray[Any]:
+    """Return the cost of each voxel: squared residuals plus the prior penalty.
+
+    ``prior`` is ``(weights, mean)`` with the shapes ``(n_params, 1)`` and
+    ``(n_params, n_voxels)``, or ``None``.
+    """
+    cost = xp.sum((observed - predicted) ** 2, axis=0)
+    if prior is None:
+        return cost
+    weights, mean = prior
+    return cost + xp.sum(weights * (params - mean) ** 2, axis=0)
 
 
 def _relative_cost_change(
