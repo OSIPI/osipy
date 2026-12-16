@@ -786,7 +786,7 @@ class TestMultiPLD:
         base = self._run(phantom)
         loose = self._run(
             phantom,
-            self._config(fitter=LMFitterConfig(max_iterations=500, tolerance=1e-2)),
+            self._config(fitter=LMFitterConfig(max_iterations=500, tolerance=0.5)),
         )
         assert not np.allclose(loose.cbf_map.values, base.cbf_map.values, rtol=1e-3)
 

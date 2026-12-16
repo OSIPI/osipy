@@ -642,28 +642,30 @@ class TestOSIPIReferenceData:
             "tofts",
             "extended_tofts",
             "patlak",
-            pytest.param(
-                "2cxm",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "2CXM has 4 free params; case 1 "
-                        "(low Fp=5, PS=5, low ve=0.1) has identifiability "
-                        "issues with noisy DRO data (23/24 pass)"
-                    ),
-                    strict=False,
-                ),
-            ),
+            "2cxm",
             "2cum",
         ],
     )
     def test_osipi_dro_parameter_recovery(
-        self, model_name, fitter_name, generate_figures
+        self, model_name, fitter_name, generate_figures, request
     ):
         """Test parameter recovery against real OSIPI DRO data with noise.
 
         Uses externally-generated DRO CSV files from the OSIPI CodeCollection
         with known ground-truth parameters and realistic noise levels.
         """
+        if model_name == "2cxm" and fitter_name == "bayesian":
+            request.node.add_marker(
+                pytest.mark.xfail(
+                    reason=(
+                        "The prior of the Bayesian MAP fitter has its mean at "
+                        "the default start values, and it moves the 2CXM "
+                        "parameters away from the least-squares minimum"
+                    ),
+                    strict=False,
+                )
+            )
+
         from tests.fixtures.osipi_codecollection.dce_csv_loader import (
             load_osipi_dro,
         )
@@ -709,17 +711,7 @@ class TestOSIPIReferenceData:
             "tofts",
             "extended_tofts",
             "patlak",
-            pytest.param(
-                "2cxm",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "2CXM + delay = 5 free params; case 20 "
-                        "(low Fp=5, high PS=15) has identifiability "
-                        "issues with noisy DRO data (23/24 pass)"
-                    ),
-                    strict=False,
-                ),
-            ),
+            "2cxm",
             "2cum",
         ],
     )
@@ -741,6 +733,17 @@ class TestOSIPIReferenceData:
         .. [1] van Houdt PJ et al. MRM 2024;91(5):1774-1786.
                doi:10.1002/mrm.29826
         """
+        if model_name == "2cxm" and fitter_name == "bayesian":
+            request.node.add_marker(
+                pytest.mark.xfail(
+                    reason=(
+                        "The prior of the Bayesian MAP fitter has its mean at "
+                        "the default start values, and it moves the 2CXM "
+                        "parameters away from the least-squares minimum"
+                    ),
+                    strict=False,
+                )
+            )
         if model_name == "2cum" and fitter_name == "bayesian":
             request.node.add_marker(
                 pytest.mark.xfail(

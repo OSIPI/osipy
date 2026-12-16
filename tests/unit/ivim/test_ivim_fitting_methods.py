@@ -410,9 +410,12 @@ class TestOptions:
     @pytest.mark.parametrize("model", MODELS)
     @pytest.mark.parametrize("name", METHODS)
     def test_initial_guess(self, noisy: dict[str, Any], name: str, model: str) -> None:
+        # A converged fit does not depend on its start values. Two iterations
+        # keep the fit near the start values, thus the option shows.
         guess = {"D": 3e-3, "f": 0.5}
-        default = _default_maps(noisy, model, name)
-        changed = _maps(noisy, model, CONFIGS[name](initial_guess=guess))
+        short = {"method": "lm", "max_iterations": 2}
+        default = _maps(noisy, model, CONFIGS[name](fitter=short))
+        changed = _maps(noisy, model, CONFIGS[name](initial_guess=guess, fitter=short))
         assert _differs(default, changed)
 
     @pytest.mark.parametrize("model", MODELS)

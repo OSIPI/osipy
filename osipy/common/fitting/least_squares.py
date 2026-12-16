@@ -13,6 +13,11 @@ References
 Marquardt (1963). An Algorithm for Least-Squares Estimation of
 Nonlinear Parameters. Journal of the Society for Industrial and
 Applied Mathematics, 11(2), 431-441.
+
+More JJ (1977). The Levenberg-Marquardt algorithm: implementation and
+theory. Conference on numerical analysis, Dundee, UK, 28 Jun 1977.
+Argonne National Laboratory, report CONF-770636-1.
+https://www.osti.gov/biblio/7256021
 """
 
 from __future__ import annotations
@@ -48,7 +53,11 @@ class LMFitterConfig(MethodConfig):
     tolerance: float = Field(
         default=1e-6,
         gt=0.0,
-        description="Convergence tolerance for relative cost change.",
+        description=(
+            "Convergence tolerance. A voxel converges when the relative cost "
+            "change of the last accepted step and the relative cost reduction "
+            "that a Gauss-Newton step predicts are both below this value."
+        ),
     )
     r2_threshold: float = Field(
         default=0.5,
@@ -74,7 +83,9 @@ class LevenbergMarquardtFitter(BaseFitter):
     max_iterations : int
         Maximum number of LM iterations per batch.
     tolerance : float
-        Convergence tolerance for relative cost change.
+        Convergence tolerance. A voxel converges when the relative cost
+        change of the last accepted step and the relative cost reduction that
+        a Gauss-Newton step predicts are both below this value.
     chunk_size : int | None
         Number of voxels per processing chunk for memory management.
         Defaults to ``get_backend().default_batch_size``.
@@ -174,7 +185,7 @@ def damped_least_squares(
     max_iterations : int
         Maximum number of iterations.
     tolerance : float
-        Convergence tolerance for relative cost change.
+        Convergence tolerance. See Notes.
     xp : module
         Array module (numpy or cupy).
     prior : tuple[NDArray, NDArray] | None
@@ -190,6 +201,33 @@ def damped_least_squares(
         shape ``(n_voxels,)``.
     converged : NDArray
         Convergence flags, shape ``(n_voxels,)``.
+
+    Notes
+    -----
+    A voxel converges when two values are below ``tolerance``:
+
+    1. The relative cost change of the last accepted step.
+    2. The relative cost reduction that the linear model predicts for a
+       Gauss-Newton step, ``d^T (J^T J)^-1 d / (cost + 1e-10)``, where ``d = J^T r``
+       and ``r`` is the residual (observed minus predicted). The value is
+       calculated at the parameters before the last step. A parameter that
+       is on a bound, and that the step would move out of the bounds, is
+       not a part of this step.
+
+    The first condition alone stops a voxel that makes small steps because
+    its damping is large, at a point that is not a minimum. The second
+    condition has the form of the convergence test of More (Eq. 8.4) [1]_,
+    which is the relative difference between ``||f + J p||^2`` and
+    ``||f||^2``. More uses the damped step for ``p``. This function uses the
+    step without damping, because the reduction that a damped step predicts
+    is small when the damping is large.
+
+    References
+    ----------
+    .. [1] More JJ (1977). The Levenberg-Marquardt algorithm: implementation
+       and theory. Conference on numerical analysis, Dundee, UK. Argonne
+       National Laboratory, report CONF-770636-1.
+       https://www.osti.gov/biblio/7256021
     """
     lower_bounds, upper_bounds = bounds
     n_params, n_voxels = params.shape
@@ -208,6 +246,9 @@ def damped_least_squares(
     # Levenberg-Marquardt damping parameter
     act_lambda = 1e-3 * xp.ones(n_voxels, dtype=observed_batch.dtype)
     act_prev_cost = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
+    # Relative cost reduction that a Gauss-Newton step predicts, at the
+    # parameters before the last step
+    act_predicted = xp.full(n_voxels, xp.inf, dtype=observed_batch.dtype)
 
     for _iteration in range(max_iterations):
         # --- Forward pass (active voxels only) ---
@@ -217,7 +258,9 @@ def damped_least_squares(
         if prior is not None:
             cost = cost + xp.sum(prior_weights * (act_params - act_mean) ** 2, axis=0)
 
-        newly_converged = _relative_cost_change(act_prev_cost, cost, xp) < tolerance
+        newly_converged = (
+            _relative_cost_change(act_prev_cost, cost, xp) < tolerance
+        ) & (act_predicted < tolerance)
 
         # Integer indices of still-active voxels: 1 sync (index count)
         still_active = xp.nonzero(~newly_converged)[0]
@@ -243,6 +286,7 @@ def damped_least_squares(
                 act_mean = act_mean[:, still_active]
             act_lambda = act_lambda[still_active]
             act_prev_cost = act_prev_cost[still_active]
+            act_predicted = act_predicted[still_active]
 
             # Also compact already-computed arrays for this iteration
             pred = pred[:, still_active]
@@ -261,6 +305,14 @@ def damped_least_squares(
             # Gradient and Hessian of the prior penalty
             jtr -= prior_weights * (act_params - act_mean)
             jtj[diag_idx, diag_idx, :] += prior_weights[:, 0].reshape(n_params, 1)
+
+        act_predicted = _predicted_relative_reduction(
+            jtj,
+            jtr,
+            cost,
+            (act_params <= lower_bounds, act_params >= upper_bounds),
+            xp,
+        )
 
         # Vectorized damping
         jtj[diag_idx, diag_idx, :] += act_lambda * (jtj[diag_idx, diag_idx, :] + 1e-10)
@@ -449,6 +501,50 @@ def _bound_arrays(
             lower_bounds[i, 0] = bounds[name][0]
             upper_bounds[i, 0] = bounds[name][1]
     return lower_bounds, upper_bounds
+
+
+def _predicted_relative_reduction(
+    jtj: NDArray[Any],
+    jtr: NDArray[Any],
+    cost: NDArray[Any],
+    on_bound: tuple[NDArray[Any], NDArray[Any]],
+    xp: Any,
+) -> NDArray[Any]:
+    """Return the relative cost reduction that a Gauss-Newton step predicts.
+
+    The value is ``d^T (J^T J)^-1 d / (cost + 1e-10)`` for each voxel, with
+    ``d = jtr`` of shape ``(n_params, n_voxels)`` and ``jtj`` of shape
+    ``(n_params, n_params, n_voxels)``, without damping. The term ``1e-10``
+    is the same as in ``_relative_cost_change``: a cost that is only rounding
+    error counts as converged.
+
+    ``on_bound`` has the two boolean arrays "on the lower bound" and "on the
+    upper bound". A parameter that the step would move out of the bounds
+    cannot move, thus its row and column are removed from the system. A
+    parameter with a zero column in ``J`` is removed also.
+
+    The system is solved with a unit diagonal (each row and column divided
+    by the root of the diagonal value). This keeps the determinant away from
+    the limit in ``solve_normal_equations``. A term of 4 times the machine
+    precision is added to the diagonal, for columns of ``J`` that are
+    parallel. A NaN in ``jtj`` or ``jtr`` gives NaN, which is not converged.
+    """
+    on_lower, on_upper = on_bound
+    diag_idx = xp.arange(jtr.shape[0])
+    diagonal = jtj[diag_idx, diag_idx, :]
+    removed = (on_lower & (jtr < 0)) | (on_upper & (jtr > 0)) | (diagonal == 0)
+    scale = xp.where(removed, 1.0, xp.sqrt(xp.where(removed, 1.0, diagonal)))
+    direction = xp.where(removed, 0.0, jtr / scale)
+    system = xp.where(
+        removed[:, xp.newaxis, :] | removed[xp.newaxis, :, :],
+        0.0,
+        jtj / (scale[:, xp.newaxis, :] * scale[xp.newaxis, :, :]),
+    )
+    # The diagonal is 1, plus a small term for columns of J that are parallel
+    ridge = 4.0 * float(xp.finfo(jtj.dtype).eps)
+    system[diag_idx, diag_idx, :] = 1.0 + ridge
+    step = solve_normal_equations(system, direction, xp)
+    return xp.abs(xp.sum(direction * step, axis=0)) / (cost + 1e-10)
 
 
 def _relative_cost_change(

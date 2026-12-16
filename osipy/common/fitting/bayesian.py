@@ -60,7 +60,11 @@ class BayesianFitterConfig(MethodConfig):
     tolerance: float = Field(
         default=1e-6,
         gt=0.0,
-        description="Convergence tolerance for relative cost change.",
+        description=(
+            "Convergence tolerance. A voxel converges when the relative cost "
+            "change of the last accepted step and the relative cost reduction "
+            "that a Gauss-Newton step predicts are both below this value."
+        ),
     )
     r2_threshold: float = Field(
         default=0.5,
@@ -95,7 +99,9 @@ class BayesianFitter(BaseFitter):
         ``fit_image()`` result via Laplace approximation at the MAP
         estimate.
     tolerance : float
-        Convergence tolerance for relative cost change.
+        Convergence tolerance. A voxel converges when the relative cost
+        change of the last accepted step and the relative cost reduction that
+        a Gauss-Newton step predicts are both below this value.
     r2_threshold : float
         Minimum R-squared value for a valid fit.
     """

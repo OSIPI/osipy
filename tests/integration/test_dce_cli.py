@@ -164,7 +164,7 @@ class TestSelections:
             {"aif": {"method": "population", "model": {"method": "weinmann"}}},
             {"fitting": {"fitter": {"method": "bayesian"}}},
             {"fitting": {"fitter": {"method": "lm", "max_iterations": 2}}},
-            {"fitting": {"fitter": {"method": "lm", "tolerance": 0.1}}},
+            {"fitting": {"fitter": {"method": "lm", "tolerance": 0.5}}},
             {"fitting": {"fitter": {"method": "bayesian", "n_samples": 3}}},
             {"fitting": {"bounds": {"Ktrans": [0.0, 0.05]}}},
             {"acquisition": {"relaxivity": 9.0}},
