@@ -21,7 +21,10 @@ Water molecules undergo true diffusion: random thermal motion, constrained by ce
 
 Blood water undergoes pseudo-diffusion: flow through randomly oriented capillaries, which appears like fast diffusion. It is much faster (D* ≈ 10-20 × 10⁻³ mm²/s).
 
-![IVIM two-compartment model: slow tissue diffusion (D) and fast pseudo-diffusion (D*) in blood.](../assets/figures/ivim_compartments.png)
+<figure markdown="span">
+![Diagram of the two IVIM compartments in a voxel](../assets/figures/ivim_compartments.svg)
+<figcaption>Water in tissue diffuses slowly (D). Blood flows through capillaries that have random directions, which looks like fast diffusion (D*).</figcaption>
+</figure>
 
 ## Signal Model
 
@@ -47,7 +50,10 @@ Where:
 
 At different b-values:
 
-![IVIM bi-exponential signal decay showing perfusion-sensitive and diffusion-dominated regimes.](../assets/figures/ivim_signal_decay.png)
+<figure markdown="span">
+![IVIM signal against the b-value](../assets/figures/ivim_signal_decay.svg)
+<figcaption>The perfusion term changes the signal only at small b-values. At large b-values, the signal follows the diffusion term.</figcaption>
+</figure>
 
 ## Parameter Interpretation
 

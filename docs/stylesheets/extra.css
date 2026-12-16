@@ -271,6 +271,19 @@
   margin-right: auto;
 }
 
+/* The physics figures (docs/scripts/gen_physics_figures.py) are SVG files
+   with dark lines on a transparent background. The dark scheme inverts their
+   lightness and turns the hue back, thus one file is sufficient for the two
+   schemes. Put only such line figures in assets/figures as SVG. */
+[data-md-color-scheme="slate"] .md-typeset img[src*="assets/figures/"][src$=".svg"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* A caption can be as wide as its figure (Material limits it to 24rem). */
+.md-typeset figure figcaption {
+  max-width: 34rem;
+}
+
 /* Widen content area — Material default is 61rem.
    80rem gives ~30% more room for code blocks and tables while
    keeping prose lines at a readable length on wide monitors.

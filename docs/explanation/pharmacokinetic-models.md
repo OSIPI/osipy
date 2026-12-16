@@ -18,7 +18,10 @@ PK models describe these relationships mathematically.
 
 Most models divide tissue into two compartments:
 
-![DCE two-compartment model: plasma and EES compartments with Ktrans and kep exchange.](../assets/figures/dce_compartments.png)
+<figure markdown="span">
+![Diagram of the plasma and EES compartments](../assets/figures/dce_compartments.svg)
+<figcaption>The contrast agent arrives in the blood plasma with the arterial input, and exchanges between the plasma and the extravascular extracellular space (EES).</figcaption>
+</figure>
 
 | Symbol | Meaning |
 |--------|---------|

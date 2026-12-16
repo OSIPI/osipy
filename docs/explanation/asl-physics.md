@@ -17,7 +17,10 @@ Blood water has a magnetic moment (like a tiny compass). ASL manipulates this:
 3. Labeled blood flows into the imaging region
 4. The readout measures the difference between labeled and unlabeled images
 
-![ASL labeling process: RF labeling inverts blood magnetization before it flows into the imaging region.](../assets/figures/asl_labeling_process.png)
+<figure markdown="span">
+![Diagram of the ASL labeling process](../assets/figures/asl_labeling_process.svg)
+<figcaption>RF pulses invert the magnetization of the arterial blood at the labeling plane. The labeled blood arrives in the imaging region after the arterial transit time.</figcaption>
+</figure>
 
 ### Label vs Control
 
@@ -78,7 +81,10 @@ Where:
 
 The PLD is the time between labeling and image acquisition. If it is too short, labeled blood has not arrived, and CBF is underestimated. If it is too long, the label has decayed, and the SNR is low. The optimal PLD matches the arterial transit time (~1.5-2.0 s for brain).
 
-![ASL timing: labeling duration, post-labeling delay, and image acquisition.](../assets/figures/asl_pld_timeline.png)
+<figure markdown="span">
+![Timeline of one ASL acquisition](../assets/figures/asl_pld_timeline.svg)
+<figcaption>The readout starts one post-labeling delay (PLD) after the end of the labeling.</figcaption>
+</figure>
 
 ### Labeling Duration (τ)
 

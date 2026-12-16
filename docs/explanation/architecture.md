@@ -6,67 +6,36 @@ It also shows the default data flow of each pipeline, and the registries where y
 ## System Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 44}}}%%
 graph TD
-    UI["<b>Public API</b><br/>fit_model(), quantify_cbf(), run_analysis()"]
-    PL["<b>Pipeline Layer</b><br/>DCEPipeline · DSCPipeline · ASLPipeline · IVIMPipeline"]
+    UI["<b>Public API</b><br/>fit_model(), quantify_cbf(),<br/>run_analysis()"]
+    PL["<b>Pipeline Layer</b><br/>DCEPipeline · DSCPipeline<br/>ASLPipeline · IVIMPipeline"]
 
-    DCE["<b>DCE</b><br/>T1 Mapping · Signal-to-Conc<br/>PK Models · Fitting"]
-    DSC["<b>DSC</b><br/>Signal-to-DR2 · SVD Deconv<br/>Leakage · Perfusion Maps"]
-    ASL["<b>ASL</b><br/>M0 Calibration<br/>CBF Quantification"]
-    IVIM["<b>IVIM</b><br/>Bi-exponential<br/>Segmented / Bayesian"]
+    DCE["<b>DCE</b><br/>T1 Mapping<br/>Signal-to-Conc<br/>PK Models"]
+    DSC["<b>DSC</b><br/>Signal-to-DR2<br/>SVD Deconv<br/>Leakage"]
+    ASL["<b>ASL</b><br/>M0 Calibration<br/>CBF"]
+    IVIM["<b>IVIM</b><br/>Bi-exponential<br/>Segmented<br/>Bayesian"]
 
-    FIT["Fitting<br/>(LM Optimizer)"]
-    AIF["AIF<br/>(Population, Detection)"]
-    CONV["Convolution<br/>(Exp, FFT)"]
-    MOD["Base Models"]
+    DCEONLY["<b>Common: DCE only</b><br/>AIF<br/>Convolution"]
+    CORE["<b>Common: all modalities</b><br/>Fitting · Base Models<br/>ParameterMap · Dataset<br/>Exceptions · Types"]
+    SHARED["<b>Common: CLI and users</b><br/>I/O · Validation<br/>Visualization"]
 
-    IO["I/O<br/>(NIfTI, DICOM, BIDS)"]
-    VAL["Validation<br/>(DRO)"]
-    VIZ["Visualization<br/>(matplotlib)"]
-
-    INFRA["ParameterMap · Exceptions · Types · Dataset"]
-    BE["<b>Backend Layer</b><br/>xp = get_array_module() &rarr; numpy / cupy"]
+    BE["<b>Backend Layer</b><br/>xp = get_array_module()<br/>numpy or cupy"]
 
     UI --> PL
     PL --> DCE & DSC & ASL & IVIM
-    PL -.-> IO & VAL & VIZ
-
-    DCE & DSC & ASL & IVIM --> FIT
-    DCE --> AIF
-    DCE --> CONV
-    DCE & DSC & ASL & IVIM --> MOD
-
-    DCE & DSC & ASL & IVIM --> INFRA
-    INFRA --> BE
-    FIT & AIF & CONV & MOD --> BE
-    IO --> BE
-
-    subgraph Modality Modules
-        DCE
-        DSC
-        ASL
-        IVIM
-    end
-    subgraph "Common Layer (Core)"
-        FIT
-        AIF
-        CONV
-        MOD
-    end
-    subgraph "Common Layer (Shared Infrastructure)"
-        IO
-        VAL
-        VIZ
-        INFRA
-    end
+    UI -.-> SHARED
+    DCE --> DCEONLY
+    DCE & DSC & ASL & IVIM --> CORE
+    DCEONLY & CORE --> BE
 ```
 
-Not every modality depends on every common submodule. The diagram shows the dependency edges:
+Not every modality depends on every common submodule. A solid arrow shows that a layer uses the layer below it. The dashed arrow goes to the parts that only the CLI and the user call:
 
 - All four modalities use the shared Fitting engine (`LevenbergMarquardtFitter`) via the `FittableModel` protocol, plus Backend (array module), ParameterMap, Exceptions, and Types. Each modality wraps its signal model in a binding adapter (`BoundDCEModel`, `BoundIVIMModel`, `BoundASLModel`, `BoundDSCModel`, `BoundGammaVariateModel`) that fixes independent variables so the fitter only sees free parameters.
 - All four modalities share the `BaseSignalModel` base class from common/models (`BasePerfusionModel` for DCE, `IVIMModel` for IVIM, `BuxtonMultiPLDModel` for ASL, `DSCConvolutionModel` for DSC).
 - Only DCE uses the AIF utilities (population AIFs and automatic detection) and the Convolution functions (recursive exponential and FFT). DSC takes the AIF as an array from the caller.
-- The pipelines and end users use I/O, Validation, and Visualization. The modality modules do not use them directly.
+- The CLI and end users use I/O, Validation, and Visualization. The pipelines and the modality modules do not use them.
 
 ## Module Structure
 
@@ -194,41 +163,41 @@ Reference: [`runner`](../reference/pipeline/runner.md), [`dce_pipeline`](../refe
 
 ## Data Flow
 
-Each diagram shows the default path of a pipeline. The [how-to guides](../how-to/index.md) give the other options (AIF sources, fitting methods).
+Each diagram shows the default path of a pipeline. A rounded box is an input or an output, and a rectangle is a processing step. The [how-to guides](../how-to/index.md) give the other options (AIF sources, fitting methods).
 
 ### DCE-MRI
 
 ```mermaid
-graph LR
-    VFA["VFA Images"] --> T1["compute_t1_map()"]
+graph TD
+    VFA(["VFA images"]) --> T1["compute_t1_map()"]
     T1 --> STC["signal_to_concentration()"]
-    DCE["DCE Signal"] --> STC
+    DCE(["DCE signal"]) --> STC
     STC --> FIT["fit_model('extended_tofts')"]
-    AIF["ParkerAIF"] --> FIT
-    FIT --> PM["Ktrans · ve · vp"]
+    AIF(["ParkerAIF"]) --> FIT
+    FIT --> PM(["Ktrans · ve · vp"])
 ```
 
 ### DSC-MRI
 
 ```mermaid
-graph LR
-    DSC["DSC Signal"] --> S2R["signal_to_delta_r2()"]
+graph TD
+    DSC(["DSC signal"]) --> S2R["signal_to_delta_r2()"]
     S2R --> LC["correct_leakage()"]
     LC --> PERF["compute_perfusion_maps()<br/>oSVD deconvolution"]
-    AIF["AIF"] --> PERF
-    PERF --> PM["CBV · CBF · MTT · Tmax"]
+    AIF(["AIF"]) --> PERF
+    PERF --> PM(["CBV · CBF · MTT · Tmax"])
 ```
 
 ### ASL
 
 ```mermaid
-graph LR
-    CL["Control / Label"] --> DIFF["compute_control_label_difference()<br/>pairwise"]
-    DIFF --> Q
-    M0["M0 Image"] --> CAL["M0 correction<br/>correct_m0()"]
-    ACQ["ASLAcquisitionParams"] --> Q
-    CAL --> Q["quantify_cbf()<br/>single_pld or multi_pld"]
-    Q --> PM["CBF"]
+graph TD
+    CL(["Control and label images"]) --> DIFF["compute_control_label_difference()<br/>pairwise"]
+    M0(["M0 image"]) --> CAL["M0 correction<br/>correct_m0()"]
+    DIFF --> Q["quantify_cbf()<br/>single_pld or multi_pld"]
+    CAL --> Q
+    ACQ(["ASLAcquisitionParams"]) --> Q
+    Q --> PM(["CBF"])
 ```
 
 The ASL pipeline applies the T1 recovery correction and the T2* correction of the selected M0 calibration method to the M0 image (`correct_m0()`).
@@ -236,10 +205,10 @@ The ASL pipeline applies the T1 recovery correction and the T2* correction of th
 ### IVIM
 
 ```mermaid
-graph LR
-    DWI["DWI Signal"] --> FIT["fit_ivim()<br/>segmented"]
-    BV["b-values"] --> FIT
-    FIT --> PM["D · D* · f"]
+graph TD
+    DWI(["DWI signal"]) --> FIT["fit_ivim()<br/>segmented"]
+    BV(["b-values"]) --> FIT
+    FIT --> PM(["D · D* · f"])
 ```
 
 ### Key Data Structures

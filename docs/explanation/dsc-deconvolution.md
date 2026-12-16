@@ -6,7 +6,10 @@ DSC-MRI uses deconvolution to extract perfusion parameters from the measured sig
 
 DSC-MRI tracks a gadolinium bolus through brain tissue using T2*-weighted imaging. The signal drops as contrast passes through:
 
-![DSC signal-time curve showing signal drop during gadolinium bolus passage.](../assets/figures/dsc_signal_drop.png)
+<figure markdown="span">
+![DSC signal-time curve](../assets/figures/dsc_signal_drop.svg)
+<figcaption>The signal of a voxel decreases while the gadolinium bolus passes, then returns to the baseline.</figcaption>
+</figure>
 
 ## From Signal to Concentration
 
@@ -50,7 +53,10 @@ Where R(t) is the **residue function** (fraction of contrast remaining in tissue
 
 R(t) describes how contrast leaves tissue:
 
-![Residue function R(t) decaying from 1 toward 0, with MTT marked.](../assets/figures/dsc_residue_function.png)
+<figure markdown="span">
+![Residue function R(t)](../assets/figures/dsc_residue_function.svg)
+<figcaption>The residue function R(t) starts at 1 and decreases toward 0. The area below it is the mean transit time (MTT).</figcaption>
+</figure>
 
 - R(0) = 1: All contrast is present initially
 - R(∞) = 0: Eventually all contrast leaves
@@ -217,7 +223,10 @@ With `deconvolve=False`, osipy computes MTT as CBV / CBF.
 
 If a delayed artery feeds the tissue, the signal arrives later, and standard deconvolution interprets this as low CBF. Use cSVD or delay-corrected methods.
 
-![Side-by-side comparison of AIF and delayed tissue concentration curves.](../assets/figures/dsc_bolus_delay.png)
+<figure markdown="span">
+![AIF and delayed tissue concentration curves](../assets/figures/dsc_bolus_delay.svg)
+<figcaption>The tissue curve starts 6 s after the arterial input function (AIF).</figcaption>
+</figure>
 
 ### Bolus Dispersion
 
