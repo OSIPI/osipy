@@ -23,6 +23,7 @@ References
        Open Science Initiative for Perfusion Imaging (OSIPI). MRM
        2024;91(5):1761-1773. doi:10.1002/mrm.29840
 .. [3] Sourbron SP, Buckley DL. MRM 2011;66(3):735-745.
+.. [4] Sourbron SP, Buckley DL. NMR Biomed 2013;26(8):1004-1027.
 """
 
 from osipy.dce.models.base import BasePerfusionModel, ModelParameters

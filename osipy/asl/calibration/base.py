@@ -32,7 +32,9 @@ class BaseM0Calibration(BaseComponent):
     ----------
     t1_tissue : float
         T1 of the calibration tissue in milliseconds. It is used for the
-        correction of incomplete T1 recovery in the M0 image.
+        correction of incomplete T1 recovery in the M0 image. The default
+        is near the gray matter T1 at 3 T, 1331 ms (Wansapura et al.,
+        J Magn Reson Imaging 1999;9(4):531-538).
     tr_m0 : float
         Repetition time of the M0 acquisition in milliseconds.
     te_m0 : float

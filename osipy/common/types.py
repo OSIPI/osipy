@@ -74,7 +74,10 @@ class LabelingType(Enum):
 
     References
     ----------
-    Alsop DC et al. (2015). Recommended implementation of ASL. MRM.
+    Alsop DC et al. (2015). Recommended implementation of arterial
+    spin-labeled perfusion MRI for clinical applications: A consensus of
+    the ISMRM Perfusion Study Group and the European Consortium for ASL
+    in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
     """
 
     PCASL = "pcasl"
@@ -141,7 +144,8 @@ class DCEAcquisitionParams(AcquisitionParams):
     relaxivity : float
         Contrast agent relaxivity in mM⁻¹s⁻¹. Default is 4.5, matching
         Gd-DTPA r1 in water at 3T (Sasaki et al.,
-        Magn Reson Med Sci 2005;4(3):145, PMID 16462135: R1_3T_water=4.50).
+        Magn Reson Med Sci 2005;4(3):145-149, PMID 16462135: 4.50 in
+        distilled water at 24.5 degrees C).
         In vivo (plasma) r1 at 3T is lower (Pintaske et al.,
         Invest Radiol 2006;41:213, PMID 16481903, direction only, no
         absolute value in abstract; Rohrer et al., Invest Radiol
@@ -151,14 +155,13 @@ class DCEAcquisitionParams(AcquisitionParams):
         Assumed pre-contrast T1 value in milliseconds when T1 mapping
         data is unavailable. If None, a measured T1 map is required for
         signal-to-concentration conversion. Typical values at 3T
-        (Wansapura et al., JMRI 1999;9:531, PMID 10232510 for brain;
-        Lu et al., MRM 2004;52:679, PMID 15334591 for blood):
+        (Wansapura et al., JMRI 1999;9(4):531-538, PMID 10232510 for brain;
+        Lu et al., MRM 2004;52(3):679-682, PMID 15334591 for blood):
 
-        - Breast tissue: ~1400 ms
         - Brain white matter: ~832 ms
         - Brain gray matter: ~1331 ms
         - Blood: ~1664 ms arterial (Hct 0.42); ISMRM ASL consensus
-          1650 ms (Alsop et al., MRM 2015;73:102, PMC4190138)
+          1650 ms (Alsop et al., MRM 2015;73(1):102-116, PMC4190138)
 
     References
     ----------
@@ -332,7 +335,10 @@ class ASLAcquisitionParams(AcquisitionParams):
 
     References
     ----------
-    Alsop DC et al. (2015). Recommended implementation of ASL. MRM.
+    Alsop DC et al. (2015). Recommended implementation of arterial
+    spin-labeled perfusion MRI for clinical applications: A consensus of
+    the ISMRM Perfusion Study Group and the European Consortium for ASL
+    in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
     """
 
     labeling_type: LabelingType = LabelingType.PCASL

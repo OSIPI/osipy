@@ -13,8 +13,9 @@ References
 ----------
 .. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
 .. [2] Alsop DC et al. (2015). Recommended implementation of arterial
-   spin-labeled perfusion MRI for clinical applications.
-   Magn Reson Med 73(1):102-116.
+   spin-labeled perfusion MRI for clinical applications: A consensus of
+   the ISMRM Perfusion Study Group and the European Consortium for ASL
+   in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
 .. [3] Chappell MA et al. (2010). Separation of macrovascular signal in
    multi-inversion time arterial spin labelling MRI.
    Magn Reson Med 63(5):1357-1365.
@@ -179,6 +180,12 @@ class VoxelwiseM0Calibration(BaseM0Calibration):
 class ReferenceRegionM0Calibration(BaseM0Calibration):
     """Reference region M0 calibration.
 
+    Chappell et al. (MRM 2010;63(5):1357-1365) calculate the M0 of blood
+    from the M0 of the CSF in a calibration image. This method divides
+    by the mean M0 of the region and makes no conversion to a blood
+    M0. The white matter option and the percentile rules that select
+    the region are heuristics of osipy with no literature source.
+
     Parameters
     ----------
     reference_region : str
@@ -203,7 +210,7 @@ class ReferenceRegionM0Calibration(BaseM0Calibration):
     """
 
     name = "reference_region"
-    reference = "Alsop DC et al. MRM 2015;73(1):102-116."
+    reference = "No literature reference"
 
     def __init__(
         self,
@@ -265,7 +272,7 @@ class SingleM0Calibration(BaseM0Calibration):
     """
 
     name = "single"
-    reference = "Alsop DC et al. MRM 2015;73(1):102-116."
+    reference = "No literature reference"
 
     @override
     def calibrate(

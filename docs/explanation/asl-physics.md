@@ -207,7 +207,7 @@ ASL has a low SNR and requires multiple averages. It is sensitive to transit tim
 
 ## References
 
-1. Alsop DC et al. "Recommended implementation of arterial spin-labeled perfusion MRI for clinical applications." *Magn Reson Med* 2015.
+1. Alsop DC et al. "Recommended implementation of arterial spin-labeled perfusion MRI for clinical applications: A consensus of the ISMRM Perfusion Study Group and the European Consortium for ASL in Dementia." *Magn Reson Med* 2015;73(1):102-116.
 
 2. Buxton RB et al. "A general kinetic model for quantitative perfusion imaging with arterial spin labeling." *Magn Reson Med* 1998.
 

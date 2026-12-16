@@ -16,7 +16,8 @@ References
 .. [2] Rosen BR et al. (1991). Contrast agents and cerebral hemodynamics.
    Magn Reson Med 19(2):285-292.
 .. [3] Ostergaard L et al. (1996). High resolution measurement of cerebral blood
-   flow using intravascular tracer bolus passages. Magn Reson Med 36(5):715-725.
+   flow using intravascular tracer bolus passages. Part I: Mathematical
+   approach and statistical analysis. Magn Reson Med 36(5):715-725.
 .. [4] Dickie BR et al. A community-endorsed open-source lexicon for contrast
    agent-based perfusion MRI: A consensus guidelines report from the ISMRM Open
    Science Initiative for Perfusion Imaging (OSIPI). Magn Reson Med

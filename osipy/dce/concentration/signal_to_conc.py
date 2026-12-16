@@ -10,7 +10,10 @@ signal changes to concentration via R1 (OSIPI: Q.EL1.001).
 References
 ----------
 .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-.. [2] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
+.. [2] Deoni SCL et al. MRM 2003;49(3):515-526. SPGR signal equation
+   (Eq. 1).
+.. [3] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101. Relation of R1 to
+   the concentration, and the linear approximation (Eq. 25).
 """
 
 from __future__ import annotations
@@ -48,11 +51,14 @@ class SPGRConcentrationModel(BaseConcentrationModel):
     References
     ----------
     .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-    .. [2] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
+    .. [2] Deoni SCL et al. MRM 2003;49(3):515-526. SPGR signal equation
+       (Eq. 1). The model solves it for T1.
+    .. [3] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101. Relation of
+       R1 to the concentration.
     """
 
     name = "spgr"
-    reference = "Tofts PS. J Magn Reson Imaging 1997;7(1):91-101."
+    reference = "Deoni SCL et al. MRM 2003;49(3):515-526."
 
     @override
     def convert(
@@ -105,10 +111,19 @@ class LinearConcentrationModel(BaseConcentrationModel):
     The model takes the concentration as proportional to the relative
     signal enhancement. The approximation is valid for a low concentration.
     The model does not use ``tr`` and ``cos_a``.
+
+    The relation is Eq. 25 of [1]_: the enhancement is the relaxivity
+    times the pre-contrast T1 times the concentration. The paper derives
+    it for a T1-weighted spin echo with TR much shorter than the
+    pre-contrast T1 and a low concentration.
+
+    References
+    ----------
+    .. [1] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
     """
 
     name = "linear"
-    reference = "No literature reference"
+    reference = "Tofts PS. J Magn Reson Imaging 1997;7(1):91-101."
 
     @override
     def convert(
@@ -213,7 +228,10 @@ def signal_to_concentration(
     References
     ----------
     .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-    .. [2] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
+    .. [2] Deoni SCL et al. MRM 2003;49(3):515-526. SPGR signal equation
+       (Eq. 1).
+    .. [3] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101. Relation of
+       R1 to the concentration, and the linear approximation (Eq. 25).
 
     Examples
     --------
@@ -237,7 +255,7 @@ def signal_to_concentration(
     ...     tr=6.13,
     ...     flip_angles=[10.0],
     ...     relaxivity=4.5,
-    ...     t1_assumed=1400.0,  # Breast tissue at 3T
+    ...     t1_assumed=1400.0,  # example T1
     ... )
     >>> concentration = signal_to_concentration(
     ...     signal=dce_data,
@@ -250,7 +268,7 @@ def signal_to_concentration(
             msg = (
                 "t1_map is None but acquisition_params.t1_assumed is not set. "
                 "Either provide a measured T1 map or set t1_assumed in "
-                "DCEAcquisitionParams (e.g., 1400.0 ms for breast tissue at 3T)."
+                "DCEAcquisitionParams (an example T1 is 1400.0 ms)."
             )
             raise DataValidationError(msg)
 

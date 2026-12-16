@@ -301,7 +301,7 @@ DSC provides rCBV, which correlates with tumor grade, and leakage, which indicat
 
 ## References
 
-1. Østergaard L et al. "High resolution measurement of cerebral blood flow using intravascular tracer bolus passages." *Magn Reson Med* 1996.
+1. Østergaard L et al. "High resolution measurement of cerebral blood flow using intravascular tracer bolus passages. Part I: Mathematical approach and statistical analysis." *Magn Reson Med* 1996;36(5):715-725.
 
 2. Wu O et al. "Tracer arrival timing-insensitive technique for estimating flow in MR perfusion-weighted imaging using singular value decomposition with a block-circulant deconvolution matrix." *Magn Reson Med* 2003.
 

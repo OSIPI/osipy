@@ -48,7 +48,7 @@ class ASLPipelineConfig:
     replaces each selection with the validated config instance.
 
     The defaults match the ISMRM ASL consensus paper (Alsop et al.,
-    MRM 2015;73:102, PMC4190138) for **healthy adults under 70 years**.
+    MRM 2015;73(1):102-116, PMC4190138) for **healthy adults under 70 years**.
     For older adults or clinical-population studies, Alsop Table 1
     recommends PLD=2000 ms; set ``pld`` in the acquisition parameters
     accordingly.

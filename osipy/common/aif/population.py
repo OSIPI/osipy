@@ -18,14 +18,17 @@ References
 .. [2] Georgiou L et al. (2019). A functional form for a representative
    individual arterial input function measured from a population using high
    temporal resolution DCE MRI. Magn Reson Med 81(3):1955-1963.
-.. [3] Fritz-Hansen T et al. (1998). Capillary transfer constant of Gd-DTPA
-   in the myocardium at rest and during vasodilation assessed by MRI.
-   Magn Reson Med 40(6):922-929. doi:10.1002/mrm.1910400619
-.. [4] Weinmann HJ et al. (1984). Pharmacokinetics of GdDTPA/dimeglumine after
+.. [3] Tofts PS, Kermode AG (1991). Measurement of the blood-brain barrier
+   permeability and leakage space using dynamic MR imaging. 1. Fundamental
+   concepts. Magn Reson Med 17(2):357-367. doi:10.1002/mrm.1910170208
+.. [4] Tofts PS (1997). Modeling tracer kinetics in dynamic Gd-DTPA MR
+   imaging. J Magn Reson Imaging 7(1):91-101. doi:10.1002/jmri.1880070113
+.. [5] Weinmann HJ et al. (1984). Pharmacokinetics of GdDTPA/dimeglumine after
    intravenous injection into healthy volunteers. Physiological Chemistry
-   and Physics and Medical NMR 16(2):167-172.
-.. [5] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-.. [6] Dickie BR et al. A community-endorsed open-source lexicon for contrast
+   and Physics and Medical NMR 16(2):167-172. Source of the plasma data
+   that [3] fitted.
+.. [6] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
+.. [7] Dickie BR et al. A community-endorsed open-source lexicon for contrast
    agent-based perfusion MRI: A consensus guidelines report from the ISMRM Open
    Science Initiative for Perfusion Imaging (OSIPI). MRM 2024;91(5):1761-1773.
    doi:10.1002/mrm.29840
@@ -351,30 +354,35 @@ class FritzHansenAIF(BaseAIF):
 class WeinmannAIFParams:
     """Parameters for the Weinmann population AIF.
 
-    The Weinmann AIF uses a bi-exponential model for Gd-DTPA clearance.
+    The model is the bi-exponential plasma curve of Tofts and Kermode
+    (1991), Eq. [1]: ``dose * (a1 * exp(-m1 * t) + a2 * exp(-m2 * t))``.
 
-    Default values are from Weinmann et al. (1984).
+    The defaults of ``a1``, ``m1``, ``a2`` and ``m2`` are the values that
+    Tofts and Kermode fitted to the plasma data of Weinmann et al. (1984),
+    which were measured at a dose of 0.25 mmol/kg. The default of ``dose``,
+    0.1 mmol/kg, is the dose that Tofts and Kermode (1991) used.
     """
 
     # First exponential (fast component - distribution phase)
-    a1: float = 3.99  # mmol·kg/L
+    a1: float = 3.99  # kg/L
     m1: float = 0.144  # min⁻¹
 
     # Second exponential (slow component - elimination phase)
-    a2: float = 4.78  # mmol·kg/L
+    a2: float = 4.78  # kg/L
     m2: float = 0.0111  # min⁻¹
 
     # Dose factor (mmol/kg)
-    dose: float = 0.1  # typical clinical dose
+    dose: float = 0.1  # dose of Tofts and Kermode (1991)
 
 
 @POPULATION_AIFS.register("weinmann")
 class WeinmannAIF(BaseAIF):
     """Weinmann population AIF.
 
-    The Weinmann AIF is a bi-exponential model describing the
-    pharmacokinetics of Gd-DTPA after intravenous injection.
-    It is one of the earliest population AIFs.
+    The Weinmann AIF is the bi-exponential plasma concentration curve
+    that Tofts and Kermode (1991) fitted to the Gd-DTPA plasma data of
+    Weinmann et al. (1984). The concentration is in mM for a dose in
+    mmol/kg.
 
     GPU/CPU agnostic: operates on same device as input time array.
 
@@ -385,14 +393,19 @@ class WeinmannAIF(BaseAIF):
 
     References
     ----------
-    Weinmann HJ et al. (1984). Physiological Chemistry and Physics
-    and Medical NMR 16(2):167-172.
+    .. [1] Tofts PS, Kermode AG. Magn Reson Med 1991;17(2):357-367.
+           doi:10.1002/mrm.1910170208. Eq. [1] and the fitted values.
+    .. [2] Tofts PS. J Magn Reson Imaging 1997;7(1):91-101.
+           doi:10.1002/jmri.1880070113. Eq. 11 has the same values.
+    .. [3] Weinmann HJ et al. (1984). Physiological Chemistry and Physics
+           and Medical NMR 16(2):167-172. Source of the plasma data
+           that [1] fitted.
     """
 
     params_class = WeinmannAIFParams
     params: WeinmannAIFParams
     name = "Weinmann Population AIF"
-    reference = "Weinmann HJ et al. (1984). Physiol Chem Phys Med NMR 16(2):167-172."
+    reference = "Tofts PS, Kermode AG. Magn Reson Med 1991;17(2):357-367."
 
     def __call__(self, t: "NDArray[np.floating[Any]]") -> ArterialInputFunction:
         """Generate AIF at specified time points.

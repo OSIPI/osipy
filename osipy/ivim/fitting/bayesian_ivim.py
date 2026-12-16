@@ -1,17 +1,10 @@
 """Two-stage Bayesian IVIM fitting with empirical priors.
 
-Implements the Barbieri et al. (MRM 2016) approach:
+The method has no literature reference. The steps are:
 
 1. Stage 1: Least-squares fit on all voxels
 2. Build empirical per-parameter priors from the population of Stage 1 fits
 3. Stage 2: MAP fitting with empirical priors and per-voxel initial guesses
-
-References
-----------
-.. [1] Barbieri S, Donati OF, Froehlich JM, Thoeny HC. Impact of the
-       calculation algorithm on biexponential fitting of diffusion-weighted
-       MRI in upper abdominal organs. Magn Reson Med 2016;75(5):2175-2184.
-       doi:10.1002/mrm.25765
 """
 
 from __future__ import annotations
@@ -150,22 +143,10 @@ class BayesianIVIMFitting(BaseIVIMFittingMethod):
         number, or if ``fitter`` does not select a registered fitter.
     TypeError
         If ``fitter`` is not a name or a ``MethodConfig``.
-
-    References
-    ----------
-    .. [1] Barbieri S, Donati OF, Froehlich JM, Thoeny HC. Impact of the
-           calculation algorithm on biexponential fitting of diffusion-weighted
-           MRI in upper abdominal organs. Magn Reson Med 2016;75(5):2175-2184.
-           doi:10.1002/mrm.25765
     """
 
     name = "bayesian"
-    reference = (
-        "Barbieri S, Donati OF, Froehlich JM, Thoeny HC. Impact of the "
-        "calculation algorithm on biexponential fitting of diffusion-weighted "
-        "MRI in upper abdominal organs. Magn Reson Med 2016;75(5):2175-2184. "
-        "doi:10.1002/mrm.25765"
-    )
+    reference = "No literature reference"
 
     def __init__(
         self,

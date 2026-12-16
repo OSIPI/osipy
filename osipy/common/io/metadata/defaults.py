@@ -5,8 +5,10 @@ cannot be extracted from DICOM or BIDS sources.
 
 References
 ----------
-OSIPI White Papers for recommended parameter ranges
-Alsop DC et al. (2015). Recommended implementation of ASL. MRM.
+Alsop DC et al. (2015). Recommended implementation of arterial
+spin-labeled perfusion MRI for clinical applications: A consensus of
+the ISMRM Perfusion Study Group and the European Consortium for ASL
+in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
 """
 
 from typing import Any
@@ -44,15 +46,17 @@ DEFAULT_DSC_PARAMS: dict[str, Any] = {
     "baseline_frames": 10,
 }
 
-# Default ASL parameters (based on ISMRM consensus recommendations)
+# Default ASL parameters. The labeling type, the delays and the background
+# suppression follow Alsop et al. (2015). TR and TE are values of osipy
+# with no literature source.
 DEFAULT_ASL_PARAMS: dict[str, Any] = {
-    "tr": 4500.0,  # ms - typical for pCASL
-    "te": 12.0,  # ms
-    "labeling_type": "PCASL",  # Most common modern implementation
-    "post_labeling_delay": 1800.0,  # ms - recommended for adult brain
-    "labeling_duration": 1800.0,  # ms - recommended for pCASL
+    "tr": 4500.0,  # ms, osipy value
+    "te": 12.0,  # ms, osipy value
+    "labeling_type": "PCASL",  # recommended (Alsop 2015)
+    "post_labeling_delay": 1800.0,  # ms, healthy adults under 70 (Table 1)
+    "labeling_duration": 1800.0,  # ms, PCASL (Table 1)
     "background_suppression": True,
-    "bs_efficiency": 0.95,  # Typical efficiency
+    "bs_efficiency": 0.95,  # one inversion pulse (Alsop 2015, p. 109)
 }
 
 DEFAULT_IVIM_PARAMS: dict[str, Any] = {

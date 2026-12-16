@@ -14,7 +14,8 @@ References
        contrast agent-based perfusion MRI: A consensus guidelines report
        from the ISMRM Open Science Initiative for Perfusion Imaging (OSIPI).
        MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
-.. [3] Sourbron SP, Buckley DL. MRM 2011;66(3):735-745.
+.. [3] Sourbron SP, Buckley DL. NMR Biomed 2013;26(8):1004-1027.
+       doi:10.1002/nbm.2940. Eq. 71 and 73.
 """
 
 from dataclasses import dataclass
@@ -90,12 +91,14 @@ class TwoCompartmentUptakeModel(BasePerfusionModel[TwoCompartmentUptakeParams]):
            contrast agent-based perfusion MRI: A consensus guidelines report
            from the ISMRM Open Science Initiative for Perfusion Imaging (OSIPI).
            MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
-    .. [3] Sourbron SP, Buckley DL. MRM 2011;66(3):735-745.
+    .. [3] Sourbron SP, Buckley DL. NMR Biomed 2013;26(8):1004-1027.
+           doi:10.1002/nbm.2940. Eq. 71 and 73, where Ktrans is E * Fp
+           and Tp is T.
     """
 
     params_class = TwoCompartmentUptakeParams
     name = "Two-Compartment Uptake (2CUM)"
-    reference = "Sourbron SP, Buckley DL (2011). Magn Reson Med 66(3):735-745."
+    reference = "Sourbron SP, Buckley DL (2013). NMR Biomed 26(8):1004-1027."
     time_unit = "minutes"
     parameters: ClassVar[list[str]] = ["Fp", "PS", "vp"]
     """Parameter names, in the order of the parameter arrays."""

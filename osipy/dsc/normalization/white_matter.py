@@ -197,9 +197,9 @@ def normalize_to_white_matter(
 
     Notes
     -----
-    For rCBV, typical normal white matter values are used as reference.
-    The normalized rCBV is then 1.0 in normal white matter and elevated
-    (>1.5-2.0) in high-grade tumors.
+    For rCBV, the white matter region is the reference. The reference
+    value of the selected method (the mean, the median or the robust mean
+    of the region) is then 1.0 in the normalized map.
 
     References
     ----------

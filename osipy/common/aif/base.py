@@ -10,7 +10,9 @@ for the Parker AIF, M.IC2.002 for the Georgiou AIF).
 References
 ----------
 .. [1] Parker GJM et al. (2006). Experimentally-derived functional form
-   for a population-averaged AIF. Magn Reson Med 56(5):993-1000.
+   for a population-averaged high-temporal-resolution arterial input
+   function for dynamic contrast-enhanced MRI. Magn Reson Med
+   56(5):993-1000. doi:10.1002/mrm.21066
 .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
 .. [3] Dickie BR et al. A community-endorsed open-source lexicon for
    contrast agent-based perfusion MRI: A consensus guidelines report from
@@ -70,7 +72,7 @@ class ArterialInputFunction:
     ...     concentration=conc,
     ...     aif_type=AIFType.POPULATION,
     ...     population_model="parker",
-    ...     reference="Parker GJM et al. (2006). MRM.",
+    ...     reference="Parker GJM et al. (2006). Magn Reson Med 56(5):993-1000.",
     ... )
     """
 

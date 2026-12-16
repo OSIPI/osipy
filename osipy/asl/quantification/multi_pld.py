@@ -23,6 +23,13 @@ References
 .. [4] Suzuki Y et al. (2024). ASL lexicon and reporting recommendations: A
    consensus report from the ISMRM Open Science Initiative for Perfusion
    Imaging (OSIPI). MRM 91(5):1743-1760.
+.. [5] Alsop DC et al. (2015). Recommended implementation of arterial
+   spin-labeled perfusion MRI for clinical applications: A consensus of
+   the ISMRM Perfusion Study Group and the European Consortium for ASL
+   in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197
+   Source of the defaults of the labeling duration (Table 1) and of
+   ``t1_blood``, ``partition_coefficient`` and ``labeling_efficiency``
+   (Table 3).
 """
 
 from __future__ import annotations
@@ -103,10 +110,21 @@ class BuxtonMultiPLDModel(BaseSignalModel):
     labeling_efficiency : float
         Labeling efficiency.
 
+    Notes
+    -----
+    The defaults of ``labeling_duration``, ``t1_blood``,
+    ``partition_coefficient`` and ``labeling_efficiency`` (the PCASL
+    value) are from [3]_, Tables 1 and 3. The default of ``t1_tissue``
+    is near the gray matter T1 at 3 T of [4]_, 1331 ms. The fit bounds
+    (CBF 0 to 200 mL/100g/min, ATT 0.1 to 5 s) are values of osipy with
+    no literature source.
+
     References
     ----------
     .. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
     .. [2] Buxton RB et al. MRM 1998;40(3):383-396.
+    .. [3] Alsop DC et al. MRM 2015;73(1):102-116.
+    .. [4] Wansapura JP et al. J Magn Reson Imaging 1999;9(4):531-538.
     """
 
     name = "buxton_multi_pld"
@@ -173,10 +191,22 @@ class MultiPLDQuantification(BaseQuantificationMethod):
     DataValidationError
         If ``fitter`` does not select a registered fitter.
 
+    Notes
+    -----
+    The defaults of ``t1_blood``, ``partition_coefficient`` and
+    ``labeling_efficiency`` (the PCASL value) are from [3]_, Table 3.
+    The default of ``t1_tissue`` is near the gray matter T1 at 3 T of
+    [4]_, 1331 ms. The fit bounds, the limits of the ATT start value
+    (0.3 to 3 s) and the limits of the quality mask are values of osipy
+    with no literature source. The CBF start value, 60 mL/100g/min, is
+    the typical human CBF of [2]_ (p. 388).
+
     References
     ----------
     .. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
     .. [2] Buxton RB et al. MRM 1998;40(3):383-396.
+    .. [3] Alsop DC et al. MRM 2015;73(1):102-116.
+    .. [4] Wansapura JP et al. J Magn Reson Imaging 1999;9(4):531-538.
     """
 
     multi_pld: ClassVar[bool] = True

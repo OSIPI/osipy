@@ -20,11 +20,6 @@ References
    with intravoxel incoherent motion MR imaging. Radiology 265(3):874-881.
 .. [2] Lemke A et al. (2011). Toward an optimal distribution of b values for
    intravoxel incoherent motion imaging. Magn Reson Imaging 29(6):766-776.
-.. [3] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-.. [4] Dickie BR et al. (2024). A community-endorsed open-source lexicon for
-   contrast agent-based perfusion MRI: A consensus guidelines report from the
-   ISMRM Open Science Initiative for Perfusion Imaging (OSIPI). Magn Reson Med
-   91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
 from __future__ import annotations
@@ -377,12 +372,10 @@ def fit_ivim(
         )
         raise FittingError(msg)
 
-    # OSIPI TF2.4 requires minimum 4 b-values for IVIM fitting
+    # The limit is the number of parameters of the bi-exponential model. It
+    # applies to each model.
     if len(b_values) < 4:
-        msg = (
-            f"IVIM fitting requires at least 4 b-values (OSIPI TF2.4), "
-            f"got {len(b_values)}"
-        )
+        msg = f"IVIM fitting requires at least 4 b-values, got {len(b_values)}"
         raise FittingError(msg)
 
     xp = get_array_module(signal)

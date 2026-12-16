@@ -65,9 +65,9 @@ class IVIMParams:
         Fraction of signal from perfusion compartment.
         Typical range: 0.05-0.30.
 
-    References
-    ----------
-    .. [1] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
+    Notes
+    -----
+    IVIM quantities have no entry in the OSIPI lexicons.
     """
 
     s0: float = 1.0

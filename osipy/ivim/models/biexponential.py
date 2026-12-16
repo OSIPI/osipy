@@ -1,8 +1,8 @@
 """IVIM bi-exponential signal model.
 
 This module implements the IVIM bi-exponential model for separating
-diffusion and perfusion contributions in DWI data, following the
-OSIPI CAPLEX definitions for IVIM quantities.
+diffusion and perfusion contributions in DWI data. IVIM quantities
+have no entry in the OSIPI lexicons.
 
 IVIM parameters:
 
@@ -25,11 +25,6 @@ References
    with intravoxel incoherent motion MRI. AJNR 35:256-262.
    doi:10.3174/ajnr.A3686. PMID 23928134. Source for typical f, D, D*
    ranges in brain tissue.
-.. [4] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
-.. [5] Dickie BR et al. A community-endorsed open-source lexicon for
-   contrast agent-based perfusion MRI: A consensus guidelines report from
-   the ISMRM Open Science Initiative for Perfusion Imaging (OSIPI).
-   MRM 2024;91(5):1761-1773. doi:10.1002/mrm.29840
 """
 
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, override
@@ -84,10 +79,9 @@ class IVIMBiexponentialModel(IVIMModel):
     References
     ----------
     .. [1] Le Bihan D et al. (1988). Radiology 168(2):497-505.
-    .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
-    # Map OSIPI parameter names to IVIMParams dataclass field names.
+    # Map parameter names to IVIMParams dataclass field names.
     _PARAM_FIELD_MAP: ClassVar[dict[str, str]] = {
         "S0": "s0",
         "D": "d",
@@ -120,7 +114,7 @@ class IVIMBiexponentialModel(IVIMModel):
     def get_bounds(self) -> dict[str, tuple[float, float]]:
         """Return physiological parameter bounds.
 
-        Bounds follow OSIPI TF2.4 recommendations for IVIM parameters.
+        The bounds are values of osipy with no literature source. The
         f upper bound of 0.7 accommodates tissues with high perfusion
         fraction such as liver and intestine.
         """
@@ -128,7 +122,7 @@ class IVIMBiexponentialModel(IVIMModel):
             "S0": (0.0, np.inf),
             "D": (0.1e-3, 5.0e-3),  # mm²/s
             "D*": (2.0e-3, 100.0e-3),  # mm²/s (much higher than D)
-            "f": (0.0, 0.7),  # Perfusion fraction (OSIPI allows up to 0.7)
+            "f": (0.0, 0.7),  # Perfusion fraction
         }
 
     def _predict(
@@ -172,7 +166,6 @@ class IVIMSimplifiedModel(IVIMModel):
     References
     ----------
     .. [1] Le Bihan D et al. (1988). Radiology 168(2):497-505.
-    .. [2] OSIPI CAPLEX, https://osipi.github.io/OSIPI_CAPLEX/
     """
 
     name = "IVIM Simplified"

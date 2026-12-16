@@ -26,7 +26,7 @@ class TestBayesianRegistry:
         """The ``bayesian`` method is discoverable via the registry."""
         method = IVIM_FITTING_METHODS.create("bayesian")
         assert isinstance(method, BayesianIVIMFitting)
-        assert "Barbieri" in method.reference
+        assert method.reference == "No literature reference"
 
 
 def _make_synthetic_volume(seed: int = 42) -> dict:

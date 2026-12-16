@@ -15,8 +15,10 @@ References
 ----------
 .. [1] OSIPI ASL Lexicon, https://osipi.github.io/ASL-Lexicon/
 .. [2] Alsop DC et al. (2015). Recommended implementation of arterial
-   spin-labeled perfusion MRI for clinical applications.
-   Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197. PMC4190138.
+   spin-labeled perfusion MRI for clinical applications: A consensus of
+   the ISMRM Perfusion Study Group and the European Consortium for ASL
+   in Dementia. Magn Reson Med 73(1):102-116. doi:10.1002/mrm.25197.
+   PMC4190138.
 .. [3] Buxton RB et al. (1998). A general kinetic model for quantitative
    perfusion imaging with arterial spin labeling.
    Magn Reson Med 40(3):383-396.
@@ -279,7 +281,8 @@ class SinglePLDQuantification(BaseQuantificationMethod):
         -------
         ASLQuantificationResult
             CBF map (mL/100g/min) and quality mask. A voxel is in the
-            quality mask if it is in the mask and 0 < CBF < 200.
+            quality mask if it is in the mask and 0 < CBF < 200. The
+            limit of 200 is a value of osipy with no literature source.
 
         Raises
         ------
@@ -308,7 +311,7 @@ class SinglePLDQuantification(BaseQuantificationMethod):
 
         cbf = xp.where(mask, cbf, 0)
 
-        # Create quality mask (reasonable CBF range)
+        # Quality mask. The upper limit is an osipy value (no literature source).
         quality_mask = mask & (cbf > 0) & (cbf < 200)
 
         # Make the shape 3D

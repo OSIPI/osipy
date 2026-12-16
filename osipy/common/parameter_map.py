@@ -243,7 +243,7 @@ class ParameterMap:
         >>> from osipy.common.parameter_map import ParameterMap
         >>> # Create uniform T1 map with assumed value
         >>> t1_map = ParameterMap.from_uniform(
-        ...     value=1400.0,  # Breast tissue at 3T
+        ...     value=1400.0,  # example T1
         ...     shape=(8, 8, 4),
         ...     affine=np.eye(4),
         ...     name="T1",
@@ -277,14 +277,8 @@ def create_uniform_t1_map(
     Parameters
     ----------
     t1_ms : float
-        Assumed T1 value in milliseconds. Typical values at 3T:
-
-        - Breast tissue: ~1400 ms
-        - Breast cancer: ~1200-1500 ms
-        - Brain white matter: ~800 ms
-        - Brain gray matter: ~1200 ms
-        - Blood: ~1600 ms
-        - Muscle: ~1400 ms
+        Assumed T1 value in milliseconds. ``DCEAcquisitionParams.t1_assumed``
+        lists typical values at 3T with their sources.
     shape : tuple[int, int, int]
         Shape of the 3D T1 map (x, y, z), matching DCE signal dimensions.
     affine : NDArray[np.floating]
@@ -299,7 +293,7 @@ def create_uniform_t1_map(
     --------
     >>> import numpy as np
     >>> from osipy.common.parameter_map import create_uniform_t1_map
-    >>> # Assume T1 = 1400 ms for breast tissue at 3T
+    >>> # Assume an example T1 of 1400 ms
     >>> t1_map = create_uniform_t1_map(
     ...     t1_ms=1400.0,
     ...     shape=(8, 8, 4),
