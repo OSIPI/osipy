@@ -5,6 +5,7 @@ import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
 from osipy.common.convolution import expconv
+from osipy.common.convolution.expconv import _solve_recursion
 from osipy.common.exceptions import DataValidationError
 
 
@@ -281,3 +282,113 @@ class TestExpconvFlouri:
             [0.0, 1.26774952, 2.32709015, 4.16571645],
             rtol=1e-8,
         )
+
+
+class TestSolveRecursion:
+    """The block solver gives the result of a loop over the time steps."""
+
+    @pytest.mark.parametrize(
+        "n_steps",
+        [0, 1, 2, 7, 8, 9, 15, 16, 17, 63, 64, 65, 300, 511, 512, 513, 1321, 4097],
+    )
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    def test_agrees_with_the_loop(self, n_steps: int, dtype: type) -> None:
+        rng = np.random.default_rng(n_steps)
+        decay = rng.uniform(0.0, 1.0, size=(n_steps, 3))
+        decay[rng.uniform(size=decay.shape) < 0.1] = 0.0
+        decay[rng.uniform(size=decay.shape) < 0.1] = 1.0
+        values = rng.normal(size=(n_steps, 3))
+        expected = values.copy()
+        for i in range(1, n_steps):
+            expected[i] += decay[i] * expected[i - 1]
+
+        result = values.astype(dtype)
+        _solve_recursion(decay.astype(dtype), result, np)
+
+        assert result.dtype == dtype
+        rtol = 1e-12 if dtype is np.float64 else 1e-5
+        scale = np.max(np.abs(expected)) if n_steps else 1.0
+        np.testing.assert_allclose(result, expected, rtol=0, atol=rtol * scale)
+
+    def test_layout_that_is_not_c_contiguous_raises(self) -> None:
+        decay = np.asfortranarray(np.full((40, 3), 0.5))
+        values = np.asfortranarray(np.ones((40, 3)))
+
+        with pytest.raises(DataValidationError, match="C-contiguous"):
+            _solve_recursion(decay, values, np)
+
+    @pytest.mark.parametrize("n_steps", range(16))
+    def test_less_than_two_blocks_is_the_loop(self, n_steps: int) -> None:
+        """Below two blocks the solver is the loop: the result is the same bit for bit."""
+        rng = np.random.default_rng(n_steps)
+        decay = rng.uniform(0.0, 1.0, size=(n_steps, 3))
+        values = rng.normal(size=(n_steps, 3))
+        expected = values.copy()
+        for i in range(1, n_steps):
+            expected[i] += decay[i] * expected[i - 1]
+
+        _solve_recursion(decay, values, np)
+
+        np.testing.assert_array_equal(values, expected)
+
+    @pytest.mark.parametrize("n_voxels", [0, 1])
+    def test_zero_and_one_voxel(self, n_voxels: int) -> None:
+        values = np.ones((40, n_voxels))
+
+        _solve_recursion(np.full((40, n_voxels), 0.5), values, np)
+
+        assert values.shape == (40, n_voxels)
+        if n_voxels:
+            assert values[-1, 0] == pytest.approx(2.0)
+
+    @pytest.mark.parametrize(
+        ("f_dtype", "t_dtype"),
+        [
+            (np.float64, np.float64),
+            (np.float64, np.float32),
+            (np.float32, np.float64),
+            (np.int64, np.float32),
+        ],
+    )
+    def test_expconv_agrees_with_the_loop_over_time_points(
+        self, f_dtype: type, t_dtype: type
+    ) -> None:
+        """Non-uniform time points and each mix of types, against the loop."""
+        rng = np.random.default_rng(3)
+        n = 200
+        t = np.concatenate([[0.0], np.cumsum(rng.uniform(0.2, 4.0, n - 1))])
+        t = t.astype(t_dtype)
+        tau = (10.0 ** rng.uniform(-1.0, 3.0, 5)).astype(t_dtype)
+        f = (100.0 * rng.uniform(0.0, 5.0, n)).astype(f_dtype)
+
+        result = expconv(f, tau, t)
+
+        # The terms in the result type, with 1 - e0 / x computed directly
+        # (expconv uses a series where x is small), then the plain loop
+        x = (t[1:] - t[:-1])[:, np.newaxis] / tau
+        e0 = -np.expm1(-x)
+        column = f[:, np.newaxis]
+        add = column[:-1] * e0 + (column[1:] - column[:-1]) * (1.0 - e0 / x)
+        expected = np.zeros((n, 5), dtype=result.dtype)
+        for i in range(n - 1):
+            expected[i + 1] = (1.0 - e0[i]) * expected[i] + add[i]
+        assert result.dtype == np.result_type(f_dtype, t_dtype, np.float32)
+        rtol = 1e-12 if result.dtype == np.float64 and t_dtype is np.float64 else 2e-5
+        np.testing.assert_allclose(
+            result, expected, rtol=0, atol=rtol * np.max(np.abs(expected))
+        )
+
+    def test_many_time_points_agree_with_the_analytic_curve(self) -> None:
+        """A linear signal on 5000 time points: the result is known exactly."""
+        t = np.linspace(0.0, 300.0, 5000)
+        tau = np.array([0.5, 20.0, 1e4])
+        slope = 0.7
+
+        result = expconv(slope * t, tau, t)
+
+        expected = slope * (t[:, np.newaxis] + tau * np.expm1(-t[:, np.newaxis] / tau))
+        np.testing.assert_allclose(
+            result[:, :2], expected[:, :2], rtol=1e-9, atol=1e-12
+        )
+        # For a large time constant, expm1 loses digits in this reference
+        np.testing.assert_allclose(result[:, 2], expected[:, 2], rtol=1e-6, atol=1e-9)

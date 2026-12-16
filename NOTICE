@@ -17,7 +17,8 @@ dcmri — https://github.com/dcmri/dcmri
   dcmri's recursive exponential-convolution algorithm (module
   src/dcmri/utils.py). Modified: t is necessary and dt is removed,
   batched/GPU-capable execution via the array-module abstraction, checks of T
-  and t, and a series for small time steps.
+  and t, a series for small time steps, and a solution of the recursion in
+  blocks of time steps.
 
 OSIPI TF6.2 DCE-DSC-MRI Challenges
   https://github.com/OSIPI/TF6.2_DCE-DSC-MRI_Challenges

@@ -18,8 +18,9 @@ Attribution
 dcmri v0.6.20 (https://github.com/dcmri/dcmri, module
 ``src/dcmri/utils.py``), licensed under the Apache License, Version 2.0.
 Modified: ``t`` is necessary and ``dt`` is removed, batched/GPU array-module
-path, checks of ``T`` and ``t``, and a series for small time steps. See the
-project NOTICE file.
+path, checks of ``T`` and ``t``, a series for small time steps, and a
+solution of the recursion in blocks of time steps. See the project NOTICE
+file.
 """
 
 from __future__ import annotations
@@ -30,8 +31,13 @@ from osipy.common.backend import get_array_module
 from osipy.common.exceptions import DataValidationError
 
 if TYPE_CHECKING:
+    from typing import Any
+
     import numpy as np
     from numpy.typing import NDArray
+
+# Number of time steps in one block of the recursion (see ``_solve_recursion``).
+_BLOCK_LENGTH = 8
 
 
 def expconv(
@@ -53,8 +59,10 @@ def expconv(
     have a non-uniform spacing.
 
     Handles both single-voxel (scalar *T*) and batch (array *T*) cases.
-    When *T* is an array, every voxel is processed in a single pass
-    with the loop running over time points, which is efficient on CPU and GPU.
+    When *T* is an array, every voxel is processed in a single pass.
+    The recursion over the time points is solved in blocks of time steps,
+    thus the number of array operations increases with the logarithm of
+    the number of time points.
 
     Parameters
     ----------
@@ -168,11 +176,71 @@ def expconv(
     xp.subtract(1.0, direct, out=direct)
     E1_over_x = xp.where(x < 1e-3, series, direct)
 
-    add = f[:-1] * E0 + (f[1:] - f[:-1]) * E1_over_x  # (n-1, n_voxels)
-
-    result = xp.zeros((n, T_arr.shape[0]), dtype=xp.result_type(f.dtype, x.dtype))
-    for i in range(n - 1):
-        result[i + 1] = E[i] * result[i] + add[i]
+    # result[i + 1] = E[i] * result[i] + add[i], with result[0] = 0
+    result = xp.empty((n, T_arr.shape[0]), dtype=xp.result_type(f.dtype, x.dtype))
+    result[:1] = 0.0
+    xp.multiply(f[:-1], E0, out=result[1:])
+    result[1:] += (f[1:] - f[:-1]) * E1_over_x  # add, (n-1, n_voxels)
+    _solve_recursion(E.astype(result.dtype, copy=False), result[1:], xp)
     result = xp.where(is_zero, f, result)
 
     return result.reshape(f_shape) if is_scalar else result
+
+
+def _solve_recursion(
+    decay: NDArray[np.floating], values: NDArray[np.floating], xp: Any
+) -> None:
+    """Solve ``g[i] = decay[i] * g[i - 1] + values[i]`` in place, from a start value of 0.
+
+    ``decay`` and ``values`` have the shape ``(n_steps, n_voxels)`` and the
+    same floating-point type, and are C-contiguous. On return, ``values``
+    holds ``g``. ``decay`` is changed.
+
+    A loop over all the time steps has one array operation for each step,
+    which is slow for many time points and few voxels, most of all on a GPU.
+    Thus the steps are put in blocks of ``_BLOCK_LENGTH`` steps:
+
+    1. Each block is solved from a start value of 0, for all blocks in one
+       array operation for each step in the block. The product of the decay
+       factors from the start of the block is kept for each step.
+    2. The value at the end of each block obeys the same recursion, with the
+       product of the decay factors of a block as its decay factor. This
+       function solves it with a call to itself.
+    3. The effect of the value at the start of each block is added.
+
+    The result is the result of the loop, apart from rounding. Each decay
+    factor is between 0 and 1, thus each product is also. A product of many
+    factors can be 0 where the loop keeps a very small number: the difference
+    is small against the largest value of the curve.
+    """
+    if not (values.flags.c_contiguous and decay.flags.c_contiguous):
+        # A reshape of another layout is a copy, and the result is then lost
+        msg = "decay and values must be C-contiguous"
+        raise DataValidationError(msg)
+    n_steps, n_voxels = values.shape
+    length = _BLOCK_LENGTH
+    n_blocks = n_steps // length
+    if n_blocks < 2:
+        for i in range(1, n_steps):
+            values[i] += decay[i] * values[i - 1]
+        return
+
+    n_main = n_blocks * length
+    block_decay = decay[:n_main].reshape(n_blocks, length, n_voxels)
+    block_values = values[:n_main].reshape(n_blocks, length, n_voxels)
+    work = xp.empty((n_blocks, n_voxels), dtype=values.dtype)
+    for j in range(1, length):
+        xp.multiply(block_decay[:, j], block_values[:, j - 1], out=work)
+        block_values[:, j] += work
+        block_decay[:, j] *= block_decay[:, j - 1]
+
+    block_end = block_values[:, length - 1].copy()
+    _solve_recursion(block_decay[:, length - 1].copy(), block_end, xp)
+
+    # block_decay is not used after this step, thus it holds the product
+    block_decay[1:] *= block_end[:-1, xp.newaxis, :]
+    block_values[1:] += block_decay[1:]
+
+    # The steps after the last full block
+    for i in range(n_main, n_steps):
+        values[i] += decay[i] * values[i - 1]
