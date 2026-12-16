@@ -37,9 +37,9 @@ The Python examples use `concentration`, a float array of shape `(x, y, z, t)` i
 | Name | Shape | Use when |
 |------|-------|----------|
 | `parker` | Dual Gaussian + exponential tail | Standard DCE with less than 5 s between two dynamic volumes. Tumors, muscle, or general tissues. A first analysis (most validated). |
-| `georgiou` | Dual Gaussian + exponential decay | More than 5 s between two dynamic volumes. A slow bolus injection. Smoother concentration curves. |
+| `georgiou` | 3 exponential terms, multiplied by gamma variate functions that repeat with the recirculation time | Human studies in which the data show the first pass and the recirculation peaks (the source data has one volume each 2 s). The parameters are those of one representative patient. The curve is the concentration in whole blood (hematocrit 0.35). Time 0 is the arrival of the contrast agent. |
 | `weinmann` | Bi-exponential decay | See the note below. |
-| `mcgrath` | Gamma-variate + exponential washout | Preclinical (small animal) studies, where a human population AIF is not applicable. |
+| `mcgrath` | Linear increase for 7 s, then bi-exponential decay | Preclinical studies of rats, where a human population AIF is not applicable. The source data has a dose of 0.045 mmol Gd/kg. Time 0 is the arrival of the contrast agent. |
 
 The `weinmann` curve has its maximum at t = 0 and has no first-pass peak.
 The dose is a parameter of the model (see [Scale a Population AIF](#scale-a-population-aif)). The default `dose` is 0.1 mmol/kg.
@@ -125,7 +125,7 @@ On the example data, the output is:
 
 ```text
 parker: mean R² = 0.6267
-georgiou: mean R² = 0.5579
+georgiou: mean R² = 0.5520
 ```
 
 The two values are low because the bolus of the example data arrives 10 s later than the bolus of the population AIFs.
