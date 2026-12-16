@@ -206,7 +206,11 @@ def levenberg_marquardt_loop(
     -----
     A voxel converges when two values are below ``tolerance``:
 
-    1. The relative cost change of the last accepted step.
+    1. The relative cost change of the last step. For an accepted step it
+       is the change from the cost before the step. For a rejected step it
+       is the difference between the cost of the trial point and the
+       present cost: at a minimum that is only rounding error, each step is
+       rejected, and the cost of the trial point is the present cost.
     2. The relative cost reduction that the linear model predicts for a
        Gauss-Newton step, ``d^T (J^T J)^-1 d / (cost + 1e-10)``, where ``d = J^T r``
        and ``r`` is the residual (observed minus predicted). The value is
@@ -410,7 +414,9 @@ def levenberg_marquardt_loop(
             act_lambda, act_nu, improved, gain_ratio, xp
         )
         act_params = xp.where(improved, new_params, act_params)
-        act_prev_cost = xp.where(improved, cost, act_prev_cost)
+        # Cost to compare with at the next check: the cost before an
+        # accepted step, or the cost of a rejected trial point (see Notes)
+        act_prev_cost = xp.where(improved, cost, new_cost)
         pred = xp.where(improved, pred_new, pred)
         cost = xp.where(improved, new_cost, cost)
 

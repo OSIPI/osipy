@@ -150,6 +150,10 @@ class TestConvergenceFlag:
         """A fit of curves without noise ends with a cost of rounding error.
 
         The loop flags these voxels as converged for each floating-point type.
+        Each curve is fitted 50 times, with a change of a few units in the last
+        place, because the steps at a cost of rounding error depend on that
+        rounding (it differs between CPUs). At such a point each step is
+        rejected, and the voxel must still converge.
         """
         from osipy.common.backend.array_module import ignore_fp_errors
         from osipy.common.fitting.least_squares import levenberg_marquardt_loop
@@ -169,7 +173,9 @@ class TestConvergenceFlag:
         rng = np.random.default_rng(0)
         fraction = rng.uniform(0.2, 0.6, size=(len(names), 20))
         truth = (lower + (upper - lower) * fraction).astype(dtype)
-        observed = model.predict_array_batch(truth, np).astype(dtype)
+        exact = model.predict_array_batch(truth, np).astype(dtype)
+        ulps = rng.integers(-3, 4, size=(exact.shape[0], 50 * exact.shape[1]))
+        observed = (np.tile(exact, 50) * (1 + ulps * np.finfo(dtype).eps)).astype(dtype)
         start = np.clip(model.get_initial_guess_batch(observed, np), lower, upper)
 
         # The fitters run the loop in this context also
