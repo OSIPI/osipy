@@ -38,15 +38,13 @@ The Python examples use `concentration`, a float array of shape `(x, y, z, t)` i
 |------|-------|----------|
 | `parker` | Dual Gaussian + exponential tail | Standard DCE with less than 5 s between two dynamic volumes. Tumors, muscle, or general tissues. A first analysis (most validated). |
 | `georgiou` | Dual Gaussian + exponential decay | More than 5 s between two dynamic volumes. A slow bolus injection. Smoother concentration curves. |
-| `fritz_hansen` | Bi-exponential decay | See the note below. |
 | `weinmann` | Bi-exponential decay | See the note below. |
 | `mcgrath` | Gamma-variate + exponential washout | Preclinical (small animal) studies, where a human population AIF is not applicable. |
 
-In osipy, the `fritz_hansen` and `weinmann` models have the same constants.
-The two curves have the same shape: the maximum is at t = 0 and there is no first-pass peak.
-They differ only in scale. The default Weinmann curve is the Fritz-Hansen curve multiplied by 0.1, the default `dose` of the Weinmann model in mmol/kg.
+The `weinmann` curve has its maximum at t = 0 and has no first-pass peak.
+The dose is a parameter of the model (see [Scale a Population AIF](#scale-a-population-aif)). The default `dose` is 0.1 mmol/kg.
 
-To see the five curves at the time points of your data:
+To see the four curves at the time points of your data:
 
 ```python
 import osipy
@@ -71,7 +69,7 @@ ax = plot_multi_curves(time, curves, labels=names, ylabel="Concentration (mM)")
       aif:
         method: population
         model:
-          method: parker  # or georgiou, fritz_hansen, weinmann, mcgrath
+          method: parker  # or georgiou, weinmann, mcgrath
     ```
 
     The config shows only the AIF keys. For a NIfTI file of signal, also set `t1_assumed`, `tr` and `flip_angles` in `pipeline.acquisition` (see [How to Run a Pipeline from YAML (CLI)](run-pipeline-cli.md)).
@@ -86,7 +84,7 @@ ax = plot_multi_curves(time, curves, labels=names, ylabel="Concentration (mM)")
     ```
 
     The output is `Peak: 6.04 mM at 10 s`.
-    `osipy.ParkerAIF()(time)`, `osipy.GeorgiouAIF()(time)` and `osipy.FritzHansenAIF()(time)` give the same curves as the registry names.
+    `osipy.ParkerAIF()(time)` and `osipy.GeorgiouAIF()(time)` give the same curves as the registry names.
 
 ## Scale a Population AIF
 

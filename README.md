@@ -212,7 +212,7 @@ Registries exist for models, fitters, deconvolvers, AIF detectors, leakage corre
 ```python
 from osipy.common.aif import POPULATION_AIFS
 
-print(POPULATION_AIFS.names())  # ['fritz_hansen', 'georgiou', 'mcgrath', 'parker', 'weinmann']
+print(POPULATION_AIFS.names())  # ['georgiou', 'mcgrath', 'parker', 'weinmann']
 aif = POPULATION_AIFS.create("parker")(time)  # ArterialInputFunction sampled at time (seconds)
 ```
 

@@ -264,7 +264,7 @@ BaseComponent (osipy.common.models.base) — name + reference
 ├── BaseAIFDetector — AIF detection from image data
 │   └── MultiCriteriaAIFDetector
 └── BaseAIF — population AIF models
-    ├── ParkerAIF, GeorgiouAIF, FritzHansenAIF, WeinmannAIF, McGrathAIF
+    ├── ParkerAIF, GeorgiouAIF, WeinmannAIF, McGrathAIF
 
 FittableModel protocol (common/models/fittable)
 └── BaseBoundModel — shared fixed-param logic

@@ -23,8 +23,6 @@ from osipy.common.aif.detection import (
     detect_aif,
 )
 from osipy.common.aif.population import (
-    FritzHansenAIF,
-    FritzHansenAIFParams,
     GeorgiouAIF,
     GeorgiouAIFParams,
     McGrathAIF,
@@ -58,8 +56,6 @@ __all__ = [
     "BaseAIFSource",
     "DetectedAIFSource",
     "DetectedAIFSourceConfig",
-    "FritzHansenAIF",
-    "FritzHansenAIFParams",
     "GeorgiouAIF",
     "GeorgiouAIFParams",
     "McGrathAIF",

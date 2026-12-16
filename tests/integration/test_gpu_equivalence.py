@@ -750,9 +750,7 @@ class TestDCERegistryGPUEquivalence:
             result_cpu.quality_mask, to_numpy(result_gpu.quality_mask)
         )
 
-    @pytest.mark.parametrize(
-        "name", ["fritz_hansen", "georgiou", "mcgrath", "parker", "weinmann"]
-    )
+    @pytest.mark.parametrize("name", ["georgiou", "mcgrath", "parker", "weinmann"])
     def test_population_aif_source_gpu_cpu_equivalence(self, dce_data, name):
         """The population AIF source gives equal CPU and GPU curves."""
         from osipy.common.aif import (

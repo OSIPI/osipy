@@ -322,7 +322,7 @@ pipeline:
 ## Add a population AIF
 
 A population AIF model is a class that inherits `BaseAIF` and is registered in the `POPULATION_AIFS` registry (`osipy/common/aif/registry.py`).
-The built-in models are `parker`, `georgiou`, `fritz_hansen`, `weinmann` and `mcgrath`.
+The built-in models are `parker`, `georgiou`, `weinmann` and `mcgrath`.
 
 1. Write a class that inherits `BaseAIF`, and implement `__call__()`.
    `__call__()` gets the time points `(t,)` in seconds. It returns an `ArterialInputFunction` with the concentration in mM at each time point.

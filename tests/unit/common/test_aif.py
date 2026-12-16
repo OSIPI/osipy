@@ -12,13 +12,17 @@ from osipy.common.aif import (
     POPULATION_AIFS,
     ArterialInputFunction,
     BaseAIF,
-    FritzHansenAIF,
     GeorgiouAIF,
     GeorgiouAIFParams,
     ParkerAIF,
     ParkerAIFParams,
 )
-from osipy.common.aif.population import McGrathAIF, McGrathAIFParams
+from osipy.common.aif.population import (
+    McGrathAIF,
+    McGrathAIFParams,
+    WeinmannAIF,
+    WeinmannAIFParams,
+)
 from osipy.common.exceptions import AIFError, DataValidationError
 from osipy.common.types import AIFType
 
@@ -121,40 +125,28 @@ class TestGeorgiouAIF:
         assert "alpha" in params
 
 
-class TestFritzHansenAIF:
-    """Tests for Fritz-Hansen population AIF."""
+class TestWeinmannAIFUnitDose:
+    """The Weinmann model at a dose of 1 mmol/kg."""
 
-    def test_default_params(self) -> None:
-        """Test Fritz-Hansen AIF generation."""
-        aif = FritzHansenAIF()
-        t = np.linspace(0, 300, 60)
+    def test_equals_removed_fritz_hansen_curve(self) -> None:
+        """A dose of 1 mmol/kg gives the curve of the removed fritz_hansen model."""
+        t = np.linspace(0, 600, 121)
+        t_min = t / 60.0
+        expected = 3.99 * np.exp(-0.144 * t_min) + 4.78 * np.exp(-0.0111 * t_min)
 
-        result = aif(t)
+        result = WeinmannAIF(WeinmannAIFParams(dose=1.0))(t)
 
-        assert isinstance(result, ArterialInputFunction)
-        assert result.population_model == "Fritz-Hansen"
+        assert result.population_model == "Weinmann"
+        np.testing.assert_allclose(result.concentration, expected, rtol=0, atol=1e-12)
 
-    def test_bi_exponential_decay(self) -> None:
-        """Test bi-exponential decay characteristic."""
-        aif = FritzHansenAIF()
-        t = np.linspace(0, 600, 120)
+    def test_is_ten_times_default_curve(self) -> None:
+        """The default dose is 0.1 mmol/kg: the unit-dose curve is 10 times it."""
+        t = np.linspace(0, 600, 121)
 
-        result = aif(t)
-        conc = result.concentration
+        unit_dose = WeinmannAIF(WeinmannAIFParams(dose=1.0))(t).concentration
+        default = WeinmannAIF()(t).concentration
 
-        # Should be monotonically decreasing (bi-exponential decay)
-        # Note: May have small numerical variations
-        assert conc[0] > conc[-1]
-
-    def test_get_parameters(self) -> None:
-        """Test get_parameters method."""
-        aif = FritzHansenAIF()
-        params = aif.get_parameters()
-
-        assert "a1" in params
-        assert "m1" in params
-        assert "a2" in params
-        assert "m2" in params
+        np.testing.assert_allclose(unit_dose, 10.0 * default, rtol=1e-12, atol=0)
 
 
 class TestGetPopulationAIF:
@@ -170,15 +162,21 @@ class TestGetPopulationAIF:
         aif = POPULATION_AIFS.create("georgiou")
         assert isinstance(aif, GeorgiouAIF)
 
-    def test_get_fritz_hansen(self) -> None:
-        """Test getting Fritz-Hansen AIF by name."""
-        aif = POPULATION_AIFS.create("fritz_hansen")
-        assert isinstance(aif, FritzHansenAIF)
-
-    def test_alias_is_not_registered(self) -> None:
-        """The hyphenated alias of main is removed."""
+    @pytest.mark.parametrize("name", ["fritz_hansen", "fritz-hansen"])
+    def test_fritz_hansen_is_not_registered(self, name: str) -> None:
+        """The fritz_hansen model and its hyphenated alias are removed."""
+        assert name not in POPULATION_AIFS
         with pytest.raises(DataValidationError, match="Unknown population AIF"):
-            POPULATION_AIFS.create("fritz-hansen")
+            POPULATION_AIFS.create(name)
+
+    def test_fritz_hansen_classes_are_not_exported(self) -> None:
+        """The removed classes are not attributes of the public packages."""
+        import osipy
+        import osipy.common.aif
+
+        assert not hasattr(osipy, "FritzHansenAIF")
+        assert not hasattr(osipy.common.aif, "FritzHansenAIF")
+        assert not hasattr(osipy.common.aif, "FritzHansenAIFParams")
 
 
 class TestArterialInputFunction:

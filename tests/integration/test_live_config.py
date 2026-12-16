@@ -485,7 +485,7 @@ class TestDumpDefaultsNestedChoices:
     def test_fitter_and_population_aif(self, restore_registries):
         before = dump_defaults("dce")
         assert before.count("method: lm  # bayesian | lm\n") == 2
-        assert "method: parker  # fritz_hansen | georgiou | mcgrath | parker" in before
+        assert "method: parker  # georgiou | mcgrath | parker | weinmann" in before
 
         register_late(FITTERS, "lm", "late_fitter", config=LateFitterConfig)
         register_late(POPULATION_AIFS, "parker", "late_aif")
@@ -493,7 +493,7 @@ class TestDumpDefaultsNestedChoices:
         after = dump_defaults("dce")
         assert after.count("method: lm  # bayesian | late_fitter | lm\n") == 2
         assert (
-            "method: parker  # fritz_hansen | georgiou | late_aif | mcgrath | parker"
+            "method: parker  # georgiou | late_aif | mcgrath | parker | weinmann"
             in after
         )
 
@@ -526,7 +526,7 @@ class TestUnknownNames:
             (
                 "modality: dce\npipeline:\n  aif:\n    method: population\n"
                 "    model:\n      method: nope\n",
-                "Valid: fritz_hansen, georgiou, mcgrath, parker, weinmann",
+                "Valid: georgiou, mcgrath, parker, weinmann",
             ),
             (
                 "modality: asl\npipeline:\n  m0:\n    method: nope\n",

@@ -63,7 +63,6 @@ if TYPE_CHECKING:
     from osipy.common.aif import (
         POPULATION_AIFS,
         ArterialInputFunction,
-        FritzHansenAIF,
         GeorgiouAIF,
         ParkerAIF,
         detect_aif,
@@ -132,7 +131,6 @@ __all__ = [
     "DCEPipelineConfig",
     "DSCPipeline",
     "ExtendedToftsModel",
-    "FritzHansenAIF",
     "GPUConfig",
     "GeorgiouAIF",
     "IVIMBiexponentialModel",
@@ -179,7 +177,6 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "quantify_cbf": ("osipy.asl", "quantify_cbf"),
     # AIF
     "ArterialInputFunction": ("osipy.common.aif", "ArterialInputFunction"),
-    "FritzHansenAIF": ("osipy.common.aif", "FritzHansenAIF"),
     "GeorgiouAIF": ("osipy.common.aif", "GeorgiouAIF"),
     "ParkerAIF": ("osipy.common.aif", "ParkerAIF"),
     "detect_aif": ("osipy.common.aif", "detect_aif"),

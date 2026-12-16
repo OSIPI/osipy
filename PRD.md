@@ -69,7 +69,7 @@ Build a validated, standards-compliant Python library for MRI perfusion analysis
 - DSC-MRI: Signal-to-deltaR2*, 3 SVD deconvolution variants (sSVD, cSVD, oSVD), Tikhonov regularization, BSW leakage correction, CBV/CBF/MTT maps
 - ASL: pCASL/PASL/CASL quantification, multi-PLD with ATT estimation, M0 calibration
 - IVIM: Bi-exponential and simplified models. The fitting methods are `segmented`, `full`, and `bayesian`
-- AIF: 5 population models (Parker, Georgiou, Fritz-Hansen, Weinmann, McGrath) + automatic detection
+- AIF: 4 population models (Parker, Georgiou, Weinmann, McGrath) + automatic detection
 - I/O: NIfTI, DICOM, and BIDS loading, and BIDS derivative export
 - Fitting: Custom vectorized Levenberg-Marquardt optimizer
 - Convolution: recursive exponential convolution (`expconv`, Flouri et al.)
@@ -332,7 +332,6 @@ The Tofts, Extended Tofts, 2CXM and 2CUM models use recursive exponential convol
 |---------|-------------|
 | Parker AIF | Population model (Parker et al., 2006) |
 | Georgiou AIF | Population model |
-| Fritz-Hansen AIF | Population model |
 | Weinmann AIF | Population model (Weinmann et al., 1984) |
 | McGrath AIF | Preclinical population model |
 | Automatic detection | Peak-based AIF detection from image data |
@@ -556,7 +555,7 @@ Goal: establish shared utilities, data containers, and I/O.
 - NIfTI, DICOM, BIDS loading
 - Custom exception hierarchy
 - GPU/CPU backend abstraction (get_array_module)
-- Population AIF models (Parker, Georgiou, Fritz-Hansen, Weinmann, McGrath)
+- Population AIF models (Parker, Georgiou, Weinmann, McGrath)
 - Automatic AIF detection
 - Convolution core (FFT convolution, exponential convolution)
 

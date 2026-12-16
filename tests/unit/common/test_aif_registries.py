@@ -31,7 +31,7 @@ from osipy.common.registry import Registry
 from osipy.common.types import AIFType, Modality
 from tests.conftest import generate_synthetic_dce_data
 
-POPULATION_NAMES = ["fritz_hansen", "georgiou", "mcgrath", "parker", "weinmann"]
+POPULATION_NAMES = ["georgiou", "mcgrath", "parker", "weinmann"]
 
 # Non-default value for each option of the multi-criteria detector.
 DETECTOR_OPTIONS = {
