@@ -235,6 +235,7 @@ BaseComponent (osipy.common.models.base) — name + reference
 │   └── DSCConvolutionModel (dsc/deconvolution/signal_model) — DSC forward model
 ├── BaseFitter (common/fitting/base) — + fit_batch(), fit_image()
 │   ├── LevenbergMarquardtFitter — iterative parametric (all modalities)
+│   ├── WeightedLeastSquaresFitter — linear models, optional reweighting
 │   ├── BayesianFitter — MAP estimation
 │   └── BaseDeconvolver (dsc/deconvolution/base) — + solve_residue(), deconvolve()
 │       ├── SSVDFitter — standard SVD truncation
