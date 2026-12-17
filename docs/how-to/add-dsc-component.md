@@ -80,12 +80,14 @@ class RelativeTikhonov(BaseDeconvolver):
 
 The check needs the delta-R2* curves `(x, y, z, t)`, the AIF `(t,)` and the time points `(t,)` in seconds.
 The curves come from an exponential residue function with a flow of 0.01 1/s.
+The check convolves the residue function with the AIF in the discrete form that osipy uses: each AIF sample is the weighted average (1, 4, 1) / 6 of the sample and its two neighbors (Østergaard 1996, Eq. 14).
+Thus the check tests the component alone, without the error of a different discretization.
 The two entry points give the flow on different scales:
 
 - `deconvolve()` gives CBF in the unit of the curves, here 0.01 1/s.
-- `compute_perfusion_maps()` and the pipeline give CBF in mL/100g/min. They multiply by 60 / density x 100, with a density of 1.04 g/mL. Here the true value is 57.7 mL/100g/min, and the method gives 57.6.
+- `compute_perfusion_maps()` and the pipeline give CBF in mL/100g/min. They multiply by 60 / density x 100, with a density of 1.04 g/mL. Here the true value is 57.7 mL/100g/min, and the method gives 57.5 with a `relative_lambda` of 0.001.
 
-With the default `relative_lambda` of 0.1, the filter is stronger and the CBF is lower (52.4 mL/100g/min).
+With the default `relative_lambda` of 0.1, the filter is stronger and the CBF is lower (41.2 mL/100g/min).
 
 ??? example "Check the component"
 
@@ -99,10 +101,12 @@ With the default `relative_lambda` of 0.1, the filter is stronger and the CBF is
     aif = np.where(shifted > 0, shifted**3.0 * np.exp(-shifted / 1.5), 0.0)
     aif = aif / aif.max() * 10.0
     residue = 0.01 * np.exp(-time / 4.0)
-    curve = np.convolve(aif, residue)[: len(time)] * 1.5
+    # The AIF in the discrete form of osipy (Ostergaard 1996, Eq. 14)
+    aif_mean = (np.r_[0.0, aif[:-1]] + 4.0 * aif + np.r_[aif[1:], 0.0]) / 6.0
+    curve = np.convolve(aif_mean, residue)[: len(time)] * 1.5
     delta_r2 = np.tile(curve, (4, 4, 1, 1))
 
-    deconvolution_config = RelativeTikhonovConfig(relative_lambda=0.01)
+    deconvolution_config = RelativeTikhonovConfig(relative_lambda=0.001)
     result = DECONVOLUTION_METHODS.create(deconvolution_config).deconvolve(
         delta_r2, aif, time
     )
@@ -117,7 +121,7 @@ With the default `relative_lambda` of 0.1, the filter is stronger and the CBF is
     by_name = compute_perfusion_maps(
         delta_r2, aif, time, deconvolution="example_relative_tikhonov"
     )
-    assert np.allclose(by_name.cbf.values, 52.4, atol=0.1)
+    assert np.allclose(by_name.cbf.values, 41.2, atol=0.1)
     ```
 
 In a YAML config, the method is the `pipeline.deconvolution` block:
