@@ -283,6 +283,40 @@ class TestExpconvFlouri:
             rtol=1e-8,
         )
 
+    @pytest.mark.parametrize("grid", ["uniform", "nonuniform", "long", "two_points"])
+    @pytest.mark.parametrize("time_constant", [0.0, 1e-6, 1e-3, 0.1, 1.0, 3.0, 30.0])
+    def test_expconv_equals_dcmri_on_time_grids(
+        self, grid: str, time_constant: float
+    ) -> None:
+        """``expconv`` gives the values of ``dcmri.expconv`` 0.6.20.
+
+        osipy adapts dcmri 0.6.20 (see ``NOTICE``), and the dcmri version is
+        pinned in the ``dev`` extra. Unlike ``test_expconv_matches_dcmri``,
+        this test calls dcmri itself. The two differ only in floating-point
+        rounding: the block solver of the recursion sums in another order,
+        and osipy computes ``1 - exp(-x)`` with ``expm1``. The range of time
+        constants stops at 30 s: when the time constant is much longer than
+        the time step, dcmri computes ``1 - exp(-x)`` directly and loses
+        digits, and from x = dt / T < 1e-3 osipy also uses a series.
+        """
+        import dcmri
+
+        rng = np.random.default_rng(153)
+        t = {
+            "uniform": np.arange(60) * 1.5,
+            "nonuniform": np.cumsum(rng.uniform(0.2, 3.0, size=80)),
+            "long": np.arange(1321) * 0.5,
+            "two_points": np.array([0.0, 1.0]),
+        }[grid]
+        f = np.abs(rng.normal(size=t.size)) + np.sin(t / 7.0) ** 2
+
+        assert_allclose(
+            expconv(f, time_constant, t),
+            dcmri.expconv(f, time_constant, t=t),
+            rtol=1e-12,
+            atol=0.0,
+        )
+
 
 class TestSolveRecursion:
     """The block solver gives the result of a loop over the time steps."""
