@@ -95,13 +95,13 @@ $$
 Where:
 
 $$
-\mathbf{A} = \begin{pmatrix}
-C_{AIF}(0) & 0 & 0 & \cdots \\
-C_{AIF}(1) & C_{AIF}(0) & 0 & \cdots \\
-C_{AIF}(2) & C_{AIF}(1) & C_{AIF}(0) & \cdots \\
-\vdots & & & \ddots
-\end{pmatrix} \cdot \Delta t
+a_{ij} = \begin{cases}
+\Delta t \cdot \dfrac{C_{AIF}(t_{i-j-1}) + 4\,C_{AIF}(t_{i-j}) + C_{AIF}(t_{i-j+1})}{6} & 0 \le j \le i \\
+0 & \text{otherwise}
+\end{cases}
 $$
+
+Each element is a weighted average of three AIF samples (Østergaard 1996, Eq. 14). The average models the change of the AIF between two samples. $C_{AIF}$ is 0 outside the acquisition.
 
 ### Solving the System
 
@@ -139,27 +139,42 @@ Where σᵢ < threshold × σ₁ are set to zero.
 
 ### sSVD (Standard SVD)
 
-sSVD is a direct SVD of the convolution matrix. It is simple, but it is sensitive to bolus delay. The threshold is typically 0.1-0.2.
+sSVD is a direct SVD of the convolution matrix A. It is simple, but it is sensitive to bolus delay. If the tissue curve arrives before the AIF, sSVD overestimates CBF. The default threshold is 0.2, the optimum of Wu 2003 for TR 1 s and SNR 20.
 
 ### cSVD (Circular SVD)
 
-cSVD uses a block-circulant matrix (it assumes a periodic signal). It is delay-insensitive, but it may underestimate CBF.
+cSVD uses the block-circulant matrix D of Wu 2003. osipy adds N zeros to the AIF and to the tissue curve, thus D has L = 2N rows and columns:
+
+$$
+d_{ij} = \begin{cases} a_{ij} & j \le i \\ a_{L+i-j,\,0} & j > i \end{cases}
+$$
+
+The upper-left N × N block of D is A. The other blocks wrap the AIF around. Thus a shift of the tissue curve gives the same shift of the solution, and the CBF does not change. The default threshold is 0.1, the optimum of Wu 2003 for TR 1 s and SNR 20.
 
 ### oSVD (Oscillation-Index SVD)
 
-Selects the threshold of each voxel from the oscillation of R(t). It uses the block-circulant matrix. It is adaptive and noise-tolerant, but it is more complex.
-
-The oscillation index of a residue function with N time points is:
+oSVD uses the matrix D and selects the threshold of each voxel from the oscillation of the solution f. The oscillation index of the L-point solution is (Wu 2003, Eq. 6):
 
 $$
-OI = \frac{1}{N} \cdot \frac{1}{\max_i |R(t_i)|} \sum_{i=1}^{N-1} \left| R(t_{i+1}) - R(t_i) \right|
+OI = \frac{1}{L} \cdot \frac{1}{f_{max}} \sum_{k=2}^{L-1} \left| f(k) - 2 f(k-1) + f(k-2) \right|
 $$
 
-osipy tries 20 thresholds from 0.01 to 0.5. For each voxel, it keeps the threshold that gives the lowest OI below the target (`oscillation_index`, default 0.035). If no threshold gives an OI below the target, it uses `default_threshold` (default 0.2).
+osipy tries 40 thresholds from 0.01 to 0.95, from low to high. For each voxel, it uses the first threshold that gives an OI below the target (`oscillation_index`). This is the rule of Wu 2003: the threshold increases until the OI falls below the target. If no threshold gives an OI below the target, osipy uses `default_threshold` (default 0.2). Wu 2003 does not give the grid of thresholds.
+
+The default target is 0.035, the optimum of Wu 2003 for TR 1 s and SNR 20. The optimum changes with TR and SNR:
+
+| Acquisition | sSVD threshold | cSVD threshold | oSVD target OI |
+|-------------|----------------|----------------|----------------|
+| TR 1 s, SNR 100 | 0.04 | 0.05 | 0.065 |
+| TR 1 s, SNR 20 | 0.20 | 0.10 | 0.035 |
+| TR 1.5 s, SNR 100 | 0.04 | 0.03 | 0.085 |
+| TR 1.5 s, SNR 20 | 0.10 | 0.10 | 0.095 |
+
+The OI sum is not circular. Thus a shift of the tissue curve can change the threshold that oSVD selects, and the CBF can change by a small quantity.
 
 ### Tikhonov
 
-Replaces the truncation with a filter on the singular values of the block-circulant matrix:
+Replaces the truncation with a filter on the singular values of the block-circulant matrix D:
 
 $$
 \frac{1}{\sigma_i} \rightarrow \frac{\sigma_i}{\sigma_i^2 + \lambda^2}
@@ -177,13 +192,14 @@ Once R(t) is estimated:
 |-----------|-------------|
 | CBF | Maximum of the deconvolved function × scaling factor |
 | CBV | Area under C(t) ÷ Area under AIF |
-| MTT | Area under the deconvolved function ÷ its maximum (central volume theorem) |
+| MTT | CBV ÷ CBF (central volume theorem) |
+| Arterial delay | Time of the maximum of the deconvolved function |
 | Tmax | Time to maximum of R(t) |
 | TTP | Time to minimum of S(t) |
 
 ### CBF Calculation
 
-The deconvolution gives the function $k(t) = CBF \cdot R(t)$ in s⁻¹. Because the maximum of R(t) is 1, the maximum of $k(t)$ is the flow. osipy sets negative values of $k(t)$ to zero and converts the maximum to mL/100g/min:
+The deconvolution gives the function $k(t) = CBF \cdot R(t)$ in s⁻¹. Because the maximum of R(t) is 1, the maximum of $k(t)$ is the flow. For the matrix D, osipy uses the maximum of all L points of the solution (Wu 2003). osipy converts the maximum to mL/100g/min:
 
 $$
 CBF = \frac{6000}{\rho} \cdot \max_t k(t)
@@ -209,19 +225,15 @@ $$
 MTT = \frac{CBV}{CBF}
 $$
 
-With deconvolution (the default), osipy computes MTT in seconds as the area under $k(t)$ divided by its maximum:
-
-$$
-MTT = \frac{\int_0^T k(t) \, dt}{\max_t k(t)}
-$$
-
-With `deconvolve=False`, osipy computes MTT as CBV / CBF.
+osipy computes MTT in seconds with this equation, as Wu 2003 does. For MTT, CBV is the ratio of the areas under the tissue curve and the AIF, without $k_H$ and ρ, and CBF is the maximum of $k(t)$. With `deconvolve=False`, osipy computes MTT from the CBV and CBF maps.
 
 ## Delay and Dispersion
 
 ### Bolus Delay
 
-If a delayed artery feeds the tissue, the signal arrives later, and standard deconvolution interprets this as low CBF. Use cSVD or delay-corrected methods.
+If a delayed artery feeds the tissue, the signal arrives later, and standard deconvolution interprets this as low CBF. If the tissue curve arrives before the AIF, sSVD overestimates CBF. Use cSVD or oSVD.
+
+The arterial delay is the time of the maximum of the solution. For the matrix D, a maximum at a point m ≥ L/2 gives the negative delay −(L − m) · Δt (Wu 2003). A negative delay shows that the tissue curve arrives before the AIF. The delay includes the time from the start of the bolus to the maximum of the regularized residue function. Thus the delay of a tissue curve with no shift is not exactly 0.
 
 <figure markdown="span">
 ![AIF and delayed tissue concentration curves](../assets/figures/dsc_bolus_delay.svg)
@@ -301,9 +313,9 @@ DSC provides rCBV, which correlates with tumor grade, and leakage, which indicat
 
 ## References
 
-1. Østergaard L et al. "High resolution measurement of cerebral blood flow using intravascular tracer bolus passages. Part I: Mathematical approach and statistical analysis." *Magn Reson Med* 1996;36(5):715-725.
+1. Østergaard L et al. "High resolution measurement of cerebral blood flow using intravascular tracer bolus passages. Part I: Mathematical approach and statistical analysis." *Magn Reson Med* 1996;36(5):715-725. doi:10.1002/mrm.1910360510
 
-2. Wu O et al. "Tracer arrival timing-insensitive technique for estimating flow in MR perfusion-weighted imaging using singular value decomposition with a block-circulant deconvolution matrix." *Magn Reson Med* 2003.
+2. Wu O et al. "Tracer arrival timing-insensitive technique for estimating flow in MR perfusion-weighted imaging using singular value decomposition with a block-circulant deconvolution matrix." *Magn Reson Med* 2003;50(1):164-174. doi:10.1002/mrm.10522
 
 3. Boxerman JL, Schmainda KM, Weisskoff RM. "Relative cerebral blood volume maps corrected for contrast agent extravasation significantly correlate with glioma tumor grade, whereas uncorrected maps do not." *AJNR Am J Neuroradiol* 2006;27(4):859-867.
 

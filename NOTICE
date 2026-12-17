@@ -31,3 +31,6 @@ OSIPI DCE-DSC-MRI CodeCollection
   Licensed under the Apache License, Version 2.0.
   The reference concentration CSV data under
   tests/fixtures/osipi_codecollection/dce/csv/ is redistributed from this source.
+  The DSC reference data tests/fixtures/osipi_codecollection/dsc_data.csv is
+  redistributed unmodified from test/DSCmodels/data/dsc_data.csv of this source
+  (commit a55b83d81d37a34c795a5e6614c8803736f3b114).

@@ -181,15 +181,19 @@ class SSVDFitter(_TruncatedSVDFitter):
 class CSVDFitter(_TruncatedSVDFitter):
     """Circular SVD deconvolution with truncation.
 
-    Uses a block-circulant convolution matrix (``matrix_type`` is
-    ``"circulant"``) of size ``2n`` x ``2n``, which makes the
-    deconvolution insensitive to bolus arrival time delays.
+    Uses the block-circulant convolution matrix D of Wu 2003
+    (``matrix_type`` is ``"circulant"``), of size ``L`` x ``L`` with
+    ``L = 2n``. The AIF and the tissue curve are zero-padded to ``L``
+    points. A shift of the tissue curve gives the same shift of the
+    solution, thus CBF does not depend on the arrival time.
 
     Parameters
     ----------
     threshold : float
         SVD truncation threshold as a fraction of the largest singular
-        value, between 0 and 1.
+        value, between 0 and 1. The default 0.1 is the optimum of Wu 2003
+        for TR 1 s and SNR 20. For SNR 100, Wu 2003 gives 0.05 (TR 1 s)
+        and 0.03 (TR 1.5 s).
 
     Raises
     ------
@@ -213,14 +217,17 @@ class CSVDFitter(_TruncatedSVDFitter):
 class OSVDFitter(BaseDeconvolver):
     """Oscillation-index SVD deconvolution.
 
-    Automatically selects the SVD truncation threshold per voxel
-    to minimize oscillations in R(t) while preserving CBF estimates.
-    Uses a block-circulant convolution matrix.
+    Selects the SVD truncation threshold of each voxel from the
+    oscillation index of the solution (Wu 2003, Eq. [6]). Uses the
+    block-circulant convolution matrix D of Wu 2003, as ``CSVDFitter``
+    does.
 
     Parameters
     ----------
     oscillation_index : float
-        Target oscillation index of the residue function, above 0.
+        Target oscillation index of the residue function, above 0. The
+        default 0.035 is the optimum of Wu 2003 for TR 1 s and SNR 20. For
+        SNR 100, Wu 2003 gives 0.065 (TR 1 s) and 0.085 (TR 1.5 s).
     default_threshold : float
         Truncation threshold for a voxel where no candidate threshold
         reaches the target, between 0 and 1.
@@ -255,11 +262,13 @@ class OSVDFitter(BaseDeconvolver):
     ) -> tuple[NDArray[np.floating[Any]], float | None]:
         """Recover the residue functions via oscillation-index SVD.
 
-        Searches, per voxel, for the least amount of SVD truncation
-        (ascending threshold, 40 values from 0.01 to 0.95) whose residue's
-        oscillation index first drops below the target: the minimal
-        regularization needed to suppress ringing. A voxel where no
-        candidate meets the target uses ``default_threshold``.
+        Increases the threshold of each voxel until the oscillation index
+        of the solution falls below the target (Wu 2003: "P_SVD can be
+        varied until the estimated residue function's oscillation index
+        falls below a user-specified value"). The thresholds are 40
+        values from 0.01 to 0.95. Wu 2003 does not give these values. A
+        voxel where no threshold meets the target uses
+        ``default_threshold``.
 
         Parameters
         ----------
@@ -381,12 +390,13 @@ class TikhonovFitter(BaseDeconvolver):
         model : BoundDSCModel
             Bound DSC model with pre-computed SVD.
         observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+            Observed concentration curves, zero-padded to the matrix size,
+            shape ``(m, n_voxels)``.
 
         Returns
         -------
         residue : NDArray
-            Residue functions, shape ``(n_timepoints, n_voxels)``.
+            Full solutions, shape ``(m, n_voxels)``.
         threshold_used : None
             The method does not truncate the singular values.
         """
