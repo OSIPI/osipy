@@ -453,13 +453,11 @@ class TestWu2003:
         """
         conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
         method = DECONVOLUTION_METHODS.create("oSVD")
-        ref = float(
-            method.deconvolve(conc.reshape(1, 1, -1), aif, time).cbf[0, 0]
-        )
+        ref = float(method.deconvolve(conc.reshape(1, 1, -1), aif, time).cbf[0, 0])
         out = float(
-            method.deconvolve(
-                np.roll(conc, shift).reshape(1, 1, -1), aif, time
-            ).cbf[0, 0]
+            method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time).cbf[
+                0, 0
+            ]
         )
         tolerance = DEFAULT_TOLERANCES["CBF"]
         error = abs(out - ref)

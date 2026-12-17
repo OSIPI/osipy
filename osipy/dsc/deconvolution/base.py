@@ -65,7 +65,7 @@ def _extract_perfusion_params(
 
     cbf = xp.max(solution, axis=0)
     m = xp.argmax(solution, axis=0)
-    if L > n:
+    if n < L:
         m = xp.where(m < L // 2, m, m - L)
     delay = m.astype(solution.dtype) * dt
 
@@ -240,9 +240,7 @@ class BaseDeconvolver(BaseFitter):
 
         solution = self._solve_padded(bound, observed_batch)[0]
 
-        cbf, mtt, delay = _extract_perfusion_params(
-            solution, observed_batch, bound, xp
-        )
+        cbf, mtt, delay = _extract_perfusion_params(solution, observed_batch, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
         r2 = _reconstruct_r2(observed_batch, solution, bound, xp)
