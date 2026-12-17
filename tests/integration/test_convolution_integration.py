@@ -97,7 +97,8 @@ class TestDeconvolutionWithDSCModels:
         # Check result structure
         assert result.cbf.shape == (1, 1, 1)
         assert result.mtt.shape == (1, 1, 1)
-        assert result.residue_function.shape == tissue.shape
+        # oSVD uses the circulant matrix: the residue holds 2 * n_time points.
+        assert result.residue_function.shape == (1, 1, 1, 2 * n_time)
 
         # CBF should be positive
         assert result.cbf[0, 0, 0] > 0

@@ -129,7 +129,7 @@ def test_dsc_blocks_have_a_table_for_each_method(generator, page):
         "`0.2`"
     )
     assert _default_of(sections["dsc-pipeline-deconvolution-csvd"], "threshold") == (
-        "`0.2`"
+        "`0.1`"
     )
     osvd = sections["dsc-pipeline-deconvolution-osvd"]
     assert _default_of(osvd, "oscillation_index") == "`0.035`"

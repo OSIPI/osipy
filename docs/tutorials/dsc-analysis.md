@@ -20,7 +20,7 @@ Parameters:
 | Cerebral Blood Flow | CBF | mL/100g/min | Blood flow rate |
 | Mean Transit Time | MTT | seconds | Average transit time |
 | Time to Peak | TTP | seconds | Time to signal minimum |
-| Tmax | Tmax | seconds | Time to residue function maximum |
+| Tmax | Tmax | seconds | Time to residue function maximum. Negative for cSVD, oSVD and Tikhonov when the tissue curve arrives before the AIF |
 
 For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvolution.md).
 
@@ -153,10 +153,10 @@ print(f"Median CBV {np.median(cbv[valid]):.2f} mL/100g, CBF {np.median(cbf[valid
 ```
 
 ```text
-Median CBV 3.40 mL/100g, CBF 46.0 mL/100g/min, MTT 6.56 s
+Median CBV 3.40 mL/100g, CBF 39.3 mL/100g/min, MTT 6.90 s
 ```
 
-The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV and a CBF above 0 and a finite MTT. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
+The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV, a CBF and an MTT above 0. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
 
 ### Deconvolution Methods
 
@@ -178,7 +178,9 @@ maps_ssvd = osipy.compute_perfusion_maps(
 print(f"Median CBF {np.median(maps_ssvd.cbf.values[valid]):.1f} mL/100g/min")
 ```
 
-For the example data, the output is `Median CBF 55.5 mL/100g/min`. The oSVD result of this step is 46.0 mL/100g/min.
+For the example data, the output is `Median CBF 55.4 mL/100g/min`. The oSVD result of this step is 39.3 mL/100g/min.
+
+The true CBF of the example tissue is near 58 mL/100g/min. The default options are the optimal values of Wu et al. 2003 for TR 1 s and SNR 20. The example data has a higher SNR, thus the defaults smooth the residue function too much and give a low CBF. For data with an SNR near 100, set `oscillation_index` to 0.065 (TR 1 s) or 0.085 (TR 1.5 s). With `OSVDConfig(oscillation_index=0.085)`, the median CBF of the example data is 47.1 mL/100g/min. [Understanding DSC Deconvolution](../explanation/dsc-deconvolution.md) gives the optimal values for each acquisition.
 
 ## Step 7: Correct Leakage (Optional)
 
@@ -249,7 +251,7 @@ The call writes `derivatives/osipy/sub-01/ses-01/perf/sub-01_ses-01_<name>.nii.g
 - The CLI reads the time between frames from a JSON sidecar beside the NIfTI file, or from the NIfTI header. The header of the example file gives 1 s. Write the file `dsc_4d.json` with the content `{"RepetitionTime": 1.5}` (seconds).
 - The template applies the leakage correction, and the example data has no leakage. Set `leakage.method` to `none` and delete the other keys of the `leakage` block.
 
-The log then shows a median CBV of 3.49 mL/100g, a median CBF of 47.7 mL/100g/min and a median MTT of 6.51 s. The CLI uses all voxels unless you set `data.mask`. For the other options, see [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md).
+The log then shows a median CBV of 3.49 mL/100g, a median CBF of 41.1 mL/100g/min and a median MTT of 6.84 s. The CLI uses all voxels unless you set `data.mask`. For the other options, see [How to Run a Pipeline from YAML](../how-to/run-pipeline-cli.md).
 
 ## Next Steps
 

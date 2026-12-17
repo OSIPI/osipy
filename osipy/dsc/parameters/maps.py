@@ -69,7 +69,9 @@ class DSCPerfusionMaps:
     delay : ParameterMap | None
         Arterial delay map (s), symbol Ta (OSIPI: Q.PH1.007), optional.
     quality_mask : NDArray[np.bool_]
-        Mask indicating valid perfusion values.
+        Mask voxels with CBF, CBV and MTT above 0 and a finite MTT. A voxel
+        with a negative area under the residue function has MTT < 0 and is
+        not in the mask.
     """
 
     cbv: ParameterMap
@@ -197,8 +199,11 @@ def compute_perfusion_maps(
         tmax_map = _map(delay_data, "Tmax", "Tmax", "s")
         delay_map = _map(delay_data, "Delay", "Ta", "s")
 
-    # Quality mask: valid CBF and CBV
-    quality = mask & (cbf_data > 0) & (cbv_data > 0) & xp.isfinite(mtt_data)
+    # Quality mask: valid CBF, CBV and MTT. A negative MTT (a negative area
+    # under the residue function) marks a voxel that is not valid.
+    quality = (
+        mask & (cbf_data > 0) & (cbv_data > 0) & (mtt_data > 0) & xp.isfinite(mtt_data)
+    )
 
     return DSCPerfusionMaps(
         cbv=_map(cbv_data * 100 / density, "CBV", "CBV", "ml/100g"),
@@ -240,7 +245,8 @@ def compute_cbv(
     Returns
     -------
     NDArray[np.floating]
-        CBV map (fractional blood volume).
+        CBV map (fractional blood volume). A tissue curve with a negative
+        area gives a negative CBV.
 
     References
     ----------
@@ -257,11 +263,9 @@ def compute_cbv(
     tissue_integral = xp.trapezoid(delta_r2, time, axis=-1)
 
     # CBV = kH × tissue_integral / aif_integral
-    cbv = hematocrit_ratio * tissue_integral / aif_integral
-
-    cbv = xp.maximum(cbv, 0)
-
-    return cbv
+    # A negative CBV (a tissue curve below its baseline) is kept;
+    # compute_perfusion_maps excludes the voxel from the quality mask.
+    return hematocrit_ratio * tissue_integral / aif_integral
 
 
 def compute_mtt(

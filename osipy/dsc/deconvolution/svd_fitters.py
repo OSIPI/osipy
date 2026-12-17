@@ -23,8 +23,8 @@ from osipy.common.checks import check_fraction, check_positive
 from osipy.common.config import MethodConfig
 from osipy.dsc.deconvolution.base import (
     BaseDeconvolver,
-    _compute_r2,
     _extract_perfusion_params,
+    _reconstruct_r2,
 )
 from osipy.dsc.deconvolution.registry import DECONVOLUTION_METHODS
 from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
@@ -46,7 +46,11 @@ class SSVDConfig(MethodConfig):
 
     method: Literal["sSVD"] = "sSVD"
     threshold: _Fraction = Field(
-        default=0.2, description="SVD truncation threshold (fraction of max)"
+        default=0.2,
+        description=(
+            "SVD truncation threshold (fraction of max); default is the optimum "
+            "of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
 
 
@@ -55,7 +59,11 @@ class CSVDConfig(MethodConfig):
 
     method: Literal["cSVD"] = "cSVD"
     threshold: _Fraction = Field(
-        default=0.2, description="SVD truncation threshold (fraction of max)"
+        default=0.1,
+        description=(
+            "SVD truncation threshold (fraction of max); default is the optimum "
+            "of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
 
 
@@ -67,7 +75,10 @@ class OSVDConfig(MethodConfig):
         default=0.035,
         gt=0.0,
         allow_inf_nan=False,
-        description="target oscillation index (Wu et al. 2003)",
+        description=(
+            "target oscillation index (Wu et al. 2003, Eq. 6); default is the "
+            "optimum of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
     default_threshold: _Fraction = Field(
         default=0.2, description="fallback truncation threshold"
@@ -151,16 +162,10 @@ class SSVDFitter(_TruncatedSVDFitter):
 
         R_batch, _ = self.solve_residue(bound, observed_batch)
 
-        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
+        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
-        # R2: reconstruct and compare
-        R_nn = xp.maximum(R_batch, 0.0)
-        peak = xp.max(R_nn, axis=0, keepdims=True) + 1e-10
-        predicted = cbf[xp.newaxis, :] * R_nn / peak
-        U, S, Vh = bound.svd
-        A_recon = U @ (S[:, xp.newaxis] * (Vh @ (predicted * bound.dt)))
-        r2 = _compute_r2(observed_batch, A_recon, xp)
+        r2 = _reconstruct_r2(observed_batch, R_batch, bound, xp)
 
         converged = xp.ones(n_voxels, dtype=bool)
         return params, r2, converged
@@ -170,15 +175,19 @@ class SSVDFitter(_TruncatedSVDFitter):
 class CSVDFitter(_TruncatedSVDFitter):
     """Circular SVD deconvolution with truncation.
 
-    Uses a block-circulant convolution matrix (``matrix_type`` is
-    ``"circulant"``), which is intended to make the deconvolution
-    insensitive to bolus arrival time delays.
+    Uses the block-circulant convolution matrix D of Wu 2003
+    (``matrix_type`` is ``"circulant"``), of size ``L`` x ``L`` with
+    ``L = 2n``. The AIF and the tissue curve are zero-padded to ``L``
+    points. A shift of the tissue curve gives the same shift of the
+    solution, thus CBF does not depend on the arrival time.
 
     Parameters
     ----------
     threshold : float
         SVD truncation threshold as a fraction of the largest singular
-        value, between 0 and 1.
+        value, between 0 and 1. The default 0.1 is the optimum of Wu 2003
+        for TR 1 s and SNR 20. For SNR 100, Wu 2003 gives 0.05 (TR 1 s)
+        and 0.03 (TR 1.5 s).
 
     Raises
     ------
@@ -194,19 +203,25 @@ class CSVDFitter(_TruncatedSVDFitter):
     name = "Circular SVD"
     reference = "Wu O et al. MRM 2003;50(1):164-174."
 
+    def __init__(self, threshold: float = 0.1) -> None:
+        super().__init__(threshold)
+
 
 @DECONVOLUTION_METHODS.register("oSVD", config=OSVDConfig)
 class OSVDFitter(BaseDeconvolver):
     """Oscillation-index SVD deconvolution.
 
-    Automatically selects the SVD truncation threshold per voxel
-    to minimize oscillations in R(t) while preserving CBF estimates.
-    Uses a block-circulant convolution matrix.
+    Selects the SVD truncation threshold of each voxel from the
+    oscillation index of the solution (Wu 2003, Eq. [6]). Uses the
+    block-circulant convolution matrix D of Wu 2003, as ``CSVDFitter``
+    does.
 
     Parameters
     ----------
     oscillation_index : float
-        Target oscillation index of the residue function, above 0.
+        Target oscillation index of the residue function, above 0. The
+        default 0.035 is the optimum of Wu 2003 for TR 1 s and SNR 20. For
+        SNR 100, Wu 2003 gives 0.065 (TR 1 s) and 0.085 (TR 1.5 s).
     default_threshold : float
         Truncation threshold for a voxel where no candidate threshold
         reaches the target, between 0 and 1.
@@ -241,25 +256,32 @@ class OSVDFitter(BaseDeconvolver):
     ) -> tuple[NDArray[np.floating[Any]], float | None]:
         """Recover the residue functions via oscillation-index SVD.
 
-        Searches for the per-voxel truncation threshold that gives the
-        smallest oscillation index of R(t) below the target value.
+        Increases the threshold of each voxel until the oscillation index
+        of the solution falls below the target (Wu 2003: "P_SVD can be
+        varied until the estimated residue function's oscillation index
+        falls below a user-specified value"). The thresholds are 40
+        values from 0.01 to 0.95. Wu 2003 does not give these values. A
+        voxel where no threshold meets the target uses
+        ``default_threshold``.
 
         Parameters
         ----------
         model : BoundDSCModel
             Bound DSC model with pre-computed SVD (circulant matrix).
         observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+            Observed concentration curves, zero-padded to the matrix size,
+            shape ``(m, n_voxels)``.
 
         Returns
         -------
         residue : NDArray
-            Residue functions, shape ``(n_timepoints, n_voxels)``.
+            Full solutions ``f``, shape ``(m, n_voxels)``. The oscillation
+            index (Wu 2003, Eq. [6]) is computed on all ``m`` points.
         threshold_used : float
             Mean of the per-voxel truncation thresholds.
         """
         xp = get_array_module(observed_batch)
-        n_t, n_voxels = observed_batch.shape
+        n_rows, n_voxels = observed_batch.shape
 
         U, S, Vh = model.svd
         s_max = S[0]
@@ -267,38 +289,33 @@ class OSVDFitter(BaseDeconvolver):
 
         UtC = U.T @ observed_batch
 
-        # Search optimal threshold per voxel
-        thresholds = xp.linspace(0.01, 0.5, 20)
+        # Search per-voxel threshold, ascending (least truncation first).
+        # Take the FIRST threshold whose OI meets the target -- not the one
+        # that minimizes OI, which would keep increasing regularization all
+        # the way to the top of the range and over-smooth the residue.
+        thresholds = xp.linspace(0.01, 0.95, 40)
         best_threshold = xp.full(
             n_voxels,
             self.default_threshold,
             dtype=observed_batch.dtype,
         )
-        best_oi = xp.full(
-            n_voxels,
-            xp.inf,
-            dtype=observed_batch.dtype,
-        )
+        found = xp.zeros(n_voxels, dtype=bool)
 
         for k in range(len(thresholds)):
             thresh_val = thresholds[k]
             s_thresh = thresh_val * s_max
             S_inv = xp.where(s_thresh < S, 1.0 / S, 0.0)
-            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, n_t)
+            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, L)
 
             oi = _compute_oscillation_index_batch(r_all, xp)
-            improved = (oi < target_oi) & (oi < best_oi)
-            best_oi = xp.where(improved, oi, best_oi)
-            best_threshold = xp.where(
-                improved,
-                thresh_val,
-                best_threshold,
-            )
+            meets_target = (oi < target_oi) & (~found)
+            best_threshold = xp.where(meets_target, thresh_val, best_threshold)
+            found = found | meets_target
 
         # Apply per-voxel thresholds
         unique_thresholds = xp.unique(best_threshold)
         R_batch = xp.zeros(
-            (n_t, n_voxels),
+            (n_rows, n_voxels),
             dtype=observed_batch.dtype,
         )
 
@@ -367,12 +384,13 @@ class TikhonovFitter(BaseDeconvolver):
         model : BoundDSCModel
             Bound DSC model with pre-computed SVD.
         observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+            Observed concentration curves, zero-padded to the matrix size,
+            shape ``(m, n_voxels)``.
 
         Returns
         -------
         residue : NDArray
-            Residue functions, shape ``(n_timepoints, n_voxels)``.
+            Full solutions, shape ``(m, n_voxels)``.
         threshold_used : None
             The method does not truncate the singular values.
         """
