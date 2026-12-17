@@ -514,6 +514,22 @@ class TestWu2003:
         ]
         assert mtt[1] == pytest.approx(mtt[0], rel=0.03)
 
+    @pytest.mark.parametrize("name", ["sSVD", "cSVD"])
+    def test_mtt_is_the_area_of_the_residue_over_its_maximum(self, name: str) -> None:
+        """MTT is the area under the full residue divided by its maximum.
+
+        For sSVD the truncation changes the area, thus this value differs
+        from CBV / CBF.
+        """
+        conc, aif, time = generate_synthetic_dsc_data()
+        out = DECONVOLUTION_METHODS.create(name).deconvolve(
+            conc.reshape(1, 1, -1), aif, time
+        )
+        residue = out.residue_function[0, 0]
+        dt = time[1] - time[0]
+        expected = residue.sum() * dt / residue.max()
+        assert float(out.mtt[0, 0]) == pytest.approx(expected, rel=1e-10)
+
     def test_negative_area_gives_negative_mtt_outside_the_quality_mask(
         self,
     ) -> None:

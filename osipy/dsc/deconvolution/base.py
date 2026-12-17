@@ -211,9 +211,9 @@ class BaseDeconvolver(BaseFitter):
         Returns
         -------
         residue : NDArray
-            Residue functions scaled by CBF, shape ``(m, n_voxels)``. The
-            caller keeps the first ``n_timepoints`` points. Values below 0
-            are not removed.
+            Residue functions scaled by CBF, shape ``(m, n_voxels)``. Values
+            below 0 are not removed. ``deconvolve()`` returns all ``m``
+            points.
         threshold_used : float | None
             SVD truncation threshold (the mean of the voxels for a per-voxel
             threshold), or None if the method does not truncate.

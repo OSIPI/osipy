@@ -17,7 +17,7 @@ A deconvolution method is a class that inherits `BaseDeconvolver` and is registe
 The built-in methods are `sSVD`, `cSVD`, `oSVD` and `tikhonov`.
 
 `BaseDeconvolver` inherits `BaseFitter`. A deconvolver works on a `BoundDSCModel`, which holds the SVD of the AIF convolution matrix.
-The base class derives CBF and the arterial delay Ta from the solution of the inversion, and MTT as CBV / CBF. Thus a new method implements only the regularized inversion.
+The base class derives CBF and the arterial delay Ta from the solution of the inversion, and MTT as the area under the solution divided by its maximum. Thus a new method implements only the regularized inversion.
 
 1. Write a class that inherits `BaseDeconvolver`, and implement `solve_residue()`.
    `solve_residue()` gets the bound model and the observed curves with the shape `(m, n_voxels)`. For a circulant matrix, m is `2 * n_timepoints`, and the base class adds the zeros. For a Toeplitz matrix, m is `n_timepoints`. It returns the solutions with the same shape, and the truncation threshold (or `None`).
