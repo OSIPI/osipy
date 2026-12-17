@@ -1,7 +1,7 @@
 """OSIPI CodeCollection compliance tests for DSC deconvolution.
 
 Tests CBV and CBF recovery against OSIPI ground truth DRO data using
-oSVD, cSVD, and sSVD deconvolution methods with OSIPI-defined tolerances.
+sSVD, cSVD, and oSVD deconvolution methods with OSIPI-defined tolerances.
 
 References
 ----------
@@ -9,6 +9,7 @@ References
        doi:10.1002/mrm.29826
 .. [2] OSIPI DCE-DSC-MRI CodeCollection,
        https://github.com/OSIPI/DCE-DSC-MRI_CodeCollection
+.. [3] Wu O et al. MRM 2003;50(1):164-174. doi:10.1002/mrm.10522
 """
 
 import time as timer
@@ -32,22 +33,14 @@ class TestOSIPIDSCReferenceData:
         self.cases = load_osipi_dsc_dro()
 
     @pytest.mark.parametrize(
-        "method",
+        ("method", "options"),
         [
-            "oSVD",
-            pytest.param(
-                "cSVD",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "cSVD with fixed threshold underestimates CBF at "
-                        "high flow (CBF=70, CBV=4); 13/14 cases pass"
-                    ),
-                    strict=False,
-                ),
-            ),
+            ("sSVD", {"threshold": 0.04}),
+            ("cSVD", {"threshold": 0.05}),
+            ("oSVD", {"oscillation_index": 0.065}),
         ],
     )
-    def test_osipi_dsc_parameter_recovery(self, method):
+    def test_osipi_dsc_parameter_recovery(self, method, options):
         """Test CBV and CBF recovery against OSIPI DRO ground truth.
 
         Uses the OSIPI CodeCollection dsc_data.csv with 14 test cases
@@ -56,11 +49,19 @@ class TestOSIPIDSCReferenceData:
         Tolerances from OSIPI DSCmodels_data.py:
           CBV: absolute=1.0 mL/100mL, relative=10%
           CBF: absolute=15.0 mL/100mL/min, relative=10%
+
+        CBF is the peak of the residue function, as in the CodeCollection
+        (``DSC_parameters.py``) and Wu et al. 2003. The data are noise-free
+        with TR 1.243 s. The options are the optimal values that Wu et al.
+        2003 (Results) give for TR 1 s and SNR 100, the nearest published
+        conditions.
         """
         if self.cases is None:
             pytest.skip("OSIPI DSC DRO CSV data not found")
 
-        deconvolver = DECONVOLUTION_METHODS.create(method)
+        deconvolver = DECONVOLUTION_METHODS.create(
+            DECONVOLUTION_METHODS.config_class(method)(**options)
+        )
 
         n_pass = 0
         n_fail = 0
@@ -90,15 +91,12 @@ class TestOSIPIDSCReferenceData:
 
             assert isinstance(result, DeconvolutionResult)
 
-            rec_mtt = float(result.mtt[0, 0])
-
             # CBV from area ratio (standard DSC indicator-dilution theory):
             #   CBV = integral(C_tis) / integral(C_aif) * 100  [mL/100mL]
             rec_cbv = xp.trapezoid(c_tis, time) / xp.trapezoid(c_aif, time) * 100.0
 
-            # CBF from central volume theorem: CBF = CBV / MTT * 60
-            #   CBV in mL/100mL, MTT in seconds -> CBF in mL/100mL/min
-            rec_cbf = rec_cbv / rec_mtt * 60.0 if rec_mtt > 0 else 0.0
+            # CBF from the residue peak, 1/s -> mL/100mL/min
+            rec_cbf = float(result.cbf[0, 0]) * 60.0 * 100.0
 
             case_pass = True
 

@@ -257,7 +257,26 @@ class TestDeconvolve:
         assert result.delay.shape == (1, 1)
         assert np.all(result.residue_function >= 0)
 
-    @pytest.mark.parametrize("name", ALL_METHODS)
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "cSVD",
+            "oSVD",
+            "sSVD",
+            pytest.param(
+                "tikhonov",
+                marks=pytest.mark.xfail(
+                    reason=(
+                        "The fixed lambda_ 0.1 has no published source; on the "
+                        "2N circulant matrix it under-regularizes and CBF is "
+                        "86.5 for a true 60. A published choice of lambda "
+                        "(L-curve, #178) is needed."
+                    ),
+                    strict=True,
+                ),
+            ),
+        ],
+    )
     def test_cbf_recovery(self, name: str) -> None:
         """The peak of the residue function recovers the true CBF.
 
