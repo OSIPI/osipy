@@ -114,6 +114,11 @@ class BoundDSCModel(BaseBoundModel):
         return self._dt
 
     @property
+    def aif(self) -> NDArray[np.floating[Any]]:
+        """Return the arterial input function, shape ``(n_timepoints,)``."""
+        return self._aif
+
+    @property
     def n_timepoints(self) -> int:
         """Return the number of time points of a curve.
 

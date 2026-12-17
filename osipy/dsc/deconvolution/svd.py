@@ -38,21 +38,48 @@ def _compute_oscillation_index_batch(
     r: NDArray[np.floating[Any]],
     xp: Any,
 ) -> NDArray[np.floating[Any]]:
-    """Compute the oscillation index of each residue function.
+    """Compute the oscillation index of each residue function (Wu Eq. 6).
 
-    ``r`` has shape (n_voxels, n_timepoints). The result has shape (n_voxels,).
+    ``r`` has shape (n_voxels, L) and holds the full solution of the
+    deconvolution (L = 2n for the circulant matrix). The index is
+    ``O = 1 / (L * f_max) * sum_{k=2}^{L-1} |f(k) - 2 f(k-1) + f(k-2)|``,
+    where ``f_max`` is the maximum of ``f``. A voxel with ``f_max <= 1e-10``
+    gets 0. The result has shape (n_voxels,).
+
+    References
+    ----------
+    .. [1] Wu O et al. MRM 2003;50(1):164-174, Eq. [6].
     """
-    r_max = xp.max(xp.abs(r), axis=1)  # (n_voxels,)
-    n_t = r.shape[1]
-
-    diff_sum = xp.sum(xp.abs(r[:, 1:] - r[:, :-1]), axis=1)  # (n_voxels,)
-
+    L = r.shape[1]
+    f_max = xp.max(r, axis=1)  # (n_voxels,)
+    second_diff = xp.sum(xp.abs(r[:, 2:] - 2.0 * r[:, 1:-1] + r[:, :-2]), axis=1)
+    safe_max = xp.where(f_max > 1e-10, f_max, 1.0)
     oi: NDArray[np.floating[Any]] = xp.where(
-        r_max > 1e-10,
-        diff_sum / (r_max * n_t),
+        f_max > 1e-10,
+        second_diff / (L * safe_max),
         0.0,
     )
     return oi
+
+
+def _filtered_aif_column(
+    aif: NDArray[np.floating[Any]],
+    length: int,
+    xp: Any,
+) -> NDArray[np.floating[Any]]:
+    """Return the first column of the AIF matrix, without the factor dt.
+
+    The AIF is zero-padded to ``length`` points, and each element is
+    ``(Ca(t_{k-1}) + 4 Ca(t_k) + Ca(t_{k+1})) / 6`` with ``Ca = 0`` outside
+    the padded series (Ostergaard 1996, Eq. [14]; Wu 2003, Eq. [5]).
+    """
+    n = aif.shape[0]
+    padded = xp.zeros(length + 2, dtype=aif.dtype)
+    padded[1 : n + 1] = aif
+    column: NDArray[np.floating[Any]] = (
+        padded[:-2] + 4.0 * padded[1:-1] + padded[2:]
+    ) / 6.0
+    return column
 
 
 def _build_circulant_matrix_xp(
@@ -62,20 +89,18 @@ def _build_circulant_matrix_xp(
 ) -> NDArray[np.floating[Any]]:
     """Build the ``2n`` x ``2n`` block-circulant convolution matrix of ``aif``.
 
-    The AIF is zero-padded to ``2n`` points. Its upper-left ``n`` x ``n``
-    block is the lower-triangular Toeplitz matrix. The other blocks hold the
-    wraparound terms that make the deconvolution insensitive to the delay
-    of the tissue curve. A curve must be zero-padded to ``2n`` points before
-    it is multiplied with this matrix or its inverse.
+    ``d[i, j] = a[(i - j) mod L]`` with ``L = 2n``, where ``a`` is the first
+    column of the AIF matrix with the AIF zero-padded to ``L`` points (Wu
+    2003, Eq. [5] and the definition of D). The upper-left ``n`` x ``n``
+    block is the Toeplitz matrix. The other blocks hold the wraparound terms
+    that make the deconvolution insensitive to the delay of the tissue curve.
+    A curve must be zero-padded to ``L`` points before it is multiplied with
+    this matrix or its inverse. The factor dt is not included.
     """
-    # Pad AIF to double length for circulant
-    aif_padded = xp.zeros(2 * n, dtype=aif.dtype)
-    aif_padded[:n] = aif
-
-    # Build circulant matrix using index arithmetic:
-    # A[i,j] = aif_padded[(i-j) mod 2n]
-    idx = (xp.arange(2 * n)[:, None] - xp.arange(2 * n)[None, :]) % (2 * n)
-    A: NDArray[np.floating[Any]] = aif_padded[idx]
+    L = 2 * n
+    column = _filtered_aif_column(aif, L, xp)
+    idx = (xp.arange(L)[:, None] - xp.arange(L)[None, :]) % L
+    A: NDArray[np.floating[Any]] = column[idx]
     return A
 
 
@@ -84,10 +109,15 @@ def _build_toeplitz_matrix_xp(
     n: int,
     xp: Any,
 ) -> NDArray[np.floating[Any]]:
-    """Build the ``n`` x ``n`` lower-triangular Toeplitz convolution matrix of ``aif``."""
-    # A[i,j] = aif[i-j] for j <= i, else 0 (lower-triangular Toeplitz)
+    """Build the ``n`` x ``n`` lower-triangular Toeplitz convolution matrix.
+
+    ``a[i, j] = (Ca(t_{i-j-1}) + 4 Ca(t_{i-j}) + Ca(t_{i-j+1})) / 6`` for
+    ``j <= i`` and 0 otherwise (Ostergaard 1996, Eq. [14]; Wu 2003, Eq. [5]).
+    The factor dt is not included.
+    """
+    column = _filtered_aif_column(aif, n, xp)
     row_idx = xp.arange(n)[:, None]
     col_idx = xp.arange(n)[None, :]
     diff = row_idx - col_idx
-    A: NDArray[np.floating[Any]] = xp.where(diff >= 0, aif[diff], 0.0)
+    A: NDArray[np.floating[Any]] = xp.where(diff >= 0, column[diff], 0.0)
     return A

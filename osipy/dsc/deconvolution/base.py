@@ -35,30 +35,44 @@ if TYPE_CHECKING:
 
 
 def _extract_perfusion_params(
-    residue_batch: NDArray[np.floating[Any]],
-    dt: float,
+    solution: NDArray[np.floating[Any]],
+    observed: NDArray[np.floating[Any]],
+    model: BoundDSCModel,
     xp: Any,
 ) -> tuple[
     NDArray[np.floating[Any]],
     NDArray[np.floating[Any]],
     NDArray[np.floating[Any]],
 ]:
-    """Extract CBF, MTT and the arterial delay from residue functions.
+    """Derive CBF, MTT and the arterial delay from the deconvolution solution.
 
-    ``residue_batch`` has shape ``(n_timepoints, n_voxels)`` and ``dt`` is in
-    seconds. Each result has shape ``(n_voxels,)``.
+    ``solution`` is the full solution ``f`` of the deconvolution, shape
+    ``(L, n_voxels)``, with ``L = n`` for a Toeplitz matrix and ``L = 2n``
+    for a circulant matrix. ``observed`` has shape ``(n, n_voxels)``.
+
+    - CBF is the maximum of ``f`` (Wu 2003, after Eq. [6]).
+    - The delay is ``m * dt`` for the position ``m`` of that maximum. For a
+      circulant matrix, ``m >= L/2`` gives the negative delay
+      ``-(L - m) * dt`` (Wu 2003, Methods).
+    - MTT is CBV / CBF (central volume theorem, Wu 2003, Methods), with CBV
+      the ratio of the integrals of the tissue curve and the AIF.
+
+    Each result has shape ``(n_voxels,)``. A voxel with CBF <= 0 gets MTT 0.
     """
-    residue_batch = xp.maximum(residue_batch, 0.0)
+    L = solution.shape[0]
+    n = model.n_timepoints
+    dt = model.dt
 
-    cbf = xp.max(residue_batch, axis=0)
-    # A residue that is 0 everywhere gives CBF 0; the safe divisor keeps
-    # 0 / 0 out of the MTT of that voxel.
-    mtt = xp.where(
-        cbf > 0,
-        xp.sum(residue_batch, axis=0) * dt / xp.where(cbf > 0, cbf, 1.0),
-        0.0,
-    )
-    delay = xp.argmax(residue_batch, axis=0).astype(residue_batch.dtype) * dt
+    cbf = xp.max(solution, axis=0)
+    m = xp.argmax(solution, axis=0)
+    if L > n:
+        m = xp.where(m < L // 2, m, m - L)
+    delay = m.astype(solution.dtype) * dt
+
+    aif_integral = xp.trapezoid(model.aif, dx=dt)
+    cbv = xp.trapezoid(observed, dx=dt, axis=0) / aif_integral
+    # The safe divisor keeps 0 / 0 out of a voxel with CBF 0.
+    mtt = xp.where(cbf > 0, cbv / xp.where(cbf > 0, cbf, 1.0), 0.0)
     return cbf, mtt, delay
 
 
@@ -81,22 +95,20 @@ def _compute_r2(
 
 def _reconstruct_r2(
     observed: NDArray[np.floating[Any]],
-    R_batch: NDArray[np.floating[Any]],
+    solution: NDArray[np.floating[Any]],
     model: BoundDSCModel,
     xp: Any,
 ) -> NDArray[np.floating[Any]]:
-    """Compute R2 from reconstructed signal.
+    """Compute R2 of the curve that the solution gives.
 
-    ``R_batch`` holds the physical (length n_t) residue; for a circulant
-    model (matrix size 2*n_t) it is zero-padded before applying the
-    forward operator, and the reconstruction is truncated back to n_t.
+    ``solution`` is the full solution, shape ``(L, n_voxels)``. Values
+    below 0 are set to 0 before the forward operator. The reconstruction
+    keeps the first ``n`` points.
     """
-    from osipy.dsc.deconvolution.signal_model import _pad_to_matrix_size
-
     n_t = observed.shape[0]
     U, S, Vh = model.svd
-    R_nn = _pad_to_matrix_size(xp.maximum(R_batch, 0.0), U.shape[0], xp)
-    recon = (U @ (S[:, xp.newaxis] * (Vh @ R_nn)))[:n_t]
+    f_nn = xp.maximum(solution, 0.0)
+    recon = (U @ (S[:, xp.newaxis] * (Vh @ f_nn)))[:n_t]
     return _compute_r2(observed, recon, xp)
 
 
@@ -226,12 +238,14 @@ class BaseDeconvolver(BaseFitter):
         _n_t, n_voxels = observed_batch.shape
         bound = cast("BoundDSCModel", model)
 
-        R_batch = self._solve_padded(bound, observed_batch)[0]
+        solution = self._solve_padded(bound, observed_batch)[0]
 
-        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
+        cbf, mtt, delay = _extract_perfusion_params(
+            solution, observed_batch, bound, xp
+        )
         params = xp.stack([cbf, mtt, delay])
 
-        r2 = _reconstruct_r2(observed_batch, R_batch, bound, xp)
+        r2 = _reconstruct_r2(observed_batch, solution, bound, xp)
         converged = xp.ones(n_voxels, dtype=bool)
         return params, r2, converged
 
@@ -299,26 +313,16 @@ class BaseDeconvolver(BaseFitter):
         mask = xp.ones(spatial_shape, dtype=bool) if mask is None else xp.asarray(mask)
 
         model = self.bind(aif, time)
-        dt = model.dt
 
         flat_conc = concentration.reshape(-1, n_timepoints)
         flat_mask = mask.ravel()
         masked_conc = flat_conc[flat_mask]  # (n_masked, n_timepoints)
 
-        raw_residue, threshold_used = self._solve_padded(model, masked_conc.T)
-        masked_residue = xp.maximum(raw_residue.T, 0.0)
-
-        masked_cbf = xp.max(masked_residue, axis=1)
-        masked_mtt = xp.where(
-            masked_cbf > 0,
-            xp.sum(masked_residue, axis=1)
-            * dt
-            / xp.where(masked_cbf > 0, masked_cbf, 1.0),
-            0.0,
+        solution, threshold_used = self._solve_padded(model, masked_conc.T)
+        masked_cbf, masked_mtt, masked_delay = _extract_perfusion_params(
+            solution, masked_conc.T, model, xp
         )
-        masked_delay = (
-            xp.argmax(masked_residue, axis=1).astype(concentration.dtype) * dt
-        )
+        masked_residue = xp.maximum(solution[:n_timepoints].T, 0.0)
 
         residue = xp.zeros_like(flat_conc)
         residue[flat_mask] = masked_residue
@@ -346,17 +350,15 @@ class BaseDeconvolver(BaseFitter):
         """Run ``solve_residue()`` on curves zero-padded to the matrix size.
 
         ``observed_batch`` has shape ``(n_timepoints, n_voxels)``. The
-        residue keeps the first ``n_timepoints`` points; the wraparound tail
-        of the circulant solution is not the residue function.
+        result is the full solution, shape ``(L, n_voxels)`` (Wu 2003:
+        ``g`` is the zero-padded tissue curve, ``f`` the solution).
         """
         from osipy.dsc.deconvolution.signal_model import _pad_to_matrix_size
 
         xp = get_array_module(observed_batch)
-        n_t = observed_batch.shape[0]
         U, _S, _Vh = model.svd
         padded = _pad_to_matrix_size(observed_batch, U.shape[0], xp)
-        residue, threshold_used = self.solve_residue(model, padded)
-        return residue[:n_t], threshold_used
+        return self.solve_residue(model, padded)
 
 
 __all__ = ["BaseDeconvolver", "DeconvolutionResult"]

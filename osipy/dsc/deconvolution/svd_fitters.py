@@ -46,7 +46,11 @@ class SSVDConfig(MethodConfig):
 
     method: Literal["sSVD"] = "sSVD"
     threshold: _Fraction = Field(
-        default=0.2, description="SVD truncation threshold (fraction of max)"
+        default=0.2,
+        description=(
+            "SVD truncation threshold (fraction of max); default is the optimum "
+            "of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
 
 
@@ -55,7 +59,11 @@ class CSVDConfig(MethodConfig):
 
     method: Literal["cSVD"] = "cSVD"
     threshold: _Fraction = Field(
-        default=0.2, description="SVD truncation threshold (fraction of max)"
+        default=0.1,
+        description=(
+            "SVD truncation threshold (fraction of max); default is the optimum "
+            "of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
 
 
@@ -67,7 +75,10 @@ class OSVDConfig(MethodConfig):
         default=0.035,
         gt=0.0,
         allow_inf_nan=False,
-        description="target oscillation index (Wu et al. 2003)",
+        description=(
+            "target oscillation index (Wu et al. 2003, Eq. 6); default is the "
+            "optimum of Wu et al. 2003 for TR 1 s and SNR 20"
+        ),
     )
     default_threshold: _Fraction = Field(
         default=0.2, description="fallback truncation threshold"
@@ -151,7 +162,7 @@ class SSVDFitter(_TruncatedSVDFitter):
 
         R_batch, _ = self.solve_residue(bound, observed_batch)
 
-        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
+        cbf, mtt, delay = _extract_perfusion_params(R_batch, observed_batch, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
         # R2: reconstruct and compare
@@ -193,6 +204,9 @@ class CSVDFitter(_TruncatedSVDFitter):
     fitting_method_name = "cSVD"
     name = "Circular SVD"
     reference = "Wu O et al. MRM 2003;50(1):164-174."
+
+    def __init__(self, threshold: float = 0.1) -> None:
+        super().__init__(threshold)
 
 
 @DECONVOLUTION_METHODS.register("oSVD", config=OSVDConfig)
@@ -258,16 +272,13 @@ class OSVDFitter(BaseDeconvolver):
         Returns
         -------
         residue : NDArray
-            Residue functions, shape ``(m, n_voxels)``. The oscillation
-            index is computed on the first ``n_timepoints`` points only:
-            the wraparound tail of the circulant solution is not the
-            residue function.
+            Full solutions ``f``, shape ``(m, n_voxels)``. The oscillation
+            index (Wu 2003, Eq. [6]) is computed on all ``m`` points.
         threshold_used : float
             Mean of the per-voxel truncation thresholds.
         """
         xp = get_array_module(observed_batch)
         n_rows, n_voxels = observed_batch.shape
-        n_t = model.n_timepoints
 
         U, S, Vh = model.svd
         s_max = S[0]
@@ -291,9 +302,7 @@ class OSVDFitter(BaseDeconvolver):
             thresh_val = thresholds[k]
             s_thresh = thresh_val * s_max
             S_inv = xp.where(s_thresh < S, 1.0 / S, 0.0)
-            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T[
-                :, :n_t
-            ]  # (n_voxels, n_t)
+            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, L)
 
             oi = _compute_oscillation_index_batch(r_all, xp)
             meets_target = (oi < target_oi) & (~found)
