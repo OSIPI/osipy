@@ -1,7 +1,7 @@
 """Least squares model fitting for osipy.
 
-This module provides two vectorized fitters using xp-compatible
-operations. Both work on any ``FittableModel``: a fitter never knows
+This module provides vectorized fitters using xp-compatible
+operations. They work on any ``FittableModel``: a fitter never knows
 about modality-specific context (time, AIF, b-values).
 
 - ``LevenbergMarquardtFitter``: non-linear least squares.
