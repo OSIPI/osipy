@@ -370,6 +370,165 @@ class TestDeconvolve:
         np.testing.assert_allclose(maps["delay"].values, result.delay, rtol=1e-12)
 
 
+class TestWu2003:
+    """Each departure from Wu et al. 2003 that this module corrects.
+
+    References
+    ----------
+    .. [1] Wu O et al. MRM 2003;50(1):164-174. doi:10.1002/mrm.10522
+    .. [2] Ostergaard L et al. MRM 1996;36(5):715-725.
+       doi:10.1002/mrm.1910360510
+    """
+
+    def test_matrix_averages_three_aif_samples(self) -> None:
+        """Ostergaard 1996 Eq. 14 and Wu 2003 Eq. 5."""
+        from osipy.dsc.deconvolution.svd import _build_toeplitz_matrix_xp
+
+        aif = np.array([0.0, 2.0, 5.0, 3.0, 1.0])
+        a = _build_toeplitz_matrix_xp(aif, 5, np)
+        padded = np.concatenate([[0.0], aif, [0.0]])
+        for i in range(5):
+            for j in range(5):
+                k = i - j
+                expected = (
+                    (padded[k] + 4 * padded[k + 1] + padded[k + 2]) / 6
+                    if k >= 0
+                    else 0.0
+                )
+                assert a[i, j] == pytest.approx(expected)
+
+    def test_circulant_matrix_is_2n_and_wraps_around(self) -> None:
+        """The block-circulant matrix D of Wu 2003, with L = 2N."""
+        from osipy.dsc.deconvolution.svd import (
+            _build_circulant_matrix_xp,
+            _build_toeplitz_matrix_xp,
+        )
+
+        aif = np.array([0.0, 2.0, 5.0, 3.0, 1.0])
+        d = _build_circulant_matrix_xp(aif, 5, np)
+        assert d.shape == (10, 10)
+        np.testing.assert_array_equal(d[:5, :5], _build_toeplitz_matrix_xp(aif, 5, np))
+        for i in range(10):
+            np.testing.assert_array_equal(d[i], np.roll(d[0], i))
+
+    def test_oscillation_index_uses_second_differences(self) -> None:
+        """Wu 2003 Eq. 6: O = 1/(L f_max) sum |f(k) - 2 f(k-1) + f(k-2)|."""
+        from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
+
+        f = np.array([[4.0, 2.0, 1.0, 3.0, 0.0, 0.0]])
+        second = abs(1 - 4 + 4) + abs(3 - 2 + 2) + abs(0 - 6 + 1) + abs(0 - 0 + 3)
+        expected = second / (6 * 4.0)
+        np.testing.assert_allclose(_compute_oscillation_index_batch(f, np), [expected])
+
+    def test_linear_residue_has_zero_oscillation(self) -> None:
+        """A first-difference index would be nonzero for this curve."""
+        from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
+
+        f = np.array([[5.0, 4.0, 3.0, 2.0, 1.0, 0.0]])
+        np.testing.assert_allclose(_compute_oscillation_index_batch(f, np), [0.0])
+
+    # The AIF arrives at sample 4 of 80, so a shift of -3 to +12 samples
+    # keeps the whole tissue curve inside the window.
+    SHIFTS = (-3, 3, 6, 12)
+
+    @pytest.mark.parametrize("shift", SHIFTS)
+    def test_csvd_cbf_does_not_depend_on_arrival_time(self, shift: int) -> None:
+        """CBF is the maximum of the full L-point solution (Wu 2003).
+
+        With a fixed threshold, the circulant solution of a shifted curve is
+        the shifted solution, so CBF is the same to rounding.
+        """
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
+        method = DECONVOLUTION_METHODS.create("cSVD")
+        ref = method.deconvolve(conc.reshape(1, 1, -1), aif, time)
+        out = method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time)
+        assert float(out.cbf[0, 0]) == pytest.approx(float(ref.cbf[0, 0]), rel=1e-9)
+
+    @pytest.mark.parametrize("shift", SHIFTS)
+    def test_osvd_cbf_does_not_depend_on_arrival_time(self, shift: int) -> None:
+        """oSVD CBF of a shifted curve is within the OSIPI CBF tolerance.
+
+        The oscillation index (Wu 2003, Eq. 6) is not circular, so a shift
+        can move the chosen threshold by one step of the search grid.
+        """
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
+        method = DECONVOLUTION_METHODS.create("oSVD")
+        ref = float(
+            method.deconvolve(conc.reshape(1, 1, -1), aif, time).cbf[0, 0]
+        )
+        out = float(
+            method.deconvolve(
+                np.roll(conc, shift).reshape(1, 1, -1), aif, time
+            ).cbf[0, 0]
+        )
+        tolerance = DEFAULT_TOLERANCES["CBF"]
+        error = abs(out - ref)
+        assert error <= tolerance["absolute"] or error / ref <= tolerance["relative"]
+
+    def test_ssvd_cbf_depends_on_arrival_time(self) -> None:
+        """sSVD has no delay correction: an early curve gives another CBF."""
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
+        method = DECONVOLUTION_METHODS.create("sSVD")
+        ref = float(method.deconvolve(conc.reshape(1, 1, -1), aif, time).cbf[0, 0])
+        out = float(
+            method.deconvolve(np.roll(conc, -3).reshape(1, 1, -1), aif, time).cbf[0, 0]
+        )
+        assert abs(out - ref) / ref > 0.1
+
+    @pytest.mark.parametrize("shift", SHIFTS)
+    def test_circulant_delay_is_signed(self, shift: int) -> None:
+        """Delay is -(L - m) TR for a peak at m >= L/2 (Wu 2003, Methods)."""
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
+        tr = time[1] - time[0]
+        method = DECONVOLUTION_METHODS.create("cSVD")
+        ref = method.deconvolve(conc.reshape(1, 1, -1), aif, time)
+        out = method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time)
+        assert float(out.delay[0, 0] - ref.delay[0, 0]) == pytest.approx(shift * tr)
+
+    @pytest.mark.parametrize("name", ALL_METHODS)
+    def test_mtt_is_cbv_over_cbf(self, name: str) -> None:
+        """MTT = CBV / CBF, the central volume theorem (Wu 2003, Methods)."""
+        conc, aif, time = generate_synthetic_dsc_data()
+        out = DECONVOLUTION_METHODS.create(name).deconvolve(
+            conc.reshape(1, 1, -1), aif, time
+        )
+        dt = time[1] - time[0]
+        cbv = np.trapezoid(conc, dx=dt) / np.trapezoid(aif, dx=dt)
+        assert float(out.mtt[0, 0]) == pytest.approx(cbv / float(out.cbf[0, 0]))
+
+    def test_osvd_stops_at_the_first_threshold_below_the_target(self) -> None:
+        """Raise P_SVD until the index falls below the target (Wu 2003).
+
+        Each lower threshold in the grid gives an index above the target.
+        """
+        from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
+        from osipy.dsc.deconvolution.svd_fitters import _truncated_solve
+
+        conc, aif, time = generate_synthetic_dsc_data()
+        method = OSVDFitter()
+        out = method.deconvolve(conc.reshape(1, 1, -1), aif, time)
+        chosen = out.threshold_used
+        assert chosen is not None
+
+        model = method.bind(aif, time)
+        n_rows = model.svd[0].shape[0]
+        padded = np.zeros((n_rows, 1))
+        padded[: len(conc), 0] = conc
+        grid = np.linspace(0.01, 0.95, 40)
+        for threshold in grid[grid < chosen - 1e-12]:
+            f = _truncated_solve(model, padded, threshold, np)
+            assert _compute_oscillation_index_batch(f.T, np)[0] > 0.035
+
+    def test_all_zero_voxel_gives_zero_mtt(self) -> None:
+        """A voxel with CBF 0 gets MTT 0, not NaN."""
+        _, aif, time = generate_synthetic_dsc_data()
+        out = DECONVOLUTION_METHODS.create("oSVD").deconvolve(
+            np.zeros((1, 1, len(time))), aif, time
+        )
+        assert float(out.mtt[0, 0]) == 0.0
+        assert float(out.cbf[0, 0]) == 0.0
+
+
 class TestComputePerfusionMaps:
     """``compute_perfusion_maps`` selects the method through the registry."""
 
