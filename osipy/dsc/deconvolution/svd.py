@@ -60,7 +60,14 @@ def _build_circulant_matrix_xp(
     n: int,
     xp: Any,
 ) -> NDArray[np.floating[Any]]:
-    """Build the ``n`` x ``n`` block-circulant convolution matrix of ``aif``."""
+    """Build the ``2n`` x ``2n`` block-circulant convolution matrix of ``aif``.
+
+    The AIF is zero-padded to ``2n`` points. Its upper-left ``n`` x ``n``
+    block is the lower-triangular Toeplitz matrix. The other blocks hold the
+    wraparound terms that make the deconvolution insensitive to the delay
+    of the tissue curve. A curve must be zero-padded to ``2n`` points before
+    it is multiplied with this matrix or its inverse.
+    """
     # Pad AIF to double length for circulant
     aif_padded = xp.zeros(2 * n, dtype=aif.dtype)
     aif_padded[:n] = aif
@@ -68,10 +75,8 @@ def _build_circulant_matrix_xp(
     # Build circulant matrix using index arithmetic:
     # A[i,j] = aif_padded[(i-j) mod 2n]
     idx = (xp.arange(2 * n)[:, None] - xp.arange(2 * n)[None, :]) % (2 * n)
-    A = aif_padded[idx]
-
-    block: NDArray[np.floating[Any]] = A[:n, :n]
-    return block
+    A: NDArray[np.floating[Any]] = aif_padded[idx]
+    return A
 
 
 def _build_toeplitz_matrix_xp(

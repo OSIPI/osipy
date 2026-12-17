@@ -171,8 +171,8 @@ class CSVDFitter(_TruncatedSVDFitter):
     """Circular SVD deconvolution with truncation.
 
     Uses a block-circulant convolution matrix (``matrix_type`` is
-    ``"circulant"``), which is intended to make the deconvolution
-    insensitive to bolus arrival time delays.
+    ``"circulant"``) of size ``2n`` x ``2n``, which makes the
+    deconvolution insensitive to bolus arrival time delays.
 
     Parameters
     ----------
@@ -241,25 +241,33 @@ class OSVDFitter(BaseDeconvolver):
     ) -> tuple[NDArray[np.floating[Any]], float | None]:
         """Recover the residue functions via oscillation-index SVD.
 
-        Searches for the per-voxel truncation threshold that gives the
-        smallest oscillation index of R(t) below the target value.
+        Searches, per voxel, for the least amount of SVD truncation
+        (ascending threshold, 40 values from 0.01 to 0.95) whose residue's
+        oscillation index first drops below the target: the minimal
+        regularization needed to suppress ringing. A voxel where no
+        candidate meets the target uses ``default_threshold``.
 
         Parameters
         ----------
         model : BoundDSCModel
             Bound DSC model with pre-computed SVD (circulant matrix).
         observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+            Observed concentration curves, zero-padded to the matrix size,
+            shape ``(m, n_voxels)``.
 
         Returns
         -------
         residue : NDArray
-            Residue functions, shape ``(n_timepoints, n_voxels)``.
+            Residue functions, shape ``(m, n_voxels)``. The oscillation
+            index is computed on the first ``n_timepoints`` points only:
+            the wraparound tail of the circulant solution is not the
+            residue function.
         threshold_used : float
             Mean of the per-voxel truncation thresholds.
         """
         xp = get_array_module(observed_batch)
-        n_t, n_voxels = observed_batch.shape
+        n_rows, n_voxels = observed_batch.shape
+        n_t = model.n_timepoints
 
         U, S, Vh = model.svd
         s_max = S[0]
@@ -267,38 +275,35 @@ class OSVDFitter(BaseDeconvolver):
 
         UtC = U.T @ observed_batch
 
-        # Search optimal threshold per voxel
-        thresholds = xp.linspace(0.01, 0.5, 20)
+        # Search per-voxel threshold, ascending (least truncation first).
+        # Take the FIRST threshold whose OI meets the target -- not the one
+        # that minimizes OI, which would keep increasing regularization all
+        # the way to the top of the range and over-smooth the residue.
+        thresholds = xp.linspace(0.01, 0.95, 40)
         best_threshold = xp.full(
             n_voxels,
             self.default_threshold,
             dtype=observed_batch.dtype,
         )
-        best_oi = xp.full(
-            n_voxels,
-            xp.inf,
-            dtype=observed_batch.dtype,
-        )
+        found = xp.zeros(n_voxels, dtype=bool)
 
         for k in range(len(thresholds)):
             thresh_val = thresholds[k]
             s_thresh = thresh_val * s_max
             S_inv = xp.where(s_thresh < S, 1.0 / S, 0.0)
-            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T  # (n_voxels, n_t)
+            r_all = (Vh.T @ (S_inv[:, xp.newaxis] * UtC)).T[
+                :, :n_t
+            ]  # (n_voxels, n_t)
 
             oi = _compute_oscillation_index_batch(r_all, xp)
-            improved = (oi < target_oi) & (oi < best_oi)
-            best_oi = xp.where(improved, oi, best_oi)
-            best_threshold = xp.where(
-                improved,
-                thresh_val,
-                best_threshold,
-            )
+            meets_target = (oi < target_oi) & (~found)
+            best_threshold = xp.where(meets_target, thresh_val, best_threshold)
+            found = found | meets_target
 
         # Apply per-voxel thresholds
         unique_thresholds = xp.unique(best_threshold)
         R_batch = xp.zeros(
-            (n_t, n_voxels),
+            (n_rows, n_voxels),
             dtype=observed_batch.dtype,
         )
 

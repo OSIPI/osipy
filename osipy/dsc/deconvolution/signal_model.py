@@ -96,6 +96,7 @@ class BoundDSCModel(BaseBoundModel):
         n = len(time)
         dt = float(time[1] - time[0]) if n > 1 else 1.0
         self._dt = dt
+        self._n_timepoints = n
 
         if matrix_type == "circulant":
             A = _build_circulant_matrix_xp(self._aif, n, xp) * dt
@@ -113,6 +114,14 @@ class BoundDSCModel(BaseBoundModel):
         return self._dt
 
     @property
+    def n_timepoints(self) -> int:
+        """Return the number of time points of a curve.
+
+        The circulant convolution matrix has ``2 * n_timepoints`` rows.
+        """
+        return self._n_timepoints
+
+    @property
     def svd(
         self,
     ) -> tuple[
@@ -123,7 +132,9 @@ class BoundDSCModel(BaseBoundModel):
         """Return the SVD ``(U, S, Vh)`` of the AIF convolution matrix.
 
         The matrix is ``U @ diag(S) @ Vh``, and it includes the factor
-        ``dt``. ``S`` is in descending order.
+        ``dt``. ``S`` is in descending order. The matrix is ``n`` x ``n``
+        for ``'toeplitz'`` and ``2n`` x ``2n`` for ``'circulant'``, where
+        ``n`` is ``n_timepoints``.
         """
         return self._U, self._S, self._Vh
 
@@ -168,9 +179,13 @@ class BoundDSCModel(BaseBoundModel):
         mtt_safe = xp.maximum(mtt[xp.newaxis, :], 1e-10)
         R = xp.where(dt_arr >= 0, xp.exp(-dt_arr / mtt_safe), 0.0)
 
-        # C(t) = CBF * A @ R (convolution via pre-computed matrix)
-        # A is (n_t, n_t), R is (n_t, n_voxels)
-        A = self._U @ (self._S[:, xp.newaxis] * (self._Vh @ R))
+        # C(t) = CBF * A @ R (convolution via pre-computed matrix).
+        # For the circulant matrix (2*n_t x 2*n_t), R must be zero-padded
+        # before applying the operator.
+        R_padded = _pad_to_matrix_size(R, self._U.shape[0], xp)
+        A = (self._U @ (self._S[:, xp.newaxis] * (self._Vh @ R_padded)))[
+            : self._n_timepoints
+        ]
         return cbf[xp.newaxis, :] * A
 
     def get_initial_guess_batch(
@@ -212,6 +227,24 @@ class BoundDSCModel(BaseBoundModel):
         full_guess[all_names.index("delay"), :] = delay_init
 
         return self._select_free(full_guess, xp)
+
+
+def _pad_to_matrix_size(
+    arr: NDArray[np.floating[Any]],
+    target_len: int,
+    xp: Any,
+) -> NDArray[np.floating[Any]]:
+    """Zero-pad ``arr`` (n_t, n_voxels) along axis 0 to ``target_len`` rows.
+
+    No-op if already at ``target_len`` (the Toeplitz case, where the AIF
+    matrix is ``n x n`` rather than the circulant ``2n x 2n``).
+    """
+    n_t = arr.shape[0]
+    if n_t == target_len:
+        return arr
+    padded = xp.zeros((target_len, arr.shape[1]), dtype=arr.dtype)
+    padded[:n_t] = arr
+    return padded
 
 
 __all__ = ["BoundDSCModel", "DSCConvolutionModel"]

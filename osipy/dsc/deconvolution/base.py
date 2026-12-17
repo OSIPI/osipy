@@ -51,9 +51,11 @@ def _extract_perfusion_params(
     residue_batch = xp.maximum(residue_batch, 0.0)
 
     cbf = xp.max(residue_batch, axis=0)
+    # A residue that is 0 everywhere gives CBF 0; the safe divisor keeps
+    # 0 / 0 out of the MTT of that voxel.
     mtt = xp.where(
         cbf > 0,
-        xp.sum(residue_batch, axis=0) * dt / cbf,
+        xp.sum(residue_batch, axis=0) * dt / xp.where(cbf > 0, cbf, 1.0),
         0.0,
     )
     delay = xp.argmax(residue_batch, axis=0).astype(residue_batch.dtype) * dt
@@ -83,10 +85,18 @@ def _reconstruct_r2(
     model: BoundDSCModel,
     xp: Any,
 ) -> NDArray[np.floating[Any]]:
-    """Compute R2 from reconstructed signal."""
-    R_nn = xp.maximum(R_batch, 0.0)
+    """Compute R2 from reconstructed signal.
+
+    ``R_batch`` holds the physical (length n_t) residue; for a circulant
+    model (matrix size 2*n_t) it is zero-padded before applying the
+    forward operator, and the reconstruction is truncated back to n_t.
+    """
+    from osipy.dsc.deconvolution.signal_model import _pad_to_matrix_size
+
+    n_t = observed.shape[0]
     U, S, Vh = model.svd
-    recon = U @ (S[:, xp.newaxis] * (Vh @ R_nn))
+    R_nn = _pad_to_matrix_size(xp.maximum(R_batch, 0.0), U.shape[0], xp)
+    recon = (U @ (S[:, xp.newaxis] * (Vh @ R_nn)))[:n_t]
     return _compute_r2(observed, recon, xp)
 
 
@@ -125,7 +135,10 @@ class BaseDeconvolver(BaseFitter):
 
     A deconvolver is a fitter for ``BoundDSCModel``. That model holds the
     SVD of the AIF convolution matrix. A subclass regularizes the inversion
-    in ``solve_residue()``. The base class derives CBF (OSIPI: Q.PH1.003),
+    in ``solve_residue()``. For a circulant matrix (``2n`` x ``2n``), the
+    base class zero-pads each curve to ``2n`` points before
+    ``solve_residue()`` and keeps the first ``n`` points of the residue
+    function. The base class derives CBF (OSIPI: Q.PH1.003),
     MTT (OSIPI: Q.PH1.006) and arterial delay Ta (OSIPI: Q.PH1.007) from the
     residue function. Thus a subclass implements only ``solve_residue()``
     and the ``name`` and ``reference`` properties.
@@ -164,13 +177,17 @@ class BaseDeconvolver(BaseFitter):
         model : BoundDSCModel
             Bound DSC model with pre-computed SVD.
         observed_batch : NDArray
-            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
+            Observed concentration curves, zero-padded to the size of the
+            convolution matrix: shape ``(m, n_voxels)``, where ``m`` is
+            ``n_timepoints`` for a Toeplitz matrix and ``2 * n_timepoints``
+            for a circulant matrix.
 
         Returns
         -------
         residue : NDArray
-            Residue functions scaled by CBF, shape
-            ``(n_timepoints, n_voxels)``. Values below 0 are not removed.
+            Residue functions scaled by CBF, shape ``(m, n_voxels)``. The
+            caller keeps the first ``n_timepoints`` points. Values below 0
+            are not removed.
         threshold_used : float | None
             SVD truncation threshold (the mean of the voxels for a per-voxel
             threshold), or None if the method does not truncate.
@@ -209,7 +226,7 @@ class BaseDeconvolver(BaseFitter):
         _n_t, n_voxels = observed_batch.shape
         bound = cast("BoundDSCModel", model)
 
-        R_batch, _ = self.solve_residue(bound, observed_batch)
+        R_batch = self._solve_padded(bound, observed_batch)[0]
 
         cbf, mtt, delay = _extract_perfusion_params(R_batch, bound.dt, xp)
         params = xp.stack([cbf, mtt, delay])
@@ -288,13 +305,15 @@ class BaseDeconvolver(BaseFitter):
         flat_mask = mask.ravel()
         masked_conc = flat_conc[flat_mask]  # (n_masked, n_timepoints)
 
-        raw_residue, threshold_used = self.solve_residue(model, masked_conc.T)
+        raw_residue, threshold_used = self._solve_padded(model, masked_conc.T)
         masked_residue = xp.maximum(raw_residue.T, 0.0)
 
         masked_cbf = xp.max(masked_residue, axis=1)
         masked_mtt = xp.where(
             masked_cbf > 0,
-            xp.sum(masked_residue, axis=1) * dt / masked_cbf,
+            xp.sum(masked_residue, axis=1)
+            * dt
+            / xp.where(masked_cbf > 0, masked_cbf, 1.0),
             0.0,
         )
         masked_delay = (
@@ -318,6 +337,26 @@ class BaseDeconvolver(BaseFitter):
             delay=delay.reshape(spatial_shape),
             threshold_used=threshold_used,
         )
+
+    def _solve_padded(
+        self,
+        model: BoundDSCModel,
+        observed_batch: NDArray[np.floating[Any]],
+    ) -> tuple[NDArray[np.floating[Any]], float | None]:
+        """Run ``solve_residue()`` on curves zero-padded to the matrix size.
+
+        ``observed_batch`` has shape ``(n_timepoints, n_voxels)``. The
+        residue keeps the first ``n_timepoints`` points; the wraparound tail
+        of the circulant solution is not the residue function.
+        """
+        from osipy.dsc.deconvolution.signal_model import _pad_to_matrix_size
+
+        xp = get_array_module(observed_batch)
+        n_t = observed_batch.shape[0]
+        U, _S, _Vh = model.svd
+        padded = _pad_to_matrix_size(observed_batch, U.shape[0], xp)
+        residue, threshold_used = self.solve_residue(model, padded)
+        return residue[:n_t], threshold_used
 
 
 __all__ = ["BaseDeconvolver", "DeconvolutionResult"]
