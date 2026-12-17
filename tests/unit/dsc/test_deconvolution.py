@@ -251,11 +251,12 @@ class TestDeconvolve:
         result = DECONVOLUTION_METHODS.create(name).deconvolve(conc_2d, aif, time)
 
         assert isinstance(result, DeconvolutionResult)
-        assert result.residue_function.shape == conc_2d.shape
+        n = concentration.shape[-1]
+        length = n if name == "sSVD" else 2 * n
+        assert result.residue_function.shape == (1, 1, length)
         assert result.cbf.shape == (1, 1)
         assert result.mtt.shape == (1, 1)
         assert result.delay.shape == (1, 1)
-        assert np.all(result.residue_function >= 0)
 
     @pytest.mark.parametrize(
         "name",
@@ -530,6 +531,47 @@ class TestWu2003:
         maps = compute_perfusion_maps(curves, aif, time, deconvolution="sSVD")
         assert maps.mtt.values[1, 0, 0] < 0
         np.testing.assert_array_equal(maps.quality_mask[:, 0, 0], [True, False])
+
+    @pytest.mark.parametrize("shift", [-6, 0, 6])
+    def test_residue_function_is_the_unclipped_full_solution(self, shift: int) -> None:
+        """The returned residue holds the CBF peak and its negative values.
+
+        For a curve that arrives before the AIF (negative shift), the peak
+        is in the last half of the circulant solution.
+        """
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
+        rng = np.random.default_rng(3)
+        noisy = np.roll(conc, shift) + rng.normal(0, 0.02 * conc.max(), 80)
+        out = DECONVOLUTION_METHODS.create("cSVD").deconvolve(
+            noisy.reshape(1, 1, -1), aif, time
+        )
+        residue = out.residue_function[0, 0]
+        assert residue.shape == (160,)
+        assert residue.max() == pytest.approx(float(out.cbf[0, 0]), rel=1e-12)
+        assert residue.min() < 0
+
+    def test_negative_area_gives_negative_cbv_outside_the_quality_mask(
+        self,
+    ) -> None:
+        """CBV keeps its sign; the quality mask excludes CBV <= 0."""
+        conc, aif, time = generate_synthetic_dsc_data()
+        curves = np.stack([conc, -conc]).reshape(2, 1, 1, -1)
+        maps = compute_perfusion_maps(curves, aif, time, deconvolution="cSVD")
+        assert maps.cbv.values[1, 0, 0] < 0
+        assert not maps.quality_mask[1, 0, 0]
+
+    @pytest.mark.parametrize("name", ["sSVD", "cSVD"])
+    def test_r2_of_a_noise_free_curve_is_close_to_one(self, name: str) -> None:
+        """R2 compares the data with the forward model of the solution.
+
+        The forward model uses the unclipped solution and applies the
+        sampling interval one time, thus a noise-free curve fits closely.
+        """
+        conc, aif, time = generate_synthetic_dsc_data()
+        method = DECONVOLUTION_METHODS.create(name)
+        model = method.bind(aif, time)
+        _, r2, _ = method.fit_batch(model, conc[:, None])
+        assert float(r2[0]) > 0.99
 
     def test_osvd_stops_at_the_first_threshold_below_the_target(self) -> None:
         """Raise P_SVD until the index falls below the target (Wu 2003).

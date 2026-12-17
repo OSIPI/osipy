@@ -23,8 +23,8 @@ from osipy.common.checks import check_fraction, check_positive
 from osipy.common.config import MethodConfig
 from osipy.dsc.deconvolution.base import (
     BaseDeconvolver,
-    _compute_r2,
     _extract_perfusion_params,
+    _reconstruct_r2,
 )
 from osipy.dsc.deconvolution.registry import DECONVOLUTION_METHODS
 from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
@@ -165,13 +165,7 @@ class SSVDFitter(_TruncatedSVDFitter):
         cbf, mtt, delay = _extract_perfusion_params(R_batch, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
-        # R2: reconstruct and compare
-        R_nn = xp.maximum(R_batch, 0.0)
-        peak = xp.max(R_nn, axis=0, keepdims=True) + 1e-10
-        predicted = cbf[xp.newaxis, :] * R_nn / peak
-        U, S, Vh = bound.svd
-        A_recon = U @ (S[:, xp.newaxis] * (Vh @ (predicted * bound.dt)))
-        r2 = _compute_r2(observed_batch, A_recon, xp)
+        r2 = _reconstruct_r2(observed_batch, R_batch, bound, xp)
 
         converged = xp.ones(n_voxels, dtype=bool)
         return params, r2, converged

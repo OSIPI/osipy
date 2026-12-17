@@ -233,7 +233,9 @@ $$
 
 osipy keeps the negative values of $k(t)$ in the area. The noise in the tail of $k(t)$ is positive and negative, thus its area goes to 0, and MTT does not change with the length of the acquisition. For the matrix D, the area of the L-point solution is the ratio of the areas under the tissue curve and the AIF. Thus MTT is CBV / CBF, as in Wu 2003. For sSVD, the truncation changes the area, and the two values can be different.
 
-A negative area gives a negative MTT. This occurs when the tissue curve is below its baseline, for example in a noise voxel. osipy keeps the value, and `compute_perfusion_maps` removes the voxel from `quality_mask`. With `deconvolve=False`, osipy computes MTT from the CBV and CBF maps.
+A negative area gives a negative MTT. This occurs when the tissue curve is below its baseline, for example in a noise voxel. Such a curve also gives a negative CBV. osipy keeps the two values, and `compute_perfusion_maps` removes the voxel from `quality_mask`. With `deconvolve=False`, osipy computes MTT from the CBV and CBF maps.
+
+`DeconvolutionResult.residue_function` is the full solution, with its negative values. For sSVD it has n points. For the matrix D it has L = 2n points: point m is at time m · Δt for m < L/2, and at time −(L − m) · Δt for m ≥ L/2. Thus the maximum that gives CBF is always in the array. R2 compares the data with the forward model of this full solution.
 
 ## Delay and Dispersion
 

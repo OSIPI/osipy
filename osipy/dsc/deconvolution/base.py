@@ -104,14 +104,12 @@ def _reconstruct_r2(
 ) -> NDArray[np.floating[Any]]:
     """Compute R2 of the curve that the solution gives.
 
-    ``solution`` is the full solution, shape ``(L, n_voxels)``. Values
-    below 0 are set to 0 before the forward operator. The reconstruction
-    keeps the first ``n`` points.
+    ``solution`` is the full solution, shape ``(L, n_voxels)``, with its
+    values below 0. The reconstruction keeps the first ``n`` points.
     """
     n_t = observed.shape[0]
     U, S, Vh = model.svd
-    f_nn = xp.maximum(solution, 0.0)
-    recon = (U @ (S[:, xp.newaxis] * (Vh @ f_nn)))[:n_t]
+    recon = (U @ (S[:, xp.newaxis] * (Vh @ solution)))[:n_t]
     return _compute_r2(observed, recon, xp)
 
 
@@ -122,11 +120,13 @@ class DeconvolutionResult:
     Attributes
     ----------
     residue_function : NDArray
-        Estimated residue function R(t) scaled by CBF, shape
-        (..., n_timepoints): the first ``n_timepoints`` points of the
-        solution. Values below 0 are set to 0. For a circulant matrix and a
-        negative delay, the maximum of the solution is in its last
-        ``n_timepoints`` points, thus it is not in this array.
+        Estimated residue function R(t) scaled by CBF: the full solution of
+        the deconvolution, with its values below 0. The shape is
+        (..., L), with ``L = n_timepoints`` for a Toeplitz matrix (sSVD) and
+        ``L = 2 * n_timepoints`` for a circulant matrix. For a circulant
+        matrix, point ``m`` is at time ``m * dt`` for ``m < L/2`` and at
+        time ``-(L - m) * dt`` for ``m >= L/2`` (Wu 2003). Thus the maximum,
+        which gives CBF, is always in this array.
     cbf : NDArray
         Cerebral blood flow (OSIPI: Q.PH1.003), the maximum of the full
         solution (Wu 2003), shape (...). Units depend on input scaling.
@@ -164,8 +164,8 @@ class BaseDeconvolver(BaseFitter):
     ``solve_residue()``. The base class derives CBF (OSIPI: Q.PH1.003) and
     the arterial delay Ta (OSIPI: Q.PH1.007) from the full solution, and MTT
     (OSIPI: Q.PH1.006) as the area under the full solution divided by its
-    maximum. The returned residue function holds the
-    first ``n`` points of the solution. Thus a subclass implements only
+    maximum. The returned residue function is the full solution, with its
+    values below 0. Thus a subclass implements only
     ``solve_residue()``
     and the ``name`` and ``reference`` properties.
 
@@ -334,10 +334,10 @@ class BaseDeconvolver(BaseFitter):
         masked_cbf, masked_mtt, masked_delay = _extract_perfusion_params(
             solution, model, xp
         )
-        masked_residue = xp.maximum(solution[:n_timepoints].T, 0.0)
-
-        residue = xp.zeros_like(flat_conc)
-        residue[flat_mask] = masked_residue
+        residue = xp.zeros(
+            (flat_conc.shape[0], solution.shape[0]), dtype=concentration.dtype
+        )
+        residue[flat_mask] = solution.T
         n_flat = flat_conc.shape[0]
         cbf = xp.zeros(n_flat, dtype=concentration.dtype)
         cbf[flat_mask] = masked_cbf
@@ -347,7 +347,7 @@ class BaseDeconvolver(BaseFitter):
         delay[flat_mask] = masked_delay
 
         return DeconvolutionResult(
-            residue_function=residue.reshape(concentration.shape),
+            residue_function=residue.reshape((*spatial_shape, solution.shape[0])),
             cbf=cbf.reshape(spatial_shape),
             mtt=mtt.reshape(spatial_shape),
             delay=delay.reshape(spatial_shape),

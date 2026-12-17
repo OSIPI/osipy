@@ -139,7 +139,7 @@ In one Python session, the block is valid as soon as the class is registered.
 
 ### Rules for a deconvolution method
 
-- `solve_residue()` returns the residue function scaled by CBF. Do not remove the negative values. The base class removes them only from the returned residue function and from the R2 calculation.
+- `solve_residue()` returns the residue function scaled by CBF. Do not remove the negative values. The base class uses the full solution, with its negative values, for CBF, MTT, the delay, R2, and the returned residue function.
 - `fit_image()` and `deconvolve()` are the two entry points, and the two use `solve_residue()`. `compute_perfusion_maps()` and the pipeline use `fit_image()`. Override `fit_batch()` only if the method needs a different R2 calculation.
 - A deconvolver is not a fitter for a parametric model. The `FITTERS` registry (`lm`, `bayesian`) does not hold the deconvolution methods.
 
