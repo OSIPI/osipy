@@ -139,7 +139,7 @@ Where σᵢ < threshold × σ₁ are set to zero.
 
 ### sSVD (Standard SVD)
 
-sSVD is a direct SVD of the convolution matrix A. It is simple, but it is sensitive to bolus delay. If the tissue curve arrives before the AIF, sSVD overestimates CBF. The default threshold is 0.2, the optimum of Wu 2003 for TR 1 s and SNR 20.
+sSVD is a direct SVD of the convolution matrix A. It is simple, but it is sensitive to bolus delay. If the tissue curve arrives before the AIF, sSVD can overestimate CBF (Wu 2003 reports this at SNR 100). The default threshold is 0.2, the optimum of Wu 2003 for TR 1 s and SNR 20.
 
 ### cSVD (Circular SVD)
 
@@ -161,7 +161,7 @@ $$
 
 osipy tries 40 thresholds from 0.01 to 0.95, from low to high. For each voxel, it uses the first threshold that gives an OI below the target (`oscillation_index`). This is the rule of Wu 2003: the threshold increases until the OI falls below the target. If no threshold gives an OI below the target, osipy uses `default_threshold` (default 0.2). Wu 2003 does not give the grid of thresholds.
 
-The default target is 0.035, the optimum of Wu 2003 for TR 1 s and SNR 20. The optimum changes with TR and SNR:
+The default target is 0.035, the optimum of Wu 2003 for TR 1 s and SNR 20. The optimum changes with TR and SNR. Wu 2003 found these values with simulated curves of 200 s. Because the OI is divided by L, the optimum also changes with the length of the acquisition:
 
 | Acquisition | sSVD threshold | cSVD threshold | oSVD target OI |
 |-------------|----------------|----------------|----------------|
@@ -192,9 +192,9 @@ Once R(t) is estimated:
 |-----------|-------------|
 | CBF | Maximum of the deconvolved function × scaling factor |
 | CBV | Area under C(t) ÷ Area under AIF |
-| MTT | CBV ÷ CBF (central volume theorem) |
-| Arterial delay | Time of the maximum of the deconvolved function |
-| Tmax | Time to maximum of R(t) |
+| MTT | Area under the deconvolved function ÷ its maximum |
+| Arterial delay | Time of the maximum of the deconvolved function. Negative for the matrix D when the tissue curve arrives before the AIF |
+| Tmax | Time to maximum of R(t), equal to the arterial delay |
 | TTP | Time to minimum of S(t) |
 
 ### CBF Calculation
@@ -225,13 +225,21 @@ $$
 MTT = \frac{CBV}{CBF}
 $$
 
-osipy computes MTT in seconds with this equation, as Wu 2003 does. For MTT, CBV is the ratio of the areas under the tissue curve and the AIF, without $k_H$ and ρ, and CBF is the maximum of $k(t)$. With `deconvolve=False`, osipy computes MTT from the CBV and CBF maps.
+With deconvolution, osipy computes MTT in seconds as the area under $k(t)$ divided by its maximum:
+
+$$
+MTT = \frac{\int k(t) \, dt}{\max_t k(t)}
+$$
+
+osipy keeps the negative values of $k(t)$ in the area. The noise in the tail of $k(t)$ is positive and negative, thus its area goes to 0, and MTT does not change with the length of the acquisition. For the matrix D, the area of the L-point solution is the ratio of the areas under the tissue curve and the AIF. Thus MTT is CBV / CBF, as in Wu 2003. For sSVD, the truncation changes the area, and the two values can be different.
+
+A negative area gives a negative MTT. This occurs when the tissue curve is below its baseline, for example in a noise voxel. osipy keeps the value, and `compute_perfusion_maps` removes the voxel from `quality_mask`. With `deconvolve=False`, osipy computes MTT from the CBV and CBF maps.
 
 ## Delay and Dispersion
 
 ### Bolus Delay
 
-If a delayed artery feeds the tissue, the signal arrives later, and standard deconvolution interprets this as low CBF. If the tissue curve arrives before the AIF, sSVD overestimates CBF. Use cSVD or oSVD.
+If a delayed artery feeds the tissue, the signal arrives later, and standard deconvolution interprets this as low CBF. If the tissue curve arrives before the AIF, sSVD can overestimate CBF. Use cSVD or oSVD.
 
 The arterial delay is the time of the maximum of the solution. For the matrix D, a maximum at a point m ≥ L/2 gives the negative delay −(L − m) · Δt (Wu 2003). A negative delay shows that the tissue curve arrives before the AIF. The delay includes the time from the start of the bolus to the maximum of the regularized residue function. Thus the delay of a tissue curve with no shift is not exactly 0.
 

@@ -20,7 +20,7 @@ Parameters:
 | Cerebral Blood Flow | CBF | mL/100g/min | Blood flow rate |
 | Mean Transit Time | MTT | seconds | Average transit time |
 | Time to Peak | TTP | seconds | Time to signal minimum |
-| Tmax | Tmax | seconds | Time to residue function maximum |
+| Tmax | Tmax | seconds | Time to residue function maximum. Negative for cSVD, oSVD and Tikhonov when the tissue curve arrives before the AIF |
 
 For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvolution.md).
 
@@ -156,7 +156,7 @@ print(f"Median CBV {np.median(cbv[valid]):.2f} mL/100g, CBF {np.median(cbf[valid
 Median CBV 3.40 mL/100g, CBF 39.3 mL/100g/min, MTT 6.90 s
 ```
 
-The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV and a CBF above 0 and a finite MTT. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
+The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the mask voxels with a CBV, a CBF and an MTT above 0. It also holds the arterial voxels, which have large values. Thus the median describes the tissue, and the mean does not.
 
 ### Deconvolution Methods
 

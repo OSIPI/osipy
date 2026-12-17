@@ -17,10 +17,10 @@ A deconvolution method is a class that inherits `BaseDeconvolver` and is registe
 The built-in methods are `sSVD`, `cSVD`, `oSVD` and `tikhonov`.
 
 `BaseDeconvolver` inherits `BaseFitter`. A deconvolver works on a `BoundDSCModel`, which holds the SVD of the AIF convolution matrix.
-The base class derives CBF, MTT and the arterial delay Ta from the residue function. Thus a new method implements only the regularized inversion.
+The base class derives CBF and the arterial delay Ta from the solution of the inversion, and MTT as CBV / CBF. Thus a new method implements only the regularized inversion.
 
 1. Write a class that inherits `BaseDeconvolver`, and implement `solve_residue()`.
-   `solve_residue()` gets the bound model and the observed curves with the shape `(n_timepoints, n_voxels)`. It returns the residue functions with the same shape, and the truncation threshold (or `None`).
+   `solve_residue()` gets the bound model and the observed curves with the shape `(m, n_voxels)`. For a circulant matrix, m is `2 * n_timepoints`, and the base class adds the zeros. For a Toeplitz matrix, m is `n_timepoints`. It returns the solutions with the same shape, and the truncation threshold (or `None`).
 2. Get the SVD from `model.svd`.
 3. Set the class attribute `matrix_type` to `"toeplitz"` if the method needs the causal convolution matrix. The default is `"circulant"`.
 4. Set the class attribute `fitting_method_name`. `fit_image()` writes it to the field `fitting_method` of each `ParameterMap`. The default is `"unknown"`.
@@ -139,7 +139,7 @@ In one Python session, the block is valid as soon as the class is registered.
 
 ### Rules for a deconvolution method
 
-- `solve_residue()` returns the residue function scaled by CBF. Do not remove the negative values. The base class does this before it derives the parameters.
+- `solve_residue()` returns the residue function scaled by CBF. Do not remove the negative values. The base class removes them only from the returned residue function and from the R2 calculation.
 - `fit_image()` and `deconvolve()` are the two entry points, and the two use `solve_residue()`. `compute_perfusion_maps()` and the pipeline use `fit_image()`. Override `fit_batch()` only if the method needs a different R2 calculation.
 - A deconvolver is not a fitter for a parametric model. The `FITTERS` registry (`lm`, `bayesian`) does not hold the deconvolution methods.
 

@@ -446,22 +446,26 @@ class TestWu2003:
 
     @pytest.mark.parametrize("shift", SHIFTS)
     def test_osvd_cbf_does_not_depend_on_arrival_time(self, shift: int) -> None:
-        """oSVD CBF of a shifted curve is within the OSIPI CBF tolerance.
+        """A shift moves the oSVD threshold by one grid step at most.
 
         The oscillation index (Wu 2003, Eq. 6) is not circular, so a shift
-        can move the chosen threshold by one step of the search grid.
+        can move the chosen threshold by one step of the search grid. The
+        CBF then stays within the OSIPI CBF tolerance.
         """
         conc, aif, time = generate_synthetic_dsc_data(n_timepoints=80)
         method = DECONVOLUTION_METHODS.create("oSVD")
-        ref = float(method.deconvolve(conc.reshape(1, 1, -1), aif, time).cbf[0, 0])
-        out = float(
-            method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time).cbf[
-                0, 0
-            ]
-        )
+        ref = method.deconvolve(conc.reshape(1, 1, -1), aif, time)
+        out = method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time)
+        assert ref.threshold_used is not None
+        assert out.threshold_used is not None
+        grid_step = (0.95 - 0.01) / 39
+        assert abs(out.threshold_used - ref.threshold_used) <= grid_step + 1e-12
         tolerance = DEFAULT_TOLERANCES["CBF"]
-        error = abs(out - ref)
-        assert error <= tolerance["absolute"] or error / ref <= tolerance["relative"]
+        error = abs(float(out.cbf[0, 0]) - float(ref.cbf[0, 0]))
+        assert (
+            error <= tolerance["absolute"]
+            or error / float(ref.cbf[0, 0]) <= (tolerance["relative"])
+        )
 
     def test_ssvd_cbf_depends_on_arrival_time(self) -> None:
         """sSVD has no delay correction: an early curve gives another CBF."""
@@ -483,39 +487,81 @@ class TestWu2003:
         out = method.deconvolve(np.roll(conc, shift).reshape(1, 1, -1), aif, time)
         assert float(out.delay[0, 0] - ref.delay[0, 0]) == pytest.approx(shift * tr)
 
-    @pytest.mark.parametrize("name", ALL_METHODS)
-    def test_mtt_is_cbv_over_cbf(self, name: str) -> None:
-        """MTT = CBV / CBF, the central volume theorem (Wu 2003, Methods)."""
+    @pytest.mark.parametrize("name", ["sSVD", "cSVD"])
+    def test_mtt_does_not_grow_with_the_acquisition_length(self, name: str) -> None:
+        """MTT from the unclipped residue does not depend on the length.
+
+        With MTT from the area of the residue clipped at 0, a longer series
+        adds the positive part of the noise tail: the median MTT of this
+        data then grows by 16% from 60 to 160 time points. With the negative
+        values kept, the noise tail cancels. The limit 3% is a margin over
+        the change of 1% or less that the unclipped area gives.
+        """
+        rng = np.random.default_rng(170)
+        conc, aif, time = generate_synthetic_dsc_data(n_timepoints=160)
+        noisy = conc[None, :] + rng.normal(0, 0.02 * conc.max(), (16, 160))
+        method = DECONVOLUTION_METHODS.create(name)
+        mtt = [
+            float(
+                np.median(
+                    method.deconvolve(
+                        noisy[:, :n].reshape(4, 4, n), aif[:n], time[:n]
+                    ).mtt
+                )
+            )
+            for n in (60, 160)
+        ]
+        assert mtt[1] == pytest.approx(mtt[0], rel=0.03)
+
+    def test_negative_area_gives_negative_mtt_outside_the_quality_mask(
+        self,
+    ) -> None:
+        """A negative area under the residue gives a negative MTT.
+
+        The value is not clipped. ``compute_perfusion_maps`` excludes the
+        voxel from the quality mask.
+        """
         conc, aif, time = generate_synthetic_dsc_data()
-        out = DECONVOLUTION_METHODS.create(name).deconvolve(
-            conc.reshape(1, 1, -1), aif, time
-        )
-        dt = time[1] - time[0]
-        cbv = np.trapezoid(conc, dx=dt) / np.trapezoid(aif, dx=dt)
-        assert float(out.mtt[0, 0]) == pytest.approx(cbv / float(out.cbf[0, 0]))
+        curves = np.stack([conc, -conc]).reshape(2, 1, 1, -1)
+        out = DECONVOLUTION_METHODS.create("sSVD").deconvolve(curves, aif, time)
+        assert float(out.cbf[1, 0, 0]) > 0
+        assert float(out.mtt[1, 0, 0]) < 0
+
+        maps = compute_perfusion_maps(curves, aif, time, deconvolution="sSVD")
+        assert maps.mtt.values[1, 0, 0] < 0
+        np.testing.assert_array_equal(maps.quality_mask[:, 0, 0], [True, False])
 
     def test_osvd_stops_at_the_first_threshold_below_the_target(self) -> None:
         """Raise P_SVD until the index falls below the target (Wu 2003).
 
-        Each lower threshold in the grid gives an index above the target.
+        The selected threshold is the first one of the grid with an index
+        below the target. The threshold with the lowest index is a different
+        one for this curve, thus the test separates the two rules.
         """
         from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
         from osipy.dsc.deconvolution.svd_fitters import _truncated_solve
 
+        target = 0.035
         conc, aif, time = generate_synthetic_dsc_data()
-        method = OSVDFitter()
+        method = OSVDFitter(oscillation_index=target)
         out = method.deconvolve(conc.reshape(1, 1, -1), aif, time)
-        chosen = out.threshold_used
-        assert chosen is not None
 
         model = method.bind(aif, time)
-        n_rows = model.svd[0].shape[0]
-        padded = np.zeros((n_rows, 1))
+        padded = np.zeros((model.svd[0].shape[0], 1))
         padded[: len(conc), 0] = conc
         grid = np.linspace(0.01, 0.95, 40)
-        for threshold in grid[grid < chosen - 1e-12]:
-            f = _truncated_solve(model, padded, threshold, np)
-            assert _compute_oscillation_index_batch(f.T, np)[0] > 0.035
+        oi = np.array(
+            [
+                _compute_oscillation_index_batch(
+                    _truncated_solve(model, padded, threshold, np).T, np
+                )[0]
+                for threshold in grid
+            ]
+        )
+        first_below = grid[np.argmax(oi < target)]
+        assert oi.min() < target
+        assert grid[np.argmin(oi)] != first_below
+        assert out.threshold_used == pytest.approx(first_below)
 
     def test_all_zero_voxel_gives_zero_mtt(self) -> None:
         """A voxel with CBF 0 gets MTT 0, not NaN."""

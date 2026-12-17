@@ -46,7 +46,7 @@ class DSCConvolutionModel(BaseSignalModel):
         return {
             "CBF": (0.0, 1000.0),
             "MTT": (0.0, 60.0),
-            "delay": (0.0, 30.0),
+            "delay": (-30.0, 30.0),
         }
 
 
@@ -112,11 +112,6 @@ class BoundDSCModel(BaseBoundModel):
     def dt(self) -> float:
         """Return the time step in seconds."""
         return self._dt
-
-    @property
-    def aif(self) -> NDArray[np.floating[Any]]:
-        """Return the arterial input function, shape ``(n_timepoints,)``."""
-        return self._aif
 
     @property
     def n_timepoints(self) -> int:

@@ -162,7 +162,7 @@ class SSVDFitter(_TruncatedSVDFitter):
 
         R_batch, _ = self.solve_residue(bound, observed_batch)
 
-        cbf, mtt, delay = _extract_perfusion_params(R_batch, observed_batch, bound, xp)
+        cbf, mtt, delay = _extract_perfusion_params(R_batch, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
         # R2: reconstruct and compare

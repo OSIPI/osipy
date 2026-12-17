@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
 def _extract_perfusion_params(
     solution: NDArray[np.floating[Any]],
-    observed: NDArray[np.floating[Any]],
     model: BoundDSCModel,
     xp: Any,
 ) -> tuple[
@@ -48,16 +47,21 @@ def _extract_perfusion_params(
 
     ``solution`` is the full solution ``f`` of the deconvolution, shape
     ``(L, n_voxels)``, with ``L = n`` for a Toeplitz matrix and ``L = 2n``
-    for a circulant matrix. ``observed`` has shape ``(n, n_voxels)``.
+    for a circulant matrix. The values below 0 stay in ``f``.
 
     - CBF is the maximum of ``f`` (Wu 2003, after Eq. [6]).
     - The delay is ``m * dt`` for the position ``m`` of that maximum. For a
       circulant matrix, ``m >= L/2`` gives the negative delay
       ``-(L - m) * dt`` (Wu 2003, Methods).
-    - MTT is CBV / CBF (central volume theorem, Wu 2003, Methods), with CBV
-      the ratio of the integrals of the tissue curve and the AIF.
+    - MTT is the area under ``f`` divided by its maximum, in seconds. For a
+      circulant matrix, the area of ``f`` is the ratio of the areas of the
+      tissue curve and the AIF, thus MTT is CBV / CBF (central volume
+      theorem, Wu 2003, Methods).
 
     Each result has shape ``(n_voxels,)``. A voxel with CBF <= 0 gets MTT 0.
+    MTT is negative where the area under ``f`` is negative. The caller
+    flags such a voxel (``compute_perfusion_maps`` excludes it from the
+    quality mask).
     """
     L = solution.shape[0]
     n = model.n_timepoints
@@ -69,10 +73,9 @@ def _extract_perfusion_params(
         m = xp.where(m < L // 2, m, m - L)
     delay = m.astype(solution.dtype) * dt
 
-    aif_integral = xp.trapezoid(model.aif, dx=dt)
-    cbv = xp.trapezoid(observed, dx=dt, axis=0) / aif_integral
     # The safe divisor keeps 0 / 0 out of a voxel with CBF 0.
-    mtt = xp.where(cbf > 0, cbv / xp.where(cbf > 0, cbf, 1.0), 0.0)
+    area = xp.sum(solution, axis=0) * dt
+    mtt = xp.where(cbf > 0, area / xp.where(cbf > 0, cbf, 1.0), 0.0)
     return cbf, mtt, delay
 
 
@@ -119,16 +122,25 @@ class DeconvolutionResult:
     Attributes
     ----------
     residue_function : NDArray
-        Estimated residue function R(t), shape (..., n_timepoints). Values
-        below 0 are set to 0.
+        Estimated residue function R(t) scaled by CBF, shape
+        (..., n_timepoints): the first ``n_timepoints`` points of the
+        solution. Values below 0 are set to 0. For a circulant matrix and a
+        negative delay, the maximum of the solution is in its last
+        ``n_timepoints`` points, thus it is not in this array.
     cbf : NDArray
-        Cerebral blood flow (OSIPI: Q.PH1.003), max of scaled R(t),
-        shape (...). Units depend on input scaling.
+        Cerebral blood flow (OSIPI: Q.PH1.003), the maximum of the full
+        solution (Wu 2003), shape (...). Units depend on input scaling.
     mtt : NDArray
-        Mean transit time (OSIPI: Q.PH1.006), area/max of R(t),
-        shape (...). Units are same as time input.
+        Mean transit time (OSIPI: Q.PH1.006), the area under the full
+        solution divided by its maximum, shape (...). The values of the
+        solution below 0 are part of the area. Units are the units of the
+        time input. A voxel with CBF <= 0 has MTT 0. MTT is negative where
+        the area is negative: such a voxel is not valid, and the caller
+        must exclude it.
     delay : NDArray
-        Arterial delay Ta (OSIPI: Q.PH1.007) relative to AIF, shape (...).
+        Arterial delay Ta (OSIPI: Q.PH1.007), the time of the maximum of the
+        solution, shape (...). For a circulant matrix it is negative when
+        the tissue curve arrives before the AIF (Wu 2003).
     threshold_used : float | None
         SVD truncation threshold that the method used, as a fraction of the
         largest singular value. For a method that selects a threshold for
@@ -149,10 +161,12 @@ class BaseDeconvolver(BaseFitter):
     SVD of the AIF convolution matrix. A subclass regularizes the inversion
     in ``solve_residue()``. For a circulant matrix (``2n`` x ``2n``), the
     base class zero-pads each curve to ``2n`` points before
-    ``solve_residue()`` and keeps the first ``n`` points of the residue
-    function. The base class derives CBF (OSIPI: Q.PH1.003),
-    MTT (OSIPI: Q.PH1.006) and arterial delay Ta (OSIPI: Q.PH1.007) from the
-    residue function. Thus a subclass implements only ``solve_residue()``
+    ``solve_residue()``. The base class derives CBF (OSIPI: Q.PH1.003) and
+    the arterial delay Ta (OSIPI: Q.PH1.007) from the full solution, and MTT
+    (OSIPI: Q.PH1.006) as the area under the full solution divided by its
+    maximum. The returned residue function holds the
+    first ``n`` points of the solution. Thus a subclass implements only
+    ``solve_residue()``
     and the ``name`` and ``reference`` properties.
 
     There are two ways to use a deconvolver:
@@ -240,7 +254,7 @@ class BaseDeconvolver(BaseFitter):
 
         solution = self._solve_padded(bound, observed_batch)[0]
 
-        cbf, mtt, delay = _extract_perfusion_params(solution, observed_batch, bound, xp)
+        cbf, mtt, delay = _extract_perfusion_params(solution, bound, xp)
         params = xp.stack([cbf, mtt, delay])
 
         r2 = _reconstruct_r2(observed_batch, solution, bound, xp)
@@ -318,7 +332,7 @@ class BaseDeconvolver(BaseFitter):
 
         solution, threshold_used = self._solve_padded(model, masked_conc.T)
         masked_cbf, masked_mtt, masked_delay = _extract_perfusion_params(
-            solution, masked_conc.T, model, xp
+            solution, model, xp
         )
         masked_residue = xp.maximum(solution[:n_timepoints].T, 0.0)
 
