@@ -40,7 +40,6 @@ from osipy.dsc.deconvolution import (
     DeconvolutionResult,
     OSVDConfig,
     SSVDConfig,
-    TikhonovConfig,
 )
 
 # Leakage correction
@@ -86,7 +85,6 @@ __all__ = [
     "OSVDConfig",
     "RobustMeanNormalizerConfig",
     "SSVDConfig",
-    "TikhonovConfig",
     "compute_cbv",
     "compute_mtt",
     "compute_perfusion_maps",

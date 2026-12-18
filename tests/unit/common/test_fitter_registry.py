@@ -93,10 +93,6 @@ class TestFitterRegistry:
             DECONVOLUTION_METHODS.component_class("sSVD")(threshold=0.1).threshold
             == 0.1
         )
-        assert (
-            DECONVOLUTION_METHODS.component_class("tikhonov")(lambda_=0.5).lambda_
-            == 0.5
-        )
         assert list(DECONVOLUTION_METHODS.config_class("oSVD").model_fields) == [
             "method",
             "oscillation_index",

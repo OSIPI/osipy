@@ -475,7 +475,7 @@ class TestDSCPipelineYAML:
         cfg = DSCPipelineYAML(leakage="none", deconvolution="tikhonov")
         assert cfg.leakage.method == "none"
         assert cfg.deconvolution.method == "tikhonov"
-        assert cfg.deconvolution.lambda_ == 0.1
+        assert list(type(cfg.deconvolution).model_fields) == ["method"]
 
     def test_leakage_options_surface_and_validate(self) -> None:
         cfg = DSCPipelineYAML(leakage={"method": "bsw", "fitting_range": [10, 50]})

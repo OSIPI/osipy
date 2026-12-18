@@ -35,7 +35,6 @@ from osipy.dsc.deconvolution.svd_fitters import (
     OSVDFitter,
     SSVDConfig,
     SSVDFitter,
-    TikhonovConfig,
     TikhonovFitter,
 )
 
@@ -51,6 +50,5 @@ __all__ = [
     "OSVDFitter",
     "SSVDConfig",
     "SSVDFitter",
-    "TikhonovConfig",
     "TikhonovFitter",
 ]

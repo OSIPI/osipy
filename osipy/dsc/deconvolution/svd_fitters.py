@@ -10,6 +10,8 @@ References
 ----------
 .. [1] Ostergaard L et al. MRM 1996;36(5):715-725.
 .. [2] Wu O et al. MRM 2003;50(1):164-174.
+.. [3] Calamante F, Gadian DG, Connelly A. MRM 2003;50(6):1237-1247.
+.. [4] Hansen PC, O'Leary DP. SIAM J Sci Comput 1993;14(6):1487-1503.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from osipy.dsc.deconvolution.base import (
     _extract_perfusion_params,
     _reconstruct_r2,
 )
+from osipy.dsc.deconvolution.lcurve import solve_tikhonov_lcurve
 from osipy.dsc.deconvolution.registry import DECONVOLUTION_METHODS
 from osipy.dsc.deconvolution.svd import _compute_oscillation_index_batch
 
@@ -82,21 +85,6 @@ class OSVDConfig(MethodConfig):
     )
     default_threshold: _Fraction = Field(
         default=0.2, description="fallback truncation threshold"
-    )
-
-
-class TikhonovConfig(MethodConfig):
-    """Tikhonov-regularized deconvolution (one lambda for the image)."""
-
-    method: Literal["tikhonov"] = "tikhonov"
-    lambda_: float = Field(
-        default=0.1,
-        gt=0.0,
-        allow_inf_nan=False,
-        description=(
-            "regularization parameter, in the units of the singular values "
-            "of the AIF matrix"
-        ),
     )
 
 
@@ -332,23 +320,16 @@ class OSVDFitter(BaseDeconvolver):
         return R_batch, float(to_numpy(xp.mean(best_threshold)))
 
 
-@DECONVOLUTION_METHODS.register("tikhonov", config=TikhonovConfig)
+@DECONVOLUTION_METHODS.register("tikhonov")
 class TikhonovFitter(BaseDeconvolver):
-    """Tikhonov regularization for DSC deconvolution.
+    """Tikhonov-regularized SVD deconvolution, lambda chosen by the L-curve.
 
-    Uses Tikhonov filtering: filter_i = S_i / (S_i^2 + lambda^2), with one
-    fixed lambda for all voxels. Uses a block-circulant convolution matrix.
-
-    Parameters
-    ----------
-    lambda_ : float
-        Regularization parameter, above 0, in the units of the singular
-        values of the AIF convolution matrix.
-
-    Raises
-    ------
-    DataValidationError
-        If ``lambda_`` is not above 0.
+    Applies the filter ``S_i / (S_i**2 + lambda**2)`` to the singular values
+    of the Toeplitz (causal) convolution matrix (``matrix_type`` is
+    ``"toeplitz"``). Lambda is chosen for each voxel at the corner of the
+    L-curve (:mod:`osipy.dsc.deconvolution.lcurve`), so the method has no
+    options: a fixed lambda would depend on the units of the AIF and on the
+    time step.
 
     References
     ----------
@@ -356,19 +337,18 @@ class TikhonovFitter(BaseDeconvolver):
        bolus-tracking MRI: improved characterization of the tissue
        residue function using Tikhonov regularization. MRM
        2003;50(6):1237-1247.
+    .. [2] Hansen PC, O'Leary DP. The use of the L-curve in the
+       regularization of discrete ill-posed problems. SIAM J Sci Comput
+       1993;14(6):1487-1503.
     """
 
     fitting_method_name = "tikhonov"
-    name = "Tikhonov regularization"
+    matrix_type: ClassVar[Literal["circulant", "toeplitz"]] = "toeplitz"
+    name = "Tikhonov regularization (L-curve)"
     reference = (
-        "Calamante F, Gadian DG, Connelly A. Quantification of "
-        "bolus-tracking MRI: improved characterization of the tissue "
-        "residue function using Tikhonov regularization. MRM "
-        "2003;50(6):1237-1247."
+        "Calamante F, Gadian DG, Connelly A. MRM 2003;50(6):1237-1247; "
+        "Hansen PC, O'Leary DP. SIAM J Sci Comput 1993;14(6):1487-1503."
     )
-
-    def __init__(self, lambda_: float = 0.1) -> None:
-        self.lambda_ = check_positive("lambda_", lambda_)
 
     def solve_residue(
         self,
@@ -377,31 +357,22 @@ class TikhonovFitter(BaseDeconvolver):
     ) -> tuple[NDArray[np.floating[Any]], float | None]:
         """Recover the residue functions via Tikhonov-filtered SVD.
 
-        Applies the filter S_i / (S_i^2 + lambda^2) to the singular values.
-
         Parameters
         ----------
         model : BoundDSCModel
-            Bound DSC model with pre-computed SVD.
+            Bound DSC model with pre-computed SVD (Toeplitz matrix).
         observed_batch : NDArray
-            Observed concentration curves, zero-padded to the matrix size,
-            shape ``(m, n_voxels)``.
+            Observed concentration curves, shape ``(n_timepoints, n_voxels)``.
 
         Returns
         -------
         residue : NDArray
-            Full solutions, shape ``(m, n_voxels)``.
+            Full solutions, shape ``(n_timepoints, n_voxels)``.
         threshold_used : None
             The method does not truncate the singular values.
         """
-        xp = get_array_module(observed_batch)
         U, S, Vh = model.svd
-        filter_factors = S / (S**2 + self.lambda_**2)
-
-        UtC = U.T @ observed_batch
-        residue: NDArray[np.floating[Any]] = Vh.T @ (
-            filter_factors[:, xp.newaxis] * UtC
-        )
+        residue, _ = solve_tikhonov_lcurve(U, S, Vh, observed_batch)
         return residue, None
 
 
@@ -428,6 +399,5 @@ __all__ = [
     "OSVDFitter",
     "SSVDConfig",
     "SSVDFitter",
-    "TikhonovConfig",
     "TikhonovFitter",
 ]

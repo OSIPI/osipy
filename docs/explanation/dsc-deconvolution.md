@@ -174,13 +174,15 @@ The OI sum is not circular. Thus a shift of the tissue curve can change the thre
 
 ### Tikhonov
 
-Replaces the truncation with a filter on the singular values of the block-circulant matrix D:
+Replaces the truncation with a filter on the singular values of the Toeplitz (causal) matrix, as sSVD uses:
 
 $$
 \frac{1}{\sigma_i} \rightarrow \frac{\sigma_i}{\sigma_i^2 + \lambda^2}
 $$
 
-The regularization parameter `lambda_` (default 0.1) is the same for all voxels.
+Thus it is the solution of $\min_r \|A r - c\|^2 + \lambda^2 \|r\|^2$ (Calamante et al. 2003). Singular values well above $\lambda$ are kept, and those well below are removed, without a hard cut-off.
+
+The method chooses $\lambda$ for each voxel from the L-curve (Hansen and O'Leary 1993), the curve of $\log \|A r - c\|^2$ against $\log \|r\|^2$ as $\lambda$ changes. The corner of this curve, its point of maximum curvature, balances the residual against the size of the solution. The method searches 400 values of $\lambda$ from $10^{-9}$ to $10$ times the largest singular value, and takes the first corner from the large-$\lambda$ end: at high noise the curve can have a second, sharper bend at small $\lambda$ that gives an unstable solution. A voxel without a corner gets the largest $\lambda$. Because $\lambda$ is chosen from the data, the method has no options.
 
 ## Extracting Perfusion Parameters
 
@@ -328,6 +330,10 @@ DSC provides rCBV, which correlates with tumor grade, and leakage, which indicat
 2. Wu O et al. "Tracer arrival timing-insensitive technique for estimating flow in MR perfusion-weighted imaging using singular value decomposition with a block-circulant deconvolution matrix." *Magn Reson Med* 2003;50(1):164-174. doi:10.1002/mrm.10522
 
 3. Boxerman JL, Schmainda KM, Weisskoff RM. "Relative cerebral blood volume maps corrected for contrast agent extravasation significantly correlate with glioma tumor grade, whereas uncorrected maps do not." *AJNR Am J Neuroradiol* 2006;27(4):859-867.
+
+4. Calamante F, Gadian DG, Connelly A. "Quantification of bolus-tracking MRI: improved characterization of the tissue residue function using Tikhonov regularization." *Magn Reson Med* 2003;50(6):1237-1247.
+
+5. Hansen PC, O'Leary DP. "The use of the L-curve in the regularization of discrete ill-posed problems." *SIAM J Sci Comput* 1993;14(6):1487-1503.
 
 ## See Also
 

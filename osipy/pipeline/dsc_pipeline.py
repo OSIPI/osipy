@@ -78,8 +78,8 @@ class DSCPipelineConfig:
     deconvolution : str | MethodConfig
         Deconvolution method from the ``DECONVOLUTION_METHODS`` registry
         (``sSVD``/``cSVD``/``oSVD``/``tikhonov``), with its options
-        (``threshold``, or ``oscillation_index`` and ``default_threshold``,
-        or ``lambda_``).
+        (``threshold``, or ``oscillation_index`` and ``default_threshold``;
+        ``tikhonov`` has none, it chooses lambda by the L-curve).
     hematocrit_ratio : float
         Large-to-small-vessel hematocrit ratio for CBV correction.
 

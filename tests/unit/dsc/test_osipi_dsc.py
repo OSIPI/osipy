@@ -1,7 +1,8 @@
 """OSIPI CodeCollection compliance tests for DSC deconvolution.
 
 Tests CBV and CBF recovery against OSIPI ground truth DRO data using
-sSVD, cSVD, and oSVD deconvolution methods with OSIPI-defined tolerances.
+sSVD, cSVD, oSVD and Tikhonov deconvolution methods with OSIPI-defined
+tolerances.
 
 References
 ----------
@@ -38,6 +39,7 @@ class TestOSIPIDSCReferenceData:
             ("sSVD", {"threshold": 0.04}),
             ("cSVD", {"threshold": 0.05}),
             ("oSVD", {"oscillation_index": 0.065}),
+            ("tikhonov", {}),
         ],
     )
     def test_osipi_dsc_parameter_recovery(self, method, options):
@@ -54,7 +56,7 @@ class TestOSIPIDSCReferenceData:
         (``DSC_parameters.py``) and Wu et al. 2003. The data are noise-free
         with TR 1.243 s. The options are the optimal values that Wu et al.
         2003 (Results) give for TR 1 s and SNR 100, the nearest published
-        conditions.
+        conditions. Tikhonov has no options: it chooses lambda by the L-curve.
         """
         if self.cases is None:
             pytest.skip("OSIPI DSC DRO CSV data not found")

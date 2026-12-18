@@ -20,7 +20,7 @@ Parameters:
 | Cerebral Blood Flow | CBF | mL/100g/min | Blood flow rate |
 | Mean Transit Time | MTT | seconds | Average transit time |
 | Time to Peak | TTP | seconds | Time to signal minimum |
-| Tmax | Tmax | seconds | Time to residue function maximum. Negative for cSVD, oSVD and Tikhonov when the tissue curve arrives before the AIF |
+| Tmax | Tmax | seconds | Time to residue function maximum. Negative for cSVD and oSVD when the tissue curve arrives before the AIF |
 
 For theory, see [Understanding DSC Deconvolution](../explanation/dsc-deconvolution.md).
 
@@ -165,7 +165,7 @@ The true CBV of the example tissue is near 3.4 mL/100g. `quality_mask` holds the
 | sSVD | Standard SVD | Simple | Noise sensitive |
 | cSVD | Circular SVD | Delay-insensitive | May underestimate |
 | oSVD | Oscillation-index SVD | Robust, accurate | More complex |
-| tikhonov | Tikhonov-filtered SVD | No hard truncation of the singular values | One fixed `lambda_` for all voxels |
+| tikhonov | Tikhonov-filtered SVD, lambda for each voxel from the L-curve | No hard truncation, no options to tune | Delay sensitive, as sSVD |
 
 Each method has options, and its config holds them. To set an option, give the config in place of the name:
 

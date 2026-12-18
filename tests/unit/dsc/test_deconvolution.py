@@ -25,7 +25,6 @@ from osipy.dsc.deconvolution import (
     OSVDFitter,
     SSVDConfig,
     SSVDFitter,
-    TikhonovConfig,
     TikhonovFitter,
 )
 
@@ -118,8 +117,9 @@ class TestDeconvolverRegistry:
     def test_matrix_type_is_declared_on_the_class(self) -> None:
         """The convolution matrix comes from the class, not from its name."""
         _, aif, time = generate_synthetic_dsc_data()
-        assert SSVDFitter.matrix_type == "toeplitz"
-        for name in ("cSVD", "oSVD", "tikhonov"):
+        for name in ("sSVD", "tikhonov"):
+            assert DECONVOLUTION_METHODS.component_class(name).matrix_type == "toeplitz"
+        for name in ("cSVD", "oSVD"):
             assert (
                 DECONVOLUTION_METHODS.component_class(name).matrix_type == "circulant"
             )
@@ -172,7 +172,6 @@ class TestDeconvolverConfigs:
                 OSVDFitter,
                 {"oscillation_index": 0.1, "default_threshold": 0.05},
             ),
-            (TikhonovConfig(lambda_=0.5), TikhonovFitter, {"lambda_": 0.5}),
         ],
     )
     def test_build_applies_the_options(
@@ -187,7 +186,9 @@ class TestDeconvolverConfigs:
         assert DECONVOLUTION_METHODS.config_class("sSVD") is SSVDConfig
         assert DECONVOLUTION_METHODS.config_class("cSVD") is CSVDConfig
         assert DECONVOLUTION_METHODS.config_class("oSVD") is OSVDConfig
-        assert DECONVOLUTION_METHODS.config_class("tikhonov") is TikhonovConfig
+        assert list(DECONVOLUTION_METHODS.config_class("tikhonov").model_fields) == [
+            "method"
+        ]
         assert list(OSVDConfig.model_fields) == [
             "method",
             "oscillation_index",
@@ -202,9 +203,7 @@ class TestDeconvolverConfigs:
             (CSVDConfig, {"threshold": -0.1}),
             (OSVDConfig, {"oscillation_index": 0.0}),
             (OSVDConfig, {"default_threshold": 1.5}),
-            (TikhonovConfig, {"lambda_": 0.0}),
-            (TikhonovConfig, {"lambda_": float("inf")}),
-            (TikhonovConfig, {"lambda_": float("nan")}),
+            (DECONVOLUTION_METHODS.config_class("tikhonov"), {"lambda_": 0.1}),
             (OSVDConfig, {"oscillation_index": float("inf")}),
             (OSVDConfig, {"oscillation_index": float("nan")}),
             (OSVDConfig, {"default_threshold": float("nan")}),
@@ -226,11 +225,8 @@ class TestDeconvolverConfigs:
             ("cSVD", {"threshold": 1.0}),
             ("oSVD", {"oscillation_index": -1.0}),
             ("oSVD", {"default_threshold": float("nan")}),
-            ("tikhonov", {"lambda_": 0.0}),
-            ("tikhonov", {"lambda_": float("inf")}),
             ("oSVD", {"oscillation_index": float("inf")}),
             ("sSVD", {"threshold": float("nan")}),
-            ("tikhonov", {"lambda_": "0.1"}),
         ],
     )
     def test_constructor_rejects_bad_values(
@@ -252,32 +248,13 @@ class TestDeconvolve:
 
         assert isinstance(result, DeconvolutionResult)
         n = concentration.shape[-1]
-        length = n if name == "sSVD" else 2 * n
+        length = n if name in ("sSVD", "tikhonov") else 2 * n
         assert result.residue_function.shape == (1, 1, length)
         assert result.cbf.shape == (1, 1)
         assert result.mtt.shape == (1, 1)
         assert result.delay.shape == (1, 1)
 
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "cSVD",
-            "oSVD",
-            "sSVD",
-            pytest.param(
-                "tikhonov",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "The fixed lambda_ 0.1 has no published source; on the "
-                        "2N circulant matrix it under-regularizes and CBF is "
-                        "86.5 for a true 60. A published choice of lambda "
-                        "(L-curve, #178) is needed."
-                    ),
-                    strict=True,
-                ),
-            ),
-        ],
-    )
+    @pytest.mark.parametrize("name", ALL_METHODS)
     def test_cbf_recovery(self, name: str) -> None:
         """The peak of the residue function recovers the true CBF.
 

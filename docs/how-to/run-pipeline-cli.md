@@ -154,7 +154,7 @@ The [YAML Configuration Reference](../reference/cli-config.md) lists each key.
       mask: brain_mask.nii.gz
     ```
 
-    `oSVD` has `oscillation_index` and `default_threshold`. `sSVD` and `cSVD` have one `threshold`, for example `deconvolution: {method: sSVD, threshold: 0.2}`. `tikhonov` has `lambda_`.
+    `oSVD` has `oscillation_index` and `default_threshold`. `sSVD` and `cSVD` have one `threshold`, for example `deconvolution: {method: sSVD, threshold: 0.2}`. `tikhonov` has none: it chooses lambda for each voxel by the L-curve.
     To run without leakage correction, use `leakage: {method: none}`.
 
 === "ASL"
