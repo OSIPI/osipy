@@ -556,12 +556,10 @@ class WeightedLeastSquaresFitter(BaseFitter):
                 f"got {weights.shape}"
             )
             raise DataValidationError(msg)
-        if xp.any(weights < 0):
-            msg = "Weights must be non-negative"
-            raise DataValidationError(msg)
 
         weights = xp.broadcast_to(weights, predicted.shape)
         weights = xp.where(xp.all(xp.isfinite(weights), axis=0), weights, 0.0)
+        weights = xp.where(xp.all(weights >= 0, axis=0), weights, 0.0)
         largest = xp.max(weights, axis=0)
         return weights / xp.where(largest > 0, largest, 1.0)
 

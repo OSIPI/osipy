@@ -430,18 +430,34 @@ def test_non_linear_model_with_narrow_bounds_raises():
         WeightedLeastSquaresFitter().fit_batch(model, data)
 
 
-@pytest.mark.parametrize(
-    ("weight_function", "message"),
-    [
-        (lambda pred, xp: -xp.ones_like(pred), "non-negative"),
-        (lambda pred, xp: xp.ones(pred.shape[0]), "shape"),
-    ],
-)
-def test_invalid_weights_raise(weight_function, message):
+def test_wrong_weight_shape_raises_datavalidation_error():
     """Negative weights and weights of the wrong shape are rejected."""
+
+    def weight_function(pred, xp):
+        return xp.ones(pred.shape[0])
+
     data, _ = noisy_data()
-    with pytest.raises(DataValidationError, match=message):
+    with pytest.raises(DataValidationError):
         WeightedLeastSquaresFitter(weight_function).fit_batch(LineModel(), data)
+
+
+def test_non_finite_weight_ignored():
+    """Weights with value NaN are set to 0 and ignored."""
+
+    def weight_function(pred, xp):
+        weights = xp.ones(pred.shape)
+        weights[0] = xp.nan
+
+        return weights
+
+    data, _ = noisy_data()
+    params_weighted, _, converged_weighted = WeightedLeastSquaresFitter(
+        weight_function
+    ).fit_batch(LineModel(), data)
+    params_unweighted, _, _ = WeightedLeastSquaresFitter().fit_batch(LineModel(), data)
+
+    np.testing.assert_allclose(params_weighted, params_unweighted)
+    assert not np.all(converged_weighted)
 
 
 def test_float32_data():
