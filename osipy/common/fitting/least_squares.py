@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Literal, override
 
@@ -443,6 +444,9 @@ class WeightedLeastSquaresFitter(BaseFitter):
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         """Extract the design matrix and offset of a linear model.
 
+        The model is only evaluated within ``model.get_bounds()``, except that
+        a parameter with equal bounds has to be moved off its only value.
+
         Parameters
         ----------
         model : FittableModel
@@ -466,39 +470,45 @@ class WeightedLeastSquaresFitter(BaseFitter):
         FittingError
             If the model is not linear in its parameters.
         """
-        n_params = len(model.parameters)
-        zeros = xp.zeros((n_params, n_voxels), dtype=dtype)
-        offset = model.predict_array_batch(zeros, xp)
+        points = _linear_evaluation_points(model.parameters, model.get_bounds())
+        # Column vectors, one row per parameter
+        base, stepped, probe = (
+            xp.asarray(point, dtype=dtype)[:, None] for point in points
+        )
+        base_batch = xp.repeat(base, n_voxels, axis=1)
+        base_prediction = model.predict_array_batch(base_batch, xp)
 
         # For a linear model the Jacobian is the design matrix
-        design = model.compute_jacobian_batch(zeros, offset, xp)
+        design = model.compute_jacobian_batch(base_batch, base_prediction, xp)
         if design is None:
-            # Unit steps are exact for a linear model
+            # Finite differences are exact for a linear model
             columns = []
-            for p in range(n_params):
-                unit = zeros.copy()
-                unit[p, :] = 1.0
-                columns.append(model.predict_array_batch(unit, xp) - offset)
+            for p in range(len(model.parameters)):
+                moved = base_batch.copy()
+                moved[p, :] = stepped[p]
+                change = model.predict_array_batch(moved, xp) - base_prediction
+                columns.append(change / (stepped[p] - base[p]))
             design = xp.stack(columns)
+
+        # Extrapolate the prediction to all parameters zero
+        offset = base_prediction - xp.einsum("ptn,pn->tn", design, base_batch)
 
         # Models may promote to float64; keep the precision of the data
         offset = offset.astype(dtype)
         design = design.astype(dtype)
 
         # Check linearity at a point away from those used above
-        probe = xp.zeros_like(zeros)
-        for p in range(n_params):
-            probe[p, :] = (-1.0) ** p * (p + 2)
+        probe_batch = xp.repeat(probe, n_voxels, axis=1)
         quiet = (
             xp.errstate(over="ignore", invalid="ignore")
             if hasattr(xp, "errstate")
             else nullcontext()
         )
         with quiet:
-            actual = model.predict_array_batch(probe, xp)
-        expected = offset + xp.einsum("ptn,pn->tn", design, probe)
+            actual = model.predict_array_batch(probe_batch, xp)
+        expected = offset + xp.einsum("ptn,pn->tn", design, probe_batch)
         magnitude = xp.abs(offset) + xp.einsum(
-            "ptn,pn->tn", xp.abs(design), xp.abs(probe)
+            "ptn,pn->tn", xp.abs(design), xp.abs(probe_batch)
         )
         rtol = xp.finfo(dtype).eps ** 0.5
         if not bool(xp.all(xp.abs(actual - expected) <= rtol * magnitude)):
@@ -1077,6 +1087,51 @@ def _bound_arrays(
             lower_bounds[i, 0] = bounds[name][0]
             upper_bounds[i, 0] = bounds[name][1]
     return lower_bounds, upper_bounds
+
+
+def _linear_evaluation_points(
+    param_names: list[str],
+    bounds: dict[str, tuple[float, float]],
+) -> tuple[list[float], list[float], list[float]]:
+    """Choose in-bounds parameter values to extract and check a linear model.
+
+    Returns one value per parameter for each of:
+
+    - base: zero, or the bound nearest to zero;
+    - stepped: the base moved by up to one unit, or by the size of the base if
+      that is larger, so that the step is not lost in rounding;
+    - probe: a value that differs from both, to check linearity.
+
+    Without bounds these are 0, 1 and 2, -3, 4, ... A parameter with equal
+    bounds has no room to move and is treated as if it had no bounds, starting
+    from its only value.
+    """
+    base, stepped, probe = [], [], []
+    for p, name in enumerate(param_names):
+        lower, upper = (float(b) for b in bounds.get(name, (-math.inf, math.inf)))
+        start = min(max(0.0, lower), upper)
+        if lower == upper:
+            lower, upper = -math.inf, math.inf
+
+        # Move towards the bound that leaves the most room
+        room_up, room_down = upper - start, start - lower
+        direction = 1.0 if room_up >= room_down else -1.0
+        unit = max(1.0, abs(start))
+        step = direction * min(unit, max(room_up, room_down))
+
+        # Alternate the sign and vary the size of the probe steps, so that
+        # non-linear terms of different parameters do not cancel. If the bounds
+        # leave no room for that, stay between the base and the stepped value.
+        far = (-1.0) ** p * (p + 2) * unit
+        if not lower <= start + far <= upper:
+            far = -far
+        if not lower <= start + far <= upper:
+            far = step / (p + 2)
+
+        base.append(start)
+        stepped.append(start + step)
+        probe.append(start + far)
+    return base, stepped, probe
 
 
 def _predicted_relative_reduction(

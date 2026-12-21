@@ -377,6 +377,59 @@ def test_non_linear_model_raises():
         WeightedLeastSquaresFitter().fit_batch(ExponentialModel(), data)
 
 
+class BoundsCheckingModel(LineModel):
+    """Line that fails the test if it is evaluated outside its bounds."""
+
+    def predict_array_batch(self, params_batch, xp):
+        """Check the parameters, then evaluate the line for every voxel."""
+        for values, name in zip(params_batch, self.parameters, strict=True):
+            lower, upper = self.bounds[name]
+            assert (values >= lower).all(), f"{name} below its lower bound"
+            assert (values <= upper).all(), f"{name} above its upper bound"
+        return super().predict_array_batch(params_batch, xp)
+
+
+@pytest.mark.parametrize("jacobian", [False, True])
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        # Upper bound of the slope far below one unit
+        {"intercept": (-1.0, 0.0), "slope": (0.0, 5e-3)},
+        # Zero outside the bounds, above and below
+        {"intercept": (-2.0, -0.1), "slope": (1e-4, 5e-3)},
+        # Unbounded on one side
+        {"intercept": (-np.inf, -0.1), "slope": (1e-4, np.inf)},
+    ],
+)
+def test_model_is_only_evaluated_within_bounds(bounds, jacobian):
+    """Finding the design matrix and checking linearity stays within the bounds
+    of the model, and still gives the exact parameters."""
+    true = np.array([[-0.2, -0.5], [1e-3, 2e-3]])
+    data = LineModel(constant=0.3).predict_array_batch(true, np)
+    model = BoundsCheckingModel(constant=0.3, bounds=bounds, jacobian=jacobian)
+    params, _, converged = WeightedLeastSquaresFitter().fit_batch(model, data)
+    assert converged.all()
+    np.testing.assert_allclose(params, true, rtol=1e-8)
+
+
+def test_equal_bounds_do_not_prevent_the_fit():
+    """A parameter with equal lower and bounds has no room for a step within its bounds,
+    but the design matrix is still found and the result is clipped."""
+    data, _ = noisy_data()
+    model = LineModel(bounds={"slope": (1e-3, 1e-3)})
+    params, _, converged = WeightedLeastSquaresFitter().fit_batch(model, data)
+    assert converged.all()
+    np.testing.assert_array_equal(params[1], 1e-3)
+
+
+def test_non_linear_model_with_narrow_bounds_raises():
+    """Non-linearity is also detected if the bounds leave little room."""
+    data, _ = noisy_data()
+    model = ExponentialModel(bounds={"intercept": (0.5, 1.0), "slope": (1e-4, 5e-3)})
+    with pytest.raises(FittingError, match="not linear"):
+        WeightedLeastSquaresFitter().fit_batch(model, data)
+
+
 @pytest.mark.parametrize(
     ("weight_function", "message"),
     [
