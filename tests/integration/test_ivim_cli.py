@@ -420,7 +420,7 @@ class TestDumpDefaults:
         text = dump_defaults("ivim")
         assert "    method: biexponential  # biexponential | simplified\n" in text
         assert "    method: segmented  # bayesian | full | segmented\n" in text
-        assert "      method: lm  # bayesian | lm\n" in text
+        assert "      method: lm  # bayesian | lm | wls\n" in text
 
     def test_examples_use_the_parameter_names_of_the_model(self) -> None:
         text = dump_defaults("ivim")
