@@ -13,9 +13,14 @@ from typing import ClassVar
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from osipy.common.exceptions import DataValidationError, FittingError
-from osipy.common.fitting import WeightedLeastSquaresFitter
+from osipy.common.fitting import (
+    FITTERS,
+    WeightedLeastSquaresFitter,
+    WLSFitterConfig,
+)
 
 #: Independent variable shared by all models: seven high b-values in s/mm².
 X = np.linspace(200.0, 800.0, 7)
@@ -415,3 +420,76 @@ def test_fit_image():
     )
     assert maps["slope"].values[0, 0, 0] == 0.0
     assert maps["slope"].fitting_method == "weighted_least_squares"
+
+
+def test_registry_creates_fitter_with_config_options():
+    """The fitter is registered as ``"wls"`` and its config options are applied."""
+    assert "wls" in FITTERS.names()
+    assert isinstance(FITTERS.create("wls"), WeightedLeastSquaresFitter)
+    fitter = FITTERS.create(
+        WLSFitterConfig(max_iterations=7, tolerance=0.0, r2_threshold=0.9)
+    )
+    assert isinstance(fitter, WeightedLeastSquaresFitter)
+    assert (fitter.max_iterations, fitter.tolerance, fitter.r2_threshold) == (
+        7,
+        0.0,
+        0.9,
+    )
+
+
+def test_singular_voxel_does_not_affect_other_voxels():
+    """With four parameters all voxels are solved in one batched call. A voxel
+    with a singular system must not change the results of the other voxels."""
+    rng = np.random.default_rng(0)
+    design = rng.normal(size=(4, 10, 3))
+    truth = rng.normal(size=(4, 3))
+    target = np.einsum("ptn,pn->tn", design, truth)
+    weights = np.ones_like(target)
+    design[:, :, 1] = 0.0
+
+    fitter = WeightedLeastSquaresFitter()
+    solution, ok, _ = fitter._solve_weighted(design, target, weights, np)
+    np.testing.assert_array_equal(ok, [True, False, True])
+    good = [0, 2]
+    alone, _, _ = fitter._solve_weighted(
+        design[:, :, good], target[:, good], weights[:, good], np
+    )
+    np.testing.assert_array_equal(solution[:, good], alone)
+    np.testing.assert_allclose(solution[:, good], truth[:, good], rtol=1e-8)
+
+
+def test_squared_signal_matches_explicit_weights():
+    """``"squared_signal"`` gives the fit with weights ``exp(2 * predicted)``,
+    which differs from the unweighted fit, from Python and from the config."""
+    data, _ = noisy_data()
+    expected, _, _ = WeightedLeastSquaresFitter(signal_weights).fit_batch(
+        LineModel(), data
+    )
+    unweighted, _, _ = WeightedLeastSquaresFitter().fit_batch(LineModel(), data)
+    for fitter in (
+        WeightedLeastSquaresFitter("squared_signal"),
+        FITTERS.create(WLSFitterConfig(weight_function="squared_signal")),
+    ):
+        params, _, converged = fitter.fit_batch(LineModel(), data)
+        assert converged.all()
+        np.testing.assert_allclose(params, expected, rtol=1e-10)
+        assert not np.allclose(params, unweighted, rtol=1e-3)
+
+
+def test_squared_signal_does_not_overflow():
+    """A large log-signal gives the same slopes as a small one."""
+    data, _ = noisy_data()
+    # tolerance=0 gives both fits the same number of solves: the convergence
+    # test is relative to the parameter size, which includes the intercept
+    fitter = WeightedLeastSquaresFitter("squared_signal", tolerance=0.0)
+    small, _, _ = fitter.fit_batch(LineModel(), data)
+    large, _, _ = fitter.fit_batch(LineModel(), data + 1000.0)
+    np.testing.assert_allclose(large[1], small[1], rtol=1e-6)
+
+
+def test_unknown_weight_function_name_raises():
+    """An unknown name is rejected by the constructor and by the config."""
+    with pytest.raises(DataValidationError, match="squared_signal"):
+        WeightedLeastSquaresFitter("not_a_weighting")
+    with pytest.raises(ValidationError):
+        WLSFitterConfig.model_validate({"weight_function": "not_a_weighting"})

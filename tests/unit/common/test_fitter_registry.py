@@ -18,11 +18,11 @@ from osipy.common.registry import Registry, all_registries
 
 
 class TestFitterRegistry:
-    def test_list_fitters_is_lm_and_bayesian(self):
+    def test_list_fitters(self):
         """The shared registry holds only the signal-model fitters."""
         import osipy.dsc.deconvolution.svd_fitters  # noqa: F401
 
-        assert FITTERS.names() == ["bayesian", "lm"]
+        assert FITTERS.names() == ["bayesian", "lm", "wls"]
 
     def test_svd_fitters_are_in_the_dsc_registry(self):
         """The DSC deconvolution fitters are not shared fitters."""
