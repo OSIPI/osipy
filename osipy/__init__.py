@@ -59,6 +59,12 @@ from typing import TYPE_CHECKING
 from osipy._version import __version__, __version_info__
 
 if TYPE_CHECKING:
+    from osipy import asl as asl
+    from osipy import common as common
+    from osipy import dce as dce
+    from osipy import dsc as dsc
+    from osipy import ivim as ivim
+    from osipy import pipeline as pipeline
     from osipy.common.backend import (
         GPU_AVAILABLE,
         GPUConfig,
@@ -117,6 +123,12 @@ __all__ = [
     "to_numpy",
 ]
 
+# Subpackages that ``osipy.<name>`` imports on first access, so that
+# ``import osipy`` followed by ``osipy.dce.fit_model(...)`` works.
+_LAZY_SUBPACKAGES: frozenset[str] = frozenset(
+    {"asl", "common", "dce", "dsc", "ivim", "pipeline"}
+)
+
 # Lazy import mapping: attribute name -> (module, name)
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     # Backend
@@ -153,11 +165,14 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
 
 
 def __getattr__(name: str) -> object:
-    """Lazy import public API symbols on first access."""
+    """Lazy import public API symbols and subpackages on first access."""
+    import importlib
+
+    if name in _LAZY_SUBPACKAGES:
+        # Importing a submodule also sets it as an attribute of this package.
+        return importlib.import_module(f"{__name__}.{name}")
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
-        import importlib
-
         module = importlib.import_module(module_path)
         val = getattr(module, attr_name)
         # Cache on the module to avoid repeated lookups
