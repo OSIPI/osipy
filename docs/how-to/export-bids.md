@@ -4,8 +4,8 @@ Export analysis results in Brain Imaging Data Structure (BIDS) derivatives forma
 
 `export_bids()` writes the parameter maps and one sidecar file. The export is experimental: check the output with the BIDS validator before you share it.
 
-The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.ArterialInputFunction` sampled at `time`.
-They also use `result = osipy.fit_model("extended_tofts", concentration, aif, time)` and `affine`, the 4 x 4 affine of the source image (for example `osipy.load_nifti(path).affine`).
+The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.common.aif.ArterialInputFunction` sampled at `time`.
+They also use `result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)` and `affine`, the 4 x 4 affine of the source image (for example `osipy.load_nifti(path).affine`).
 
 ??? example "Make example data"
 
@@ -13,18 +13,20 @@ They also use `result = osipy.fit_model("extended_tofts", concentration, aif, ti
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
-    result = osipy.fit_model("extended_tofts", concentration, aif, time)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
     affine = np.diag([2.0, 2.0, 3.0, 1.0])  # voxels of 2 x 2 x 3 mm
     ```
 
@@ -77,9 +79,9 @@ Use one call for each subject and session. A second call for the same subject an
 
 | Modality | Result | `parameter_maps` |
 |----------|--------|------------------|
-| DSC | `perfusion_maps = osipy.compute_perfusion_maps(...)` | `{"CBV": perfusion_maps.cbv, "CBF": perfusion_maps.cbf, "MTT": perfusion_maps.mtt}` |
-| ASL | `cbf_result = osipy.quantify_cbf(...)` | `{"CBF": cbf_result.cbf_map}` |
-| IVIM | `ivim_result = osipy.fit_ivim(...)` | `{"D": ivim_result.d_map, "D_star": ivim_result.d_star_map, "f": ivim_result.f_map}` |
+| DSC | `perfusion_maps = osipy.dsc.compute_perfusion_maps(...)` | `{"CBV": perfusion_maps.cbv, "CBF": perfusion_maps.cbf, "MTT": perfusion_maps.mtt}` |
+| ASL | `cbf_result = osipy.asl.quantify_cbf(...)` | `{"CBF": cbf_result.cbf_map}` |
+| IVIM | `ivim_result = osipy.ivim.fit_ivim(...)` | `{"D": ivim_result.d_map, "D_star": ivim_result.d_star_map, "f": ivim_result.f_map}` |
 
 Each call writes one `*_perf.json` for the subject and session. Thus give each modality its own `output_dir`.
 
@@ -103,7 +105,7 @@ Call `export_bids()` one time for each subject. The example reads a concentratio
 ```python
 for subj in ("02", "03"):
     data = osipy.load_nifti(f"sub-{subj}/perf/concentration.nii.gz")
-    result = osipy.fit_model("extended_tofts", data.data, aif, time)
+    result = osipy.dce.fit_model("extended_tofts", data.data, aif, time)
     maps = {
         name: dataclasses.replace(pmap, affine=data.affine)
         for name, pmap in result.parameter_maps.items()

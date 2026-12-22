@@ -58,6 +58,7 @@ You need two NIfTI files. The ASL series has the shape `(x, y, z, 2 × n_pairs)`
 ```python
 import numpy as np
 import osipy
+import osipy.asl
 
 asl_dataset = osipy.load_nifti("asl_data.nii.gz")
 m0_dataset = osipy.load_nifti("m0_calibration.nii.gz")
@@ -95,7 +96,7 @@ The M0 image gives the equilibrium magnetization, which the absolute CBF needs. 
 from osipy.asl import VoxelwiseM0Config
 
 m0_config = VoxelwiseM0Config(t1_tissue=1330.0, tr_m0=6000.0)  # ms, the defaults
-_, m0_corrected = osipy.apply_m0_calibration(
+_, m0_corrected = osipy.asl.apply_m0_calibration(
     asl_data=delta_m, m0_image=m0_dataset.data, method=m0_config
 )
 brain_mask = m0_corrected > np.percentile(m0_corrected[m0_corrected > 0], 10)
@@ -140,7 +141,7 @@ The three main labeling types are pulsed ASL (PASL), continuous ASL (CASL), and 
 `quantify_cbf` returns an `ASLQuantificationResult` object. Its `cbf_map` is a `ParameterMap` with the array in `.values`.
 
 ```python
-cbf_result = osipy.quantify_cbf(
+cbf_result = osipy.asl.quantify_cbf(
     delta_m=delta_m,
     m0=m0_corrected,
     acquisition=acquisition,

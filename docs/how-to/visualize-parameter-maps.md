@@ -6,8 +6,8 @@ Plot parameter maps, arterial input functions (AIF) and time courses with the fu
 Each function has the argument `ax`, thus you can draw on your own axes.
 To save a figure, use `fig.savefig("map.png", dpi=300)`. For the functions that return the axes, use `ax.figure.savefig(...)`.
 
-The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.ArterialInputFunction` sampled at `time`.
-They also use `result = osipy.fit_model("extended_tofts", concentration, aif, time)`. The voxel indices of the examples need 7 x 7 x 4 voxels or more.
+The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.common.aif.ArterialInputFunction` sampled at `time`.
+They also use `result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)`. The voxel indices of the examples need 7 x 7 x 4 voxels or more.
 
 ??? example "Make example data"
 
@@ -15,18 +15,20 @@ They also use `result = osipy.fit_model("extended_tofts", concentration, aif, ti
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
-    result = osipy.fit_model("extended_tofts", concentration, aif, time)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
     ```
 
 ## Plot One Parameter Map
@@ -92,10 +94,10 @@ fig = plot_parameter_map(
 To compare the AIF with a population AIF, pass the concentration array of the population AIF as `population_aif`.
 
 ```python
-import osipy
+import osipy.common.aif
 from osipy.common.visualization import plot_aif
 
-parker = osipy.ParkerAIF()(aif.time)
+parker = osipy.common.aif.ParkerAIF()(aif.time)
 fig = plot_aif(aif, population_aif=parker.concentration)
 ```
 
@@ -109,7 +111,7 @@ from osipy.common.visualization import plot_time_course
 
 x, y, z = 5, 5, 2  # voxel index
 
-model = osipy.DCE_MODELS.create("extended_tofts")
+model = osipy.dce.DCE_MODELS.create("extended_tofts")
 params = {name: result.parameter_maps[name].values[x, y, z] for name in model.parameters}
 fitted = model.predict(time, aif.concentration, params)
 

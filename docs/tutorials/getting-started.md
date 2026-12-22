@@ -49,15 +49,16 @@ print(f"GPU available: {osipy.is_gpu_available()}")
 
     ```python
     import numpy as np
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
     from osipy.common.io import save_nifti
 
     rng = np.random.default_rng(42)
     time = np.linspace(0, 300, 60)  # seconds
-    aif = osipy.ParkerAIF()(time)
+    aif = osipy.common.aif.ParkerAIF()(time)
 
     # Extended Tofts curves near Ktrans=0.1 /min, ve=0.2, vp=0.02, with noise
-    model = osipy.ExtendedToftsModel()
+    model = osipy.dce.ExtendedToftsModel()
     concentration = np.zeros((8, 8, 4, time.size))  # mM
     for index in np.ndindex(8, 8, 4):
         params = model.params_to_array({
@@ -77,9 +78,9 @@ print(f"GPU available: {osipy.is_gpu_available()}")
 ### Fit the Model
 
 ```python
-import osipy
+import osipy.dce
 
-result = osipy.fit_model(
+result = osipy.dce.fit_model(
     "extended_tofts",
     concentration=concentration,
     aif=aif,

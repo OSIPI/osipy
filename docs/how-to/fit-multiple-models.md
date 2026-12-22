@@ -6,7 +6,7 @@ The examples use three inputs:
 
 - `concentration`: a float array `(x, y, z, t)`, in mM.
 - `time`: a float array `(t,)`, in seconds.
-- `aif`: an `osipy.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
+- `aif`: an `osipy.common.aif.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
 
 The last section also uses `tumor_mask`, a bool array `(x, y, z)`.
 
@@ -18,17 +18,19 @@ The last section also uses `tumor_mask`, a bool array `(x, y, z)`.
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
     tumor_mask = np.zeros((8, 8, 4), dtype=bool)
     tumor_mask[5:, 5:, :] = True  # 36 voxels
     ```
@@ -50,10 +52,10 @@ Fit each model to the same data. The key of each result is the registry name:
 ```python
 import numpy as np
 
-import osipy
+import osipy.dce
 
 models = ["tofts", "extended_tofts", "patlak", "2cum", "2cxm"]
-results = {name: osipy.fit_model(name, concentration, aif, time) for name in models}
+results = {name: osipy.dce.fit_model(name, concentration, aif, time) for name in models}
 ```
 
 ## Compare the R² of the Models
@@ -93,7 +95,7 @@ A lower AIC is better.
 n_points = time.size
 aic = {}
 for name, result in results.items():
-    n_params = len(osipy.DCE_MODELS.create(name).parameters)
+    n_params = len(osipy.dce.DCE_MODELS.create(name).parameters)
     # RSS / TSS = 1 - R². The lower limit prevents log(0) for a perfect fit.
     rss_fraction = np.maximum(1 - result.r_squared_map, 1e-12)
     aic[name] = n_points * np.log(rss_fraction) + 2 * n_params

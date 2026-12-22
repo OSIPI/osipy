@@ -21,14 +21,15 @@ The commands of this page use `data.nii.gz`, a DCE series `(8, 8, 4, 60)` with a
     import nibabel as nib
     import numpy as np
 
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 3.5  # seconds
-    aif = osipy.ParkerAIF()(time).concentration  # mM
+    aif = osipy.common.aif.ParkerAIF()(time).concentration  # mM
     aif = np.concatenate([np.zeros(5), aif[:-5]])  # 5 baseline frames before the bolus
     truth = np.tile([[0.10], [0.20], [0.02]], (1, 256))  # Ktrans (1/min), ve, vp
-    model = osipy.DCE_MODELS.create("extended_tofts")
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")
     concentration = model.predict_batch(time, aif, truth, np).T.reshape(8, 8, 4, 60)  # mM
 
     # SPGR signal: TR 5 ms, flip angle 15 degrees, T1 1400 ms, relaxivity 4.5 1/(mM s)

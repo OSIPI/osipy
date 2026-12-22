@@ -47,7 +47,8 @@ You also need the repetition time (ms), the VFA flip angles and the flip angle o
 
     ```python
     import numpy as np
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
     from osipy.common.io import save_nifti
 
     rng = np.random.default_rng(0)
@@ -57,11 +58,11 @@ You also need the repetition time (ms), the VFA flip angles and the flip angle o
     t1 = 1200.0 * (0.9 + 0.2 * rng.random(shape))  # ms
 
     # Plasma concentration: a Parker AIF that arrives 5 frames late
-    aif_true = osipy.ParkerAIF()(time).concentration
+    aif_true = osipy.common.aif.ParkerAIF()(time).concentration
     aif_true = np.concatenate([np.zeros(5), aif_true[:-5]])
 
     # Tissue concentration (mM) from the Extended Tofts model
-    model = osipy.ExtendedToftsModel()
+    model = osipy.dce.ExtendedToftsModel()
     conc = np.zeros((*shape, time.size))
     for index in np.ndindex(shape):
         params = model.params_to_array({
@@ -105,7 +106,7 @@ time = np.arange(dce_dataset.shape[-1]) * 3.5  # seconds, 3.5 s between frames
 The conversion from signal to concentration needs the T1 of each voxel before the contrast agent arrives.
 
 ```python
-t1_result = osipy.compute_t1_map(signal=vfa_data.data, flip_angles=flip_angles, tr=tr)
+t1_result = osipy.dce.compute_t1_map(signal=vfa_data.data, flip_angles=flip_angles, tr=tr)
 t1_values = t1_result.t1_map.values  # ms
 t1_quality = t1_result.quality_mask  # True where the T1 fit is valid
 
@@ -152,7 +153,7 @@ acq_params = DCEAcquisitionParams(
     baseline_frames=5,
     relaxivity=4.5,    # 1/(mM s)
 )
-concentration = osipy.dce_signal_to_concentration(
+concentration = osipy.dce.signal_to_concentration(
     signal=dce_dataset.data,
     t1_map=t1_result.t1_map,
     acquisition_params=acq_params,
@@ -177,10 +178,10 @@ The AIF describes contrast agent concentration in blood plasma.
 
 ### Option A: Population-based AIF (Recommended for beginners)
 
-The Parker AIF is a population average from 23 abdominal cancer patients at 1.5T who received gadodiamide (Parker 2006, PMID 17036301). Use it with caution at 3T, in brain or head and neck, or with a different contrast agent. `osipy.GeorgiouAIF` is an alternative with a different shape.
+The Parker AIF is a population average from 23 abdominal cancer patients at 1.5T who received gadodiamide (Parker 2006, PMID 17036301). Use it with caution at 3T, in brain or head and neck, or with a different contrast agent. `osipy.common.aif.GeorgiouAIF` is an alternative with a different shape.
 
 ```python
-aif = osipy.ParkerAIF()(time)
+aif = osipy.common.aif.ParkerAIF()(time)
 
 print(f"AIF peak: {aif.concentration.max():.2f} mM at {time[aif.concentration.argmax()]:.1f} s")
 ```
@@ -198,7 +199,7 @@ The data has baseline frames before the contrast agent arrives. The population A
 The quality mask marks the fitted voxels. The block keeps the fitted voxels that also have R² >= 0.5.
 
 ```python
-result = osipy.fit_model(
+result = osipy.dce.fit_model(
     "extended_tofts",
     concentration=concentration,
     aif=aif,
@@ -235,7 +236,7 @@ See [Understanding Pharmacokinetic Models](../explanation/pharmacokinetic-models
 The Standard Tofts model has no vp term. The example data has plasma signal, thus the Standard Tofts fit has a lower R² (0.9238 against 0.9997).
 
 ```python
-result_standard = osipy.fit_model(
+result_standard = osipy.dce.fit_model(
     "tofts", concentration=concentration, aif=aif, time=time, mask=mask, fit_delay=True
 )
 

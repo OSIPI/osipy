@@ -62,6 +62,7 @@ You need one 4D NIfTI file with the DSC signal: shape `(x, y, z, t)`, arbitrary 
 ```python
 import numpy as np
 import osipy
+import osipy.dsc
 
 dsc_dataset = osipy.load_nifti("dsc_4d.nii.gz")
 temporal_resolution = 1.5  # seconds between frames
@@ -108,7 +109,7 @@ $$
 $$
 
 ```python
-delta_r2 = osipy.signal_to_delta_r2(
+delta_r2 = osipy.dsc.signal_to_delta_r2(
     signal=dsc_dataset.data,
     te=te,
     baseline_end=bolus_arrival,  # number of baseline frames
@@ -130,14 +131,14 @@ print(f"AIF: {aif_mask.sum()} voxels, peak {aif_curve.max():.1f} 1/s at {time[ai
 
 For the example data, the output is `AIF: 46 voxels, peak 100.2 1/s at 19.5 s`. The true peak is 100 s⁻¹ at 19.5 s.
 
-If you have an arterial ROI mask, use `aif_curve = delta_r2[roi_mask].mean(axis=0)`. Do not use `osipy.detect_aif` in this step. It is for DCE-MRI data.
+If you have an arterial ROI mask, use `aif_curve = delta_r2[roi_mask].mean(axis=0)`. Do not use `osipy.common.aif.detect_aif` in this step. It is for DCE-MRI data.
 
 ## Step 6: Compute Perfusion Maps
 
 `compute_perfusion_maps` calculates CBV from the ratio of the area under the tissue curve to the area under the AIF. It applies the hematocrit ratio and the tissue density (`hematocrit_ratio` and `density`). CBF and MTT come from the deconvolution. The function returns a `DSCPerfusionMaps` object. Each map is a `ParameterMap` with the array in `.values`.
 
 ```python
-perfusion_maps = osipy.compute_perfusion_maps(
+perfusion_maps = osipy.dsc.compute_perfusion_maps(
     delta_r2=delta_r2,
     aif=aif_curve,
     time=time,
@@ -172,7 +173,7 @@ Each method has options, and its config holds them. To set an option, give the c
 ```python
 from osipy.dsc import SSVDConfig
 
-maps_ssvd = osipy.compute_perfusion_maps(
+maps_ssvd = osipy.dsc.compute_perfusion_maps(
     delta_r2, aif_curve, time, brain_mask, deconvolution=SSVDConfig(threshold=0.1)
 )
 print(f"Median CBF {np.median(maps_ssvd.cbf.values[valid]):.1f} mL/100g/min")
@@ -189,14 +190,14 @@ Where the blood-brain barrier is damaged, for example in a high-grade glioma, co
 The example data has no leakage. Use this step only on data with contrast agent leakage.
 
 ```python
-leakage_result = osipy.correct_leakage(
+leakage_result = osipy.dsc.correct_leakage(
     delta_r2=delta_r2,
     aif=aif_curve,
     time=time,
     mask=brain_mask,
     method="bsw",  # the default; a name or a config such as BSWConfig(...)
 )
-corrected_maps = osipy.compute_perfusion_maps(
+corrected_maps = osipy.dsc.compute_perfusion_maps(
     leakage_result.corrected_delta_r2, aif_curve, time, brain_mask
 )
 ```

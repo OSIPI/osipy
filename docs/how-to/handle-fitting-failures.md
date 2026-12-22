@@ -6,7 +6,7 @@ The examples use the inputs of a DCE fit:
 
 - `concentration`: a float array `(x, y, z, t)`, in mM.
 - `time`: a float array `(t,)`, in seconds.
-- `aif`: an `osipy.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
+- `aif`: an `osipy.common.aif.ArterialInputFunction` sampled at `time` (see [How to Use a Custom AIF](use-custom-aif.md)).
 
 Two sections use more inputs: `signal`, the DCE signal `(x, y, z, t)` before the conversion to concentration, and `mask`, a bool array `(x, y, z)` of the voxels to fit.
 
@@ -18,17 +18,19 @@ Two sections use more inputs: `signal`, the DCE signal `(x, y, z, t)` before the
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
     signal = 1000.0 * (1 + 0.3 * concentration) + rng.standard_normal(concentration.shape)  # a.u.
     mask = np.ones((8, 8, 4), dtype=bool)
     mask[3:5, 3:5, 1:3] = False  # tissue only
@@ -43,9 +45,9 @@ The example fits the Standard Tofts model, which cannot describe the example dat
 ```python
 import numpy as np
 
-import osipy
+import osipy.dce
 
-result = osipy.fit_model("tofts", concentration, aif, time)
+result = osipy.dce.fit_model("tofts", concentration, aif, time)
 
 fitted = result.quality_mask
 r_squared = result.r_squared_map
@@ -107,7 +109,7 @@ plt.show()
 If the tissue curve starts later than the AIF, fit the arterial delay of each voxel:
 
 ```python
-result_delay = osipy.fit_model("extended_tofts", concentration, aif, time, fit_delay=True)
+result_delay = osipy.dce.fit_model("extended_tofts", concentration, aif, time, fit_delay=True)
 
 delay = result_delay.parameter_maps["delay"].values[result_delay.quality_mask]
 print(f"Estimated delay: {delay.min():.1f} to {delay.max():.1f} s")
@@ -122,10 +124,10 @@ If you know the delay, shift the AIF with `shift_aif` and fit with the shifted A
 from osipy.common.aif import shift_aif
 
 shifted = shift_aif(aif.concentration, time, delay=5.0, xp=np)  # delay in seconds
-aif_shifted = osipy.ArterialInputFunction(
+aif_shifted = osipy.common.aif.ArterialInputFunction(
     time=time, concentration=shifted, aif_type=osipy.AIFType.MEASURED
 )
-result_shifted = osipy.fit_model("extended_tofts", concentration, aif_shifted, time)
+result_shifted = osipy.dce.fit_model("extended_tofts", concentration, aif_shifted, time)
 ```
 
 ### Inappropriate Model
@@ -133,7 +135,7 @@ result_shifted = osipy.fit_model("extended_tofts", concentration, aif_shifted, t
 Fit a second model and compare the R² of the two fits:
 
 ```python
-result_extended = osipy.fit_model("extended_tofts", concentration, aif, time)
+result_extended = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
 
 r2_diff = result_extended.r_squared_map - result.r_squared_map
 print(f"Mean R² increase with Extended Tofts: {r2_diff.mean():.4f}")
@@ -159,7 +161,7 @@ A narrower range does not remove a value at a bound. Make a bound wider only if 
 `get_bounds()` gives the default bounds of a model:
 
 ```python
-print(osipy.ExtendedToftsModel().get_bounds())
+print(osipy.dce.ExtendedToftsModel().get_bounds())
 ```
 
 ```text
@@ -169,7 +171,7 @@ print(osipy.ExtendedToftsModel().get_bounds())
 `bounds_override` replaces the bounds of the parameters that you name:
 
 ```python
-result_bounds = osipy.fit_model(
+result_bounds = osipy.dce.fit_model(
     "extended_tofts", concentration, aif, time,
     bounds_override={"Ktrans": (0.0, 10.0)},
 )
@@ -194,7 +196,7 @@ For the example data, the SNR range is 526 to 4915 and no voxel is below 10.
 To exclude the voxels with a low SNR, pass a mask to the fit:
 
 ```python
-result_snr = osipy.fit_model("extended_tofts", concentration, aif, time, mask=snr > 10)
+result_snr = osipy.dce.fit_model("extended_tofts", concentration, aif, time, mask=snr > 10)
 ```
 
 osipy has no smoothing function. To smooth the data before the fit, use a different library.
@@ -241,12 +243,12 @@ This function returns the merged Ktrans map and the map of the voxels that have 
 ```python
 def fit_with_fallback(concentration, aif, time, mask, first, second, r2_min=0.5):
     """Fit `first`, then fit the voxels with R² < r2_min again with `second`."""
-    result_first = osipy.fit_model(first, concentration, aif, time, mask=mask)
+    result_first = osipy.dce.fit_model(first, concentration, aif, time, mask=mask)
     r_squared = result_first.r_squared_map
     failed = mask & (~np.isfinite(r_squared) | (r_squared < r2_min))
     ktrans = result_first.parameter_maps["Ktrans"].values.copy()
     if failed.any():
-        result_second = osipy.fit_model(second, concentration, aif, time, mask=failed)
+        result_second = osipy.dce.fit_model(second, concentration, aif, time, mask=failed)
         ktrans[failed] = result_second.parameter_maps["Ktrans"].values[failed]
     return ktrans, failed
 

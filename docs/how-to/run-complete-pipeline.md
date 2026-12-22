@@ -32,7 +32,8 @@ The pipelines for DCE, DSC and IVIM also accept a `PerfusionDataset` from a load
     import nibabel as nib
     import numpy as np
 
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     shape = (8, 8, 4)
@@ -41,9 +42,9 @@ The pipelines for DCE, DSC and IVIM also accept a `PerfusionDataset` from a load
     # DCE: SPGR signal, TR 5 ms, flip angle 15 degrees, T1 1400 ms, relaxivity 4.5 1/(mM s).
     # Ktrans = 0.10 1/min, ve = 0.20, vp = 0.02. The bolus arrives after 5 baseline frames (17.5 s).
     time = np.arange(60) * 3.5  # seconds
-    my_aif = np.concatenate([np.zeros(5), osipy.ParkerAIF()(time).concentration[:-5]])  # mM, (t,)
+    my_aif = np.concatenate([np.zeros(5), osipy.common.aif.ParkerAIF()(time).concentration[:-5]])  # mM, (t,)
     truth = np.tile([[0.10], [0.20], [0.02]], (1, 256))
-    model = osipy.DCE_MODELS.create("extended_tofts")
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")
     concentration = model.predict_batch(time, my_aif, truth, np).T.reshape(*shape, 60)  # mM
     e1 = np.exp(-0.005 * (1 / 1.4 + 4.5 * concentration))
     angle = np.deg2rad(15.0)
