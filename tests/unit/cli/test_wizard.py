@@ -50,13 +50,21 @@ def _make_input_fn(responses: list[str]):
 
 
 def _run_wizard_with(answers: list[str]) -> None:
-    """Run the wizard on an interactive terminal that gives *answers*."""
+    """Run the wizard on an interactive terminal that gives *answers*.
+
+    Every answer must be used. An unused answer means that the wizard asked
+    fewer questions than the test expects, so later answers went to the wrong
+    prompts.
+    """
+    remaining = iter(answers)
     with (
-        patch("builtins.input", side_effect=_make_input_fn(answers)),
+        patch("builtins.input", side_effect=lambda _prompt="": next(remaining)),
         patch("sys.stdin") as mock_stdin,
     ):
         mock_stdin.isatty.return_value = True
         run_wizard()
+    unused = list(remaining)
+    assert not unused, f"the wizard did not ask for these answers: {unused}"
 
 
 # ---------------------------------------------------------------------------
@@ -947,15 +955,17 @@ class TestRunWizard:
         assert parsed["pipeline"]["fitting"]["method"] == "segmented"
         assert parsed["pipeline"]["fitting"]["fitter"]["max_iterations"] == 500
 
-    def test_overwrite_declined(self, tmp_path: Path) -> None:
+    def test_overwrite_declined(self, tmp_path: Path, monkeypatch) -> None:
         """User declining overwrite does not modify existing file."""
+        # A wrong answer count then cannot write config.yaml into the repo.
+        monkeypatch.chdir(tmp_path)
         out_file = tmp_path / "existing.yaml"
         out_file.write_text("original content")
         _run_wizard_with(
             [
                 "3",  # modality: asl
-                # -- pipeline (first): the 15 defaults of TestCollectASLConfig --
-                *[""] * 15,
+                # -- pipeline (first): the 13 defaults of TestCollectASLConfig --
+                *[""] * 13,
                 # -- data (second) --
                 "",  # data format: auto
                 "",  # mask: skip
