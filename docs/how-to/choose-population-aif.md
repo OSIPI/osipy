@@ -9,13 +9,14 @@ The Python examples use `concentration`, a float array of shape `(x, y, z, t)` i
     ```python
     import numpy as np
 
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
@@ -47,11 +48,11 @@ The dose is a parameter of the model (see [Scale a Population AIF](#scale-a-popu
 To see the four curves at the time points of your data:
 
 ```python
-import osipy
+import osipy.common.aif
 from osipy.common.visualization import plot_multi_curves
 
-names = osipy.POPULATION_AIFS.names()
-curves = [osipy.POPULATION_AIFS.create(name)(time).concentration for name in names]
+names = osipy.common.aif.POPULATION_AIFS.names()
+curves = [osipy.common.aif.POPULATION_AIFS.create(name)(time).concentration for name in names]
 ax = plot_multi_curves(time, curves, labels=names, ylabel="Concentration (mM)")
 ```
 
@@ -79,12 +80,12 @@ ax = plot_multi_curves(time, curves, labels=names, ylabel="Concentration (mM)")
     Make the model, then call it with the time points in seconds:
 
     ```python
-    aif = osipy.POPULATION_AIFS.create("parker")(time)
+    aif = osipy.common.aif.POPULATION_AIFS.create("parker")(time)
     print(f"Peak: {aif.peak_concentration:.2f} mM at {aif.peak_time:.0f} s")
     ```
 
     The output is `Peak: 6.04 mM at 10 s`.
-    `osipy.ParkerAIF()(time)` and `osipy.GeorgiouAIF()(time)` give the same curves as the registry names.
+    `osipy.common.aif.ParkerAIF()(time)` and `osipy.common.aif.GeorgiouAIF()(time)` give the same curves as the registry names.
 
 ## Scale a Population AIF
 
@@ -117,7 +118,7 @@ Fit the data with each candidate AIF and compare the mean R² of the fitted voxe
 
 ```python
 for name in ("parker", "georgiou"):
-    result = osipy.fit_model("extended_tofts", concentration, osipy.POPULATION_AIFS.create(name)(time), time)
+    result = osipy.dce.fit_model("extended_tofts", concentration, osipy.common.aif.POPULATION_AIFS.create(name)(time), time)
     print(f"{name}: mean R² = {result.r_squared_map[result.quality_mask].mean():.4f}")
 ```
 

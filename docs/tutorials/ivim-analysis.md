@@ -60,6 +60,7 @@ You need one 4D NIfTI file with the diffusion-weighted signal: shape `(x, y, z, 
 ```python
 import numpy as np
 import osipy
+import osipy.ivim
 
 dwi_dataset = osipy.load_nifti("dwi_multi_b.nii.gz")
 b_values = np.array([0, 10, 20, 50, 100, 200, 400, 800])  # s/mm², in the order of the volumes
@@ -105,7 +106,7 @@ plt.show()
 `fit_ivim` takes the signal array and returns an `IVIMFitResult` object. Each map is a `ParameterMap` with the array in `.values`.
 
 ```python
-result = osipy.fit_ivim(
+result = osipy.ivim.fit_ivim(
     signal=dwi_dataset.data,
     b_values=b_values,
     mask=mask,
@@ -152,7 +153,7 @@ To change bounds, give a config with `bounds` in mm²/s. The keys are the parame
 ```python
 from osipy.ivim import SegmentedFittingConfig
 
-custom_result = osipy.fit_ivim(
+custom_result = osipy.ivim.fit_ivim(
     signal=dwi_dataset.data,
     b_values=b_values,
     mask=mask,

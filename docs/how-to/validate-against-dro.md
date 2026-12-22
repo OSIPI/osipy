@@ -20,17 +20,19 @@ The examples use the inputs of a DCE fit (`concentration` in mM, `time` in secon
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
     tissue = np.ones((8, 8, 4), dtype=np.uint8)
     tissue[3:5, 3:5, 1:3] = 0
     Path("dro").mkdir(exist_ok=True)
@@ -59,9 +61,9 @@ The [OSIPI DCE-MRI DRO](https://osf.io/u7a6f/) has maps for Ktrans and vp only.
 Fit the data, and compare the maps of the result with the reference:
 
 ```python
-import osipy
+import osipy.dce
 
-result = osipy.fit_model("extended_tofts", concentration, aif, time)
+result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
 report = validate_against_dro(computed=result.parameter_maps, reference=dro)
 print(report.summary())
 ```

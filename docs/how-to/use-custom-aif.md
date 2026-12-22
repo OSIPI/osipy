@@ -36,13 +36,14 @@ The AIF is a 1-D curve in mM at the time points of `time`.
     ```python
     import numpy as np
 
-    import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
@@ -58,11 +59,12 @@ The AIF is a 1-D curve in mM at the time points of `time`.
     import numpy as np
 
     import osipy
+    import osipy.common.aif
 
     aif_time = np.array([0, 10, 20, 30, 40, 120])  # seconds
     aif_conc = np.array([0, 3.0, 5.0, 2.0, 1.0, 0.5])  # mM
 
-    aif = osipy.ArterialInputFunction(
+    aif = osipy.common.aif.ArterialInputFunction(
         time=time,
         concentration=np.interp(time, aif_time, aif_conc),
         aif_type=osipy.AIFType.MEASURED,
@@ -79,11 +81,12 @@ The AIF is a 1-D curve in mM at the time points of `time`.
     import numpy as np
 
     import osipy
+    import osipy.common.aif
 
     artery_mask = np.zeros(concentration.shape[:3], dtype=bool)
     artery_mask[3:5, 3:5, 1:3] = True  # the voxels of your arterial ROI
 
-    aif = osipy.ArterialInputFunction(
+    aif = osipy.common.aif.ArterialInputFunction(
         time=time,
         concentration=concentration[artery_mask].mean(axis=0),
         aif_type=osipy.AIFType.MEASURED,
@@ -96,7 +99,7 @@ The AIF is a 1-D curve in mM at the time points of `time`.
 ### Fit with the AIF
 
 ```python
-result = osipy.fit_model("extended_tofts", concentration, aif, time)
+result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
 print(f"Median Ktrans: {np.median(result.parameter_maps['Ktrans'].values):.3f} 1/min")
 ```
 
@@ -134,7 +137,7 @@ corrected_aif = dataclasses.replace(aif, concentration=aif.concentration / 0.3)
     ```
 
 ```python
-detection = osipy.detect_aif(dataset, detector="multi_criteria")
+detection = osipy.common.aif.detect_aif(dataset, detector="multi_criteria")
 print(f"Selected {detection.voxel_mask.sum()} arterial voxels")
 ```
 
@@ -154,7 +157,9 @@ You need `delta_r2`, an array of shape `(x, y, z, t)` in 1/s, and `aif_curve`, t
 
 <!-- no-run: needs DSC data -->
 ```python
-perfusion_maps = osipy.compute_perfusion_maps(delta_r2, aif_curve, time)
+import osipy.dsc
+
+perfusion_maps = osipy.dsc.compute_perfusion_maps(delta_r2, aif_curve, time)
 ```
 
 ## Common Issues

@@ -66,7 +66,8 @@ This script makes small synthetic arrays (4 x 4 x 2 voxels) with the names that 
 
 ```python
 import numpy as np
-import osipy
+import osipy.common.aif
+import osipy.dce
 from osipy.common.io import save_nifti
 
 shape = (4, 4, 2)
@@ -74,8 +75,8 @@ mask = np.ones(shape, dtype=bool)
 
 # DCE: concentration (mM) for Ktrans = 0.1 /min, ve = 0.2, vp = 0.02
 time = np.arange(40) * 5.0  # seconds
-aif = osipy.ParkerAIF()(time)
-model = osipy.ExtendedToftsModel()
+aif = osipy.common.aif.ParkerAIF()(time)
+model = osipy.dce.ExtendedToftsModel()
 params = model.params_to_array({"Ktrans": 0.1, "ve": 0.2, "vp": 0.02})
 conc = np.tile(model.predict(time, aif.concentration, params), (*shape, 1))
 save_nifti(conc, "dce.nii.gz", affine=np.eye(4))

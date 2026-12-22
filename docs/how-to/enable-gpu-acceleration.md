@@ -2,7 +2,7 @@
 
 Set up GPU acceleration or force CPU execution.
 
-The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.ArterialInputFunction` sampled at `time`.
+The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `time`, a float array of shape `(t,)` in seconds, and `aif`, an `osipy.common.aif.ArterialInputFunction` sampled at `time`.
 
 ??? example "Make example data"
 
@@ -10,17 +10,19 @@ The examples use `concentration`, a float array of shape `(x, y, z, t)` in mM, `
     import numpy as np
 
     import osipy
+    import osipy.common.aif
+    import osipy.dce
 
     rng = np.random.default_rng(0)
     time = np.arange(60) * 2.0  # seconds
-    artery = osipy.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
+    artery = osipy.common.aif.ParkerAIF()(np.clip(time - 10, 0, None)).concentration  # mM, bolus at 10 s
     truth = np.stack([rng.uniform(0.05, 0.4, 256), rng.uniform(0.1, 0.5, 256), rng.uniform(0.01, 0.1, 256)])
-    model = osipy.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
+    model = osipy.dce.DCE_MODELS.create("extended_tofts")  # parameters: Ktrans, ve, vp
     concentration = model.predict_batch(time, artery, truth, np).T.reshape(8, 8, 4, 60)  # mM, (x, y, z, t)
     concentration[3:5, 3:5, 1:3] = artery  # 8 arterial voxels
     truth_ktrans = truth[0].reshape(8, 8, 4)
 
-    aif = osipy.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
+    aif = osipy.common.aif.ArterialInputFunction(time=time, concentration=artery, aif_type=osipy.AIFType.MEASURED)
     ```
 
 ## Prerequisites
@@ -55,7 +57,7 @@ With a usable GPU, the first line is `GPU available: True`. `get_backend()` retu
 When a GPU is available, osipy uses it. You do not change your code. The result is NumPy arrays:
 
 ```python
-result = osipy.fit_model("extended_tofts", concentration, aif, time)
+result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
 print(type(result.parameter_maps["Ktrans"].values))  # <class 'numpy.ndarray'>
 ```
 
@@ -68,7 +70,7 @@ CuPy input needs the GPU backend. When the CPU is forced, convert the arrays fir
 ```python
 import cupy as cp
 
-result = osipy.fit_model("extended_tofts", cp.asarray(concentration), aif, cp.asarray(time))
+result = osipy.dce.fit_model("extended_tofts", cp.asarray(concentration), aif, cp.asarray(time))
 ```
 
 ## Force the CPU
@@ -109,7 +111,7 @@ To compute on a different GPU, make it the current CuPy device. The example need
 <!-- no-run: needs a second GPU -->
 ```python
 with cp.cuda.Device(1):
-    result = osipy.fit_model("extended_tofts", concentration, aif, time)
+    result = osipy.dce.fit_model("extended_tofts", concentration, aif, time)
 ```
 
 ## Compare CPU and GPU Results
@@ -118,10 +120,10 @@ with cp.cuda.Device(1):
 import numpy as np
 
 osipy.set_backend(osipy.GPUConfig(force_cpu=True))
-ktrans_cpu = osipy.fit_model("extended_tofts", concentration, aif, time).parameter_maps["Ktrans"].values
+ktrans_cpu = osipy.dce.fit_model("extended_tofts", concentration, aif, time).parameter_maps["Ktrans"].values
 
 osipy.set_backend(osipy.GPUConfig())
-ktrans_gpu = osipy.fit_model("extended_tofts", concentration, aif, time).parameter_maps["Ktrans"].values
+ktrans_gpu = osipy.dce.fit_model("extended_tofts", concentration, aif, time).parameter_maps["Ktrans"].values
 
 print(f"Max difference: {np.abs(ktrans_cpu - ktrans_gpu).max():.1e} 1/min")
 ```
